@@ -7,9 +7,40 @@ const { body, metaSrc } = load('execute.js')
 const all = (ids) => Object.fromEntries(ids.map((id) => [`converge:${id}`, pass(id)]))
 
 // ---------------------------------------------------------------- meta
-await scenario('meta: name is execute-lanes (must not collide with the execute skill), phases present', async () => {
+await scenario('meta: name is execute-lanes (must not collide with the execute skill); no static phases (grouped per lane)', async () => {
   assert(/name: 'execute-lanes'/.test(metaSrc), 'meta.name')
-  assert(/title: 'Converge'/.test(metaSrc) && /title: 'Implement'/.test(metaSrc) && /title: 'Fix'/.test(metaSrc), 'phases')
+  assert(!/phases:/.test(metaSrc), 'meta.phases would list agent kinds that no agent uses any more')
+})
+
+// ---------------------------------------------------------------- progress display: one group per lane
+await scenario('display: every agent (worker, converge, fix) is grouped under its own lane', async () => {
+  const lanes = [lane('A', [spec('A1')]), lane('B', [spec('B1')], ['A'])]
+  const replies = { 'lane:A': worker('A', ['A1']), 'converge:A1': (n) => (n === 1 ? failG('A1') : pass('A1')), 'fix:A1:1': fixOk('A1'), 'lane:B': worker('B', ['B1']), ...all(['B1']) }
+  const { calls } = await run(body, { workItem: 'w', lanes }, replies)
+  const group = Object.fromEntries(calls.map((c) => [c.label, c.opts.phase]))
+  assert(group['lane:A'] === 'Lane A' && group['converge:A1'] === 'Lane A' && group['fix:A1:1'] === 'Lane A', JSON.stringify(group))
+  assert(group['lane:B'] === 'Lane B' && group['converge:B1'] === 'Lane B', JSON.stringify(group))
+})
+
+await scenario('display: log lines for committed, converge fail, fix, converge pass (never "done")', async () => {
+  const replies = { 'lane:A': worker('A', ['A1']), 'converge:A1': (n) => (n === 1 ? failG('A1') : pass('A1')), 'fix:A1:1': fixOk('A1') }
+  const { logs } = await run(body, { workItem: 'w', lanes: [lane('A', [spec('A1')])] }, replies)
+  const want = ['A1 committed (lane A)', 'A1 converge fail: A1 round 1/3', 'A1 fix committed (round 1, lane A)', 'A1 converge pass']
+  let at = -1
+  for (const w of want) {
+    const i = logs.findIndex((l, k) => k > at && l === w)
+    assert(i > at, `missing or out of order: "${w}" in ${JSON.stringify(logs)}`)
+    at = i
+  }
+  assert(!logs.some((l) => /\bdone\b/.test(l)), 'a log line claims done: the skill decides that')
+})
+
+await scenario('display: blocked and worker-stopped lanes are logged', async () => {
+  const lanes = [lane('A', [spec('A1')]), lane('B', [spec('B1')])]
+  const replies = { 'lane:A': worker('A', ['A1']), 'converge:A1': failG('A1'), 'fix:A1:1': fixOk('A1'), 'fix:A1:2': fixOk('A1'), 'lane:B': worker('B', [], { failedAt: 'B1', failure: 'tests red' }) }
+  const { logs } = await run(body, { workItem: 'w', lanes }, replies)
+  assert(logs.some((l) => l.startsWith('A1 blocked: converge failed 3 rounds')), JSON.stringify(logs))
+  assert(logs.includes('Lane B stopped at B1: tests red'), JSON.stringify(logs))
 })
 
 // ---------------------------------------------------------------- SPEC-004 serial scheduler
@@ -130,7 +161,7 @@ await scenario('SPEC-006/8: dispatch shape (converge speclane:converge / no mode
   const replies = { 'lane:A': worker('A', ['A1']), 'converge:A1': (n) => (n === 1 ? failG('A1') : pass('A1')), 'fix:A1:1': fixOk('A1') }
   const { calls } = await run(body, { workItem: 'w', lanes: [lane('A', [spec('A1')], [], 'sonnet')] }, replies)
   const c = calls.find((x) => x.label === 'converge:A1').opts
-  assert(c.agentType === 'speclane:converge' && !('model' in c) && c.effort === 'high' && c.phase === 'Converge', JSON.stringify(c))
+  assert(c.agentType === 'speclane:converge' && !('model' in c) && c.effort === 'high' && c.phase === 'Lane A', JSON.stringify(c))
   for (const l of ['lane:A', 'fix:A1:1']) {
     const o = calls.find((x) => x.label === l).opts
     assert(o.agentType === 'general-purpose' && o.effort === 'medium' && o.model === 'sonnet', l + ' ' + JSON.stringify(o))

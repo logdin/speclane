@@ -97,11 +97,8 @@ export const meta = {
   name: 'execute-lanes',
   description: "Implement and converge a work item's approved specs one lane at a time, in dependency order",
   whenToUse: 'Spec implementation — invoked by the /speclane:execute skill after pre-flight and reconcile',
-  phases: [
-    { title: 'Converge', detail: 'independent speclane:converge grading per spec; fix rounds up to the cap' },
-    { title: 'Implement', detail: 'one worker per lane, lanes run serially in dependency order' },
-    { title: 'Fix', detail: 'fix worker for a spec that failed converge' },
-  ],
+  // No `phases`: agents are grouped per lane (`Lane A`, `Lane B`, ...) via opts.phase, and a
+  // meta literal can't list lane names that only arrive in args. Unlisted groups get their own box.
 }
 
 const DEVIATIONS = {
@@ -233,6 +230,13 @@ if (cycle) {
 }
 
 const sonnetOpt = (l) => (l.worker === 'sonnet' ? { model: 'sonnet' } : {})
+// Progress group in /workflows: one box per lane, so a run reads as lanes and specs, not agent kinds.
+const lanePhase = (l) => `Lane ${l.lane}`
+// A spec stops the lane: record it and say so in the run log.
+const block = (r, specId, reason) => {
+  r.blocked.push({ specId, reason })
+  log(`${specId} blocked: ${reason}`)
+}
 // Mirrors rule 1 of the "Worker contract" in skills/execute/SKILL.md (§5).
 const ITEMS_RULE =
   `Never edit anything under ${itemsDir}/, except a path that the spec's ## Files lists explicitly ` +
@@ -326,14 +330,14 @@ async function convergeSpecs(l, ids, r, rounds) {
     const s = queue.shift()
     const g = await agent(convergePrompt(l, s, r), {
       label: `converge:${s.specId}`,
-      phase: 'Converge',
+      phase: lanePhase(l),
       agentType: 'speclane:converge',
       effort: 'high',
       ...(S.graderModel ? { model: S.graderModel } : {}),
       schema: CONVERGE,
     })
     if (!g) {
-      r.blocked.push({ specId: s.specId, reason: 'converge agent returned no result; re-run /speclane:execute to grade it again' })
+      block(r, s.specId, 'converge agent returned no result; re-run /speclane:execute to grade it again')
       return false
     }
     const failed = g.criteria.filter((c) => c.status === 'fail')
@@ -352,11 +356,14 @@ async function convergeSpecs(l, ids, r, rounds) {
       outOfScope: oos,
     }
     r.untestable = r.untestable.filter((x) => x !== s.specId)
-    if (pass) continue
+    if (pass) {
+      log(`${s.specId} converge pass`)
+      continue
+    }
     if (clean) {
       // Untestable only: the user decides. No fix round, no round counted.
       r.untestable.push(s.specId)
-      log(`Converge untestable: ${s.specId} (${unknown.length}/${g.criteria.length}); needs the user's decision`)
+      log(`${s.specId} converge untestable (${unknown.length}/${g.criteria.length}): needs the user's decision`)
       continue
     }
 
@@ -368,27 +375,28 @@ async function convergeSpecs(l, ids, r, rounds) {
     rounds[resp.specId] += 1
     if (r.converge[resp.specId]) r.converge[resp.specId].rounds = rounds[resp.specId]
     else r.converge[resp.specId] = { result: 'fail (introduced)', rounds: rounds[resp.specId], criteria: [], outOfScope: [] }
-    log(`Converge fail: ${s.specId}${introId ? ` (introduced by ${introId})` : ''}; ${resp.specId} round ${rounds[resp.specId]}/${MAX_ROUNDS}`)
+    log(`${s.specId} converge fail${introId ? ` (introduced by ${introId})` : ''}: ${resp.specId} round ${rounds[resp.specId]}/${MAX_ROUNDS}`)
 
     if (rounds[resp.specId] >= MAX_ROUNDS) {
       const why = failed.map((c) => c.text).concat(oos.map((p) => `out of scope: ${p}`)).join('; ')
-      r.blocked.push({ specId: resp.specId, reason: `converge failed ${MAX_ROUNDS} rounds: ${why}` })
+      block(r, resp.specId, `converge failed ${MAX_ROUNDS} rounds: ${why}`)
       return false
     }
 
     const fx = await agent(fixPrompt(l, resp, s, g, rounds[resp.specId]), {
       label: `fix:${resp.specId}:${rounds[resp.specId]}`,
-      phase: 'Fix',
+      phase: lanePhase(l),
       agentType: 'general-purpose',
       effort: 'medium',
       ...sonnetOpt(l),
       schema: FIX,
     })
     if (!fx || !fx.ok) {
-      r.blocked.push({ specId: resp.specId, reason: `fix round ${rounds[resp.specId]} failed: ${fx?.failure || 'no result'}` })
+      block(r, resp.specId, `fix round ${rounds[resp.specId]} failed: ${fx?.failure || 'no result'}`)
       return false
     }
     r.commits[resp.specId] = [...(r.commits[resp.specId] || []), ...fx.commits]
+    log(`${resp.specId} fix committed (round ${rounds[resp.specId]}, lane ${l.lane})`)
     r.deviations.push(...(fx.deviations || []))
 
     // Re-converge from the earlier of (graded, responsible): that spec and every later lane-mate with commits.
@@ -423,7 +431,7 @@ async function runLane(l) {
     log(`Lane ${l.lane}: ${todo.map((s) => s.specId).join(' -> ')} (worker: ${l.worker})`)
     const w = await agent(workerPrompt(l, todo), {
       label: `lane:${l.lane}`,
-      phase: 'Implement',
+      phase: lanePhase(l),
       agentType: 'general-purpose',
       effort: 'medium',
       ...sonnetOpt(l),
@@ -432,14 +440,17 @@ async function runLane(l) {
     if (!w) {
       r.failedAt = todo[0].specId
       r.failure = 'worker returned no result (agent died); re-run /speclane:execute to reconcile and resume'
+      log(`Lane ${l.lane} stopped at ${r.failedAt}: ${r.failure}`)
       return r
     }
     const fresh = w.completed.filter((id) => !pre.includes(id))
     for (const id of fresh) r.commits[id] = [...(r.commits[id] || []), ...((w.commits || {})[id] || []).filter((x) => !(r.commits[id] || []).includes(x))]
     r.completed.push(...fresh)
+    for (const id of fresh) log(`${id} committed (lane ${l.lane})`)
     r.deviations.push(...(w.deviations || []))
     r.failedAt = w.failedAt
     r.failure = w.failure
+    if (w.failedAt) log(`Lane ${l.lane} stopped at ${w.failedAt}: ${w.failure || 'no reason given'}`)
 
     // 3. Converge what the worker committed (even if it stopped later in the lane).
     if (fresh.length && !(await convergeSpecs(l, fresh, r, rounds))) {

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- execute-lanes: `/workflows` now groups agents by lane (`Lane A`, `Lane B`, …) instead of by kind (Converge, Implement, Fix), and the run log has a line for each spec event: committed, converge pass/fail/untestable, fix committed, blocked, lane stopped. `meta.phases` is gone, since a static list can't name lanes.
+
 ## 0.1.3 (2026-11-17)
 
 - review-plan: reviewers take an optional `name`, so two reviewers on the same agent type (like the two built-ins) are told apart in labels and the report. Found in the first live run of `/speclane:plan` and `/speclane:review-plan`.

@@ -44,6 +44,8 @@ A lane is the specs one worker implements in sequence, keeping its context. Lane
 4. The lane graph is acyclic.
 5. `worker: sonnet` only when every spec in the lane is mechanical.
 
+While `/speclane:execute` runs, `/workflows` shows one group per lane (`Lane A`, `Lane B`, …) holding that lane's worker, converge and fix agents. The run log has a line for each spec event: committed, converge pass or fail, fix committed, blocked. A converge pass is not yet `done`: the skill decides that when it records the results.
+
 ## Workers
 
 - One commit per spec: `git commit --only -F <msgfile> -- <paths>`, message file outside the repo, exactly one `Spec: <slug>/SPEC-NNN` trailer, `Refs: #N` when the README names an issue. Never `fixes`/`closes` in a spec commit.
