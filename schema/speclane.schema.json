@@ -39,6 +39,27 @@
       "type": "string",
       "minLength": 1,
       "description": "Repo-relative path prefix ('src/core/'), exact path, or glob ('*' within one segment, '**' across segments)."
+    },
+    "flow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "waive": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Phase -> reason. A waived phase counts as passed for every item of this type. A waiver needs a reason."
+        },
+        "run": {
+          "enum": [
+            "one-phase",
+            "until-waiting"
+          ],
+          "description": "How much one /speclane:next call does. Default: until-waiting for chore, one-phase for the rest."
+        }
+      }
     }
   },
   "properties": {
@@ -194,6 +215,29 @@
       "minLength": 1,
       "default": "claude-opus-4-6",
       "description": "Model for speclane:converge, speclane:handoff-check and the finalize verifier. Default: their pinned claude-opus-4-6. Pick a model different from your session (worker) model."
+    },
+    "flows": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "feature": {
+          "$ref": "#/$defs/flow"
+        },
+        "bug": {
+          "$ref": "#/$defs/flow"
+        },
+        "refactor": {
+          "$ref": "#/$defs/flow"
+        },
+        "chore": {
+          "$ref": "#/$defs/flow"
+        },
+        "spike": {
+          "$ref": "#/$defs/flow"
+        }
+      },
+      "default": {},
+      "description": "Per work-item type overrides (docs/work-item-flows, ADR-0002). Only waive and run for now."
     }
   }
 }

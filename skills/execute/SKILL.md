@@ -91,7 +91,8 @@ for f in sorted(os.listdir(os.path.join(item, 'specs'))):
     if sec:
         files = [m.strip() for m in re.findall(r'^\|\s*(?:CREATE|MODIFY|DELETE|TEST)\s*\|\s*`([^`]+)`', sec.group(1), re.M)]
     specs[sid] = dict(path=p, status=st, lane=ln, deps=re.findall(r'SPEC-\d+', fm(t, 'depends_on') or ''),
-                      commits=re.findall(r'[0-9a-f]{7,40}', fm(t, 'commits') or ''), rounds=int(fm(t, 'rounds') or 0), files=files)
+                      commits=re.findall(r'[0-9a-f]{7,40}', fm(t, 'commits') or ''), rounds=int(fm(t, 'rounds') or 0), files=files,
+                      title=fm(t, 'title') or '', converge=fm(t, 'converge'), blocked_reason=fm(t, 'blocked_reason'))
 lanes, order_in = {}, []
 for m in re.finditer(r'^\|\s*([A-Z])\s*\|\s*(SPEC[^|]*)\|\s*(\w+)\s*\|\s*([^|]*)\|', open(os.path.join(item, 'README.md')).read(), re.M):
     lanes[m.group(1)] = dict(specs=re.findall(r'SPEC-\d+', m.group(2)), worker=m.group(3), deps=re.findall(r'\b[A-Z]\b', m.group(4)))
@@ -161,6 +162,12 @@ for sid, s in specs.items():
         out['changes'].append(f'{sid}: skipped -> approved (no longer held)')
     if s['status'] in ('approved', 'committed', 'skipped') and held(sid): out['held'].append(sid)
     if s['status'] == 'draft': out['awaiting'].append(sid)
+# Every spec after reconcile (in memory), for readers other than the workflow (scripts/item_state.py)
+nul = lambda v: None if v in (None, '', 'null') else v
+out['specs'] = {sid: dict(title=s['title'], lane=s['lane'], status=s['status'], deps=s['deps'], rounds=s['rounds'],
+                          commits=s['commits'], converge=nul(s['converge']), blocked_reason=nul(s['blocked_reason']))
+                for sid, s in specs.items()}
+out['lanes'] = {n: dict(specs=l['specs'], worker=l['worker'], deps=l['deps']) for n, l in lanes.items()}
 # ---- §3 Guard: uncommitted changes in any non-draft, non-done spec's ## Files (pathspecs passed as argv, never shell-globbed)
 for sid, s in specs.items():
     if s['status'] in ('draft', 'done') or not s['files']: continue
@@ -201,6 +208,8 @@ PYEOF
 ```
 
 Exit code: `0` ready, `1` pre-flight errors, `2` dirty tree.
+
+The output's `specs` (every spec after reconcile: title, lane, status, deps, rounds, commits, converge, blocked_reason) and `lanes` are read by `${CLAUDE_PLUGIN_ROOT}/scripts/item_state.py`. This skill doesn't print them.
 
 ### §1 Pre-flight
 Always run the script **without** `--write` first. On exit `1`, stop before anything else: print each entry of `errors` and change nothing. A spec without `status:`/`lane:` is in an older format, or was written by hand without the template. Point the user to `${CLAUDE_PLUGIN_ROOT}/docs/upgrading-v4.md`.

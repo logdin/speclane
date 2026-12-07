@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Internal groundwork for work-item flows; no command uses it yet:
+  - `scripts/item_state.py` works out a work item's phase and state (read-only) from its README frontmatter, `phases/` records and the spec statuses reconciled from `Spec:` trailers. Items without a `type` (every item today) follow the built-in `legacy` flow.
+  - execute's state script now also outputs every spec (`specs`) and the lanes (`lanes`).
+  - New `flows` config key (`waive`, `run`), checked by the schema and by `item_state.py`.
+
 ## 0.1.4 (2026-12-07)
 
 - execute-lanes: `/workflows` now groups agents by lane (`Lane A`, `Lane B`, …) instead of by kind (Converge, Implement, Fix), and the run log has a line for each spec event: committed, converge pass/fail/untestable, fix committed, blocked, lane stopped. `meta.phases` is gone, since a static list can't name lanes.

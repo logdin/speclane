@@ -16,6 +16,7 @@ Workflow scripts can't read files, so the skills read the config and pass what's
 | `/speclane:finalize` skill | `workDir`, `commands`, `contextFiles`, `mcpTools` | Read at the start (fix/format, gate, reviewer prompts, verifier brief) |
 | `/speclane:init` | `workDir`, `contextFiles`, `commands`, `reviewers.routes`, `derivedFiles` | Read at the start; routes each spec's `agents.review` |
 | `/speclane:plan`, `/speclane:review-plan` | `workDir`, `contextFiles`, `planReviewers`, `reviewers` | Read at the start |
+| `scripts/item_state.py` (work-item flows; no command uses it yet) | `workDir`, `flows` | Read by the script itself |
 
 The scripts look for the file at `git rev-parse --show-toplevel`. Run the skills from the repo root (the normal case).
 
@@ -96,6 +97,23 @@ The model for `speclane:converge` (per-spec grading), `speclane:handoff-check` (
 The grader exists to be a **different model from the one that wrote the code**. Lane workers run on your session model (or Sonnet on a `sonnet` lane), so pick a grader that differs from it: one model grading its own output tends to share its blind spots. The skills warn once when the grader equals the session model, then carry on.
 
 Set it when `claude-opus-4-6` isn't available to you or has been retired, or when your sessions run on another model, e.g. `"graderModel": "claude-opus-5-5"` for a project whose sessions run on Fable.
+
+### `flows` (default `{}`)
+
+Per work-item type settings for work-item flows ([design](work-item-flows/design.md), [ADR-0002](adr/0002-built-in-phases-configurable-flows.md)). Keys are types: `feature`, `bug`, `refactor`, `chore`, `spike`. Each takes only two settings:
+
+| Setting | Value | Effect |
+|---|---|---|
+| `waive` | phase → reason | The phase counts as passed for every item of the type. A waiver without a reason, or for a phase the type's flow doesn't have, is an error. Items can add their own waivers in their README frontmatter. |
+| `run` | `one-phase` or `until-waiting` | How much one `/speclane:next` call does. Default: `until-waiting` for `chore`, `one-phase` for the rest. |
+
+```json
+"flows": {
+  "bug": { "waive": { "deploy": "library: nothing to deploy", "verify-deployed": "library" } }
+}
+```
+
+No command reads this yet. `/speclane:next` (a later release) will. Items without a `type`, which includes every item `/speclane:init` creates today, follow the built-in `legacy` flow, and `flows` doesn't apply to them.
 
 ## Not in the config
 
