@@ -50,12 +50,12 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 - In a live run in a scratch project with two lanes and a forced fix round, `/workflows` shows Lane A and Lane B groups in run order, with the fix agent inside its lane. This also answers Q1.
 - **Done 2026-12-07:** tests pass, and the live run confirmed both (PR #2).
 
-## Phase 2: Item model, exit records and reconcile (M) — 0.2.0
+## Phase 2: Item model, exit records and reconcile (M) — merged unreleased; ships with phase 3 as 0.2.0
 
-- Add README frontmatter (design §3.5) to `skills/init/readme-template.md`. Define the exit record format for `phases/<phase>.md`.
+- Define the README frontmatter (design §3.5) and the exit record format for `phases/<phase>.md`. `/speclane:init` and its README template stay unchanged: items that init creates stay `legacy` until `/speclane:new` exists (phase 4). Writing `type: feature` from init would leave every new item stuck at intake (plan review, 2026-12-07).
 - Add a phase library definition: the canonical order, kind (record or derived), actors, output keys and exit checks (design §3.2), as data the scripts read. `implement` and `converge` are one `execute` phase.
 - Add the `legacy` profile for items with no `type` (design §3.7).
-- Add the item reconcile script (design §4.1):
+- Add the item reconcile script as a plugin file, `scripts/item_state.py`, which skills call through `${CLAUDE_PLUGIN_ROOT}`. It is not a heredoc, because `next`, `status` and later `init` all call it (design §4.1, O4; plan review, 2026-12-07):
   - it is read-only and runs no exit checks;
   - it runs the state script only once `specs/` exists;
   - it reads the state script from `${CLAUDE_PLUGIN_ROOT}` and passes execute's folder;
@@ -74,7 +74,7 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 - An existing v5 item runs through `/speclane:execute` and `/speclane:finalize` unchanged, and its files stay byte-identical after a reconcile (N2).
 - Reconcile prints the right phase for one fixture item per type.
 
-## Phase 3: `/speclane:next`, the inbox and questions (M) — 0.3.0
+## Phase 3: `/speclane:next`, the inbox and questions (M) — 0.2.0, with phase 2
 
 - New skill `skills/next/SKILL.md` (design §4.2):
   - with an item, it runs the phase, checks its output keys, runs its exit check once, and writes and commits the record through a script (N6);
