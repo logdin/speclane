@@ -1,6 +1,6 @@
 # ADR-0002: The phase library is built in; a project configures flows only by waiving phases and setting parameters
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-07)
 - **Date:** 2026-12-07
 - **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD R3, N2](../work-item-flows/prd.md#requirements), [Design §3.2, §5](../work-item-flows/design.md#32-phase-library)
 
@@ -12,13 +12,14 @@ An agent phase is more than a status. It is also a prompt contract: what the age
 
 ## Decision
 
-1. **The plugin ships the phase library** (Design §3.2). Each phase defines its actor, its output and output schema, and its exit check. Adding a phase is a plugin change with tests.
+1. **The plugin ships the phase library** (Design §3.2). Each phase defines its kind (`record`, or `derived` from the spec files), its actor, the output keys its record must carry, and its exit check. Adding a phase is a plugin change with tests.
 2. **The library has one canonical order.** A flow is a subset of it, so a flow can't put `execute` before `spec`.
 3. **A project can change three things per type** in `.claude/speclane.json`:
    - **waive** a phase, with a reason;
    - set a phase's **parameters**, such as the converge mode or the reviewer routes;
    - set a phase's **actor** where the library allows a choice, such as `approve: auto` for `chore`.
 4. **An output a phase normally produces is required unless waived with a reason.** This applies inside a phase too: a feature's decide phase may waive the ADR, but it records why.
+5. **Build the overrides only when they are needed.** The first release of flows (plan phase 2) builds `waive` and `run` (`until-waiting`) only. Parameter and actor overrides are allowed by this decision, but are built when a project needs one. The actor override waits for Q7 (`approve: auto` for chores).
 
 ## Options considered
 

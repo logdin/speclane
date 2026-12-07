@@ -1,6 +1,6 @@
 # ADR-0001: Work-item types are profiles over one phase library, and the spec lifecycle stays shared
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-07)
 - **Date:** 2026-12-07
 - **Related:** [ADR-0002](0002-built-in-phases-configurable-flows.md), [PRD G1, G2](../work-item-flows/prd.md#goals), [Design §3](../work-item-flows/design.md#3-domain-model)
 
@@ -16,7 +16,7 @@ Two lifecycles already exist. The **spec lifecycle** (`draft → approved → co
 
 1. **A type is a profile.** It picks an ordered subset of phases from one shared library, the parameters of their exit checks, and the templates they use. A type adds no new state machine.
 2. **The spec lifecycle stays the same for every type that produces commits.** Reconcile, `Spec:` trailers, the 3-round fix cap and `execute-lanes` do not change per type.
-3. **Five built-in types:** `feature`, `bug`, `refactor`, `chore`, `spike`. A hotfix is a `bug` with a flag, not a type.
+3. **Five built-in types:** `feature`, `bug`, `refactor`, `chore`, `spike`. A hotfix is a `bug` with a flag, not a type. `refactor` and `spike` are **provisional** until they are built and run. Neither has been exercised, and `refactor`'s `behaviour-unchanged` check partly rests on a model's judgement. `feature`, `bug` and `chore` were run in the prototype; a v5 item with no type uses an internal `legacy` profile.
 4. **A type exists only if it changes the phases or the acceptance check.** "Enhancement" runs the same as `feature`, so it is not a type.
 
 ## Options considered
@@ -37,4 +37,5 @@ Two lifecycles already exist. The **spec lifecycle** (`draft → approved → co
 
 **Revisit when**
 - a sixth type is proposed: check that it changes phases or acceptance;
-- a type needs its own spec statuses.
+- a type needs its own spec statuses;
+- `refactor` or `spike` is built: confirm it still fits the library without new phases.

@@ -158,7 +158,7 @@ The library has one canonical order (ADR-0002). A flow is a subset of it, in thi
 | Type | Phases | What differs |
 |---|---|---|
 | `feature` | intake · decide · review · spec · approve · execute · finalize · deploy · verify-deployed | Today's path, with the doc set and the deploy checks added |
-| `bug` | intake · diagnose · spec · approve · execute · finalize · deploy · verify-deployed | Diagnose first. The agent drafts two specs in two lanes: SPEC-001 commits a failing regression test, and SPEC-002 (lane B, depends on A) makes it pass (ADR-0004). Then it runs the hand-off check. `hotfix: true` waives finalize's reviewers but keeps the high-risk verify. |
+| `bug` | intake · diagnose · spec · approve · execute · finalize · deploy · verify-deployed | Diagnose first. The agent drafts two specs in two lanes: SPEC-001 commits a failing regression test, and SPEC-002 (lane B, depends on A) makes it pass (ADR-0004). Then it runs the hand-off check. `hotfix: true` waives finalize's reviewers but keeps the high-risk verify. The item merges with `--no-ff` or squash, never rebase, so SPEC-001's failing commit stays off `main`'s first-parent history (ADR-0004). |
 | `refactor` | intake · decide · spec · approve · execute · finalize | Converge mode `behaviour-unchanged`. Decide needs only the ADR; the other docs are waived by default. |
 | `chore` | intake · spec · approve · execute | The agent drafts one spec, with no hand-off check. Sonnet worker. Converge mode `gate`. No grader-model call (R11). Runs until it waits on you (O2). |
 | `spike` | intake · investigate · report | No commits under `Spec:`. The report can seed a `feature` with `/speclane:plan --from`. |

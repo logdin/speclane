@@ -76,4 +76,8 @@ Other fixes:
 
 ## How to review
 
-Comment on the pull request, or edit the docs directly. Decide ADR-0001 first: the other three ADRs assume it. Then give a leaning on Q4, Q7 and Q10 in the [design spec](design.md#9-open-questions). The [plan](plan.md) lists what blocks each later phase.
+The four ADRs were decided on 2026-12-07:
+- ADR-0001, ADR-0002 and ADR-0003 are Accepted;
+- ADR-0004 is Accepted (provisional).
+
+Plan phase 1 shipped in speclane 0.1.4. What is left to review is a leaning on Q4, Q7 and Q10 in the [design spec](design.md#9-open-questions). Comment on the pull request, or edit the docs directly. The [plan](plan.md) lists what blocks each later phase.

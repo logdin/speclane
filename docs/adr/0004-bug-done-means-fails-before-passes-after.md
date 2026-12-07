@@ -1,6 +1,6 @@
 # ADR-0004: A bug is fixed test-first: one spec commits a failing test, the next makes it pass
 
-- **Status:** Proposed (revision 3: test-first, after the second PR #1 review)
+- **Status:** Accepted, provisional (2026-12-07). Revisit after the first five real bug items (see "Revisit when").
 - **Date:** 2026-12-07
 - **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD R6](../work-item-flows/prd.md#functional), [Design §3.3, §4.3](../work-item-flows/design.md#43-converge-modes-and-where-commands-run)
 
@@ -44,10 +44,12 @@ The underlying problem is the order of events. "Fails before" is easy to check w
 
 ## Consequences
 
-- **A failing test sits on the item branch** between lane A and lane B. Finalize's gate runs after both, so `main` never sees it. A run that stops after lane A leaves the branch red, and the item shows as blocked or waiting.
+- **A failing test sits on the item branch** between lane A and lane B. A run that stops after lane A leaves the branch red, and the item shows as blocked or waiting.
+- **Bug items merge with `--no-ff` or squash, never rebase.** SPEC-001's commit fails on purpose. The runbook's `--no-ff` merge keeps `main`'s first-parent history green, so CI and `git bisect --first-parent` are unaffected. A squash merge removes the commit. A rebase merge would put the failing commit directly on `main`'s history.
 - **No runner agent and no new converge mode for bugs.** Plan phase 4 shrinks.
 - **The bug flow drafts two specs, not one.** The spec drafter writes a two-lane table: `A | SPEC-001`, `B | SPEC-002 | depends on A`.
 
 **Revisit when**
+- the first five real bug items are done: check fix rounds, escape-hatch use, grader calls and whether any worker hesitated over the failing test. Then drop "provisional" or amend;
 - workers refuse or "fix" the failing test in lane A. A live run on 2026-12-07 (design Q12) saw the worker commit it as asked, but that was a single run;
 - more than about a third of bug items use the escape hatch.

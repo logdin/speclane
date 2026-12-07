@@ -18,10 +18,10 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 
 | Phase | Blocked on |
 |---|---|
-| 1 | — (Q1 is checked during the phase) |
-| 2 | ADR-0001, ADR-0002, ADR-0003 |
+| 1 | — (shipped in 0.1.4) |
+| 2 | — (ADR-0001 to ADR-0003 accepted) |
 | 3 | Phase 2 |
-| 4 | Phase 3, ADR-0004, Q5, Q7 |
+| 4 | Phase 3, Q5, Q7 (ADR-0004 accepted, provisional) |
 | 5 | Phase 2 |
 | 6 | Phase 3, Q4 |
 | 7 | Phase 3, Q10 |
@@ -33,7 +33,9 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 
 **Exit:** the four ADRs are marked Accepted or Rejected.
 
-## Phase 1: Group the run display by lane (S) — 0.1.4 — in review as PR #2
+**Done 2026-12-07:** ADR-0001, ADR-0002 and ADR-0003 are Accepted. ADR-0004 is Accepted (provisional), to be revisited after five real bug items. Q4, Q7 and Q10 still need a leaning; they block phases 6, 4 and 7.
+
+## Phase 1: Group the run display by lane (S) — shipped in 0.1.4 (PR #2, release PR #3)
 
 - `workflows/execute.js:329`, `:381`, `:426`: set `opts.phase` to `` `Lane ${l.lane}` ``. Remove `meta.phases` (`:100-104`).
 - Add `log()` lines for each spec event (design §6.1). Say `converge pass`, not `done`.
@@ -59,7 +61,7 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
   - it reads the state script from `${CLAUDE_PLUGIN_ROOT}` and passes execute's folder;
   - it reads `converge: untestable` from spec frontmatter.
 - The state script gains `specs` and `lanes` fields in its output, added alongside the existing ones.
-- Add `flows` and `intake` to `schema/speclane.schema.json` and `docs/config.md`.
+- Add `flows` and `intake` to `schema/speclane.schema.json` and `docs/config.md`. `flows.<type>` supports only `waive` and `run` for now (ADR-0002, decision 5).
 - Scratch-repo tests:
   - each type's phase order;
   - a later pass never re-opens a recorded phase, while derived phases follow the spec files;
