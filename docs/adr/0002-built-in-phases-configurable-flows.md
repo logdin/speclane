@@ -13,7 +13,7 @@ An agent phase is more than a status. It is also a prompt contract: what the age
 ## Decision
 
 1. **The plugin ships the phase library** (Design §3.2). Each phase defines its actor, its output and output schema, and its exit check. Adding a phase is a plugin change with tests.
-2. **The library has one canonical order.** A flow is a subset of it, so a flow can't put `implement` before `spec`.
+2. **The library has one canonical order.** A flow is a subset of it, so a flow can't put `execute` before `spec`.
 3. **A project can change three things per type** in `.claude/speclane.json`:
    - **waive** a phase, with a reason;
    - set a phase's **parameters**, such as the converge mode or the reviewer routes;

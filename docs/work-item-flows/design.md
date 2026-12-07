@@ -1,6 +1,6 @@
 # Design spec: Work-item flows
 
-- **Status:** Draft for review (revision 3: test-first bugs and open gaps, after the second PR #1 review)
+- **Status:** Draft for review (revision 4: rules settled by the prototype)
 - **Date:** 2026-12-07
 - **Implements:** [PRD](prd.md) · **Decisions:** [ADR-0001](../adr/0001-types-are-profiles-over-one-phase-library.md) · [ADR-0002](../adr/0002-built-in-phases-configurable-flows.md) · [ADR-0003](../adr/0003-repo-is-the-system-of-record.md) · [ADR-0004](../adr/0004-bug-done-means-fails-before-passes-after.md) · **Delivery:** [Plan](plan.md)
 
@@ -8,7 +8,16 @@ This document is the feature-level **design spec**. It is not a speclane spec, w
 
 Facts marked **(verified)** were checked on 2026-12-07 against this repository at `8ccbf40`, or against the source named. Facts marked **(unverified)** still need checking before the plan phase that depends on them.
 
-**Revision 3** responds to the second review of PR #1:
+**Revision 4** applies what the [prototype](https://github.com/logdin/speclane/tree/claude/prototype-item-flows/prototype/item-flows) showed by running the rules. Its 16 scenarios are in `FINDINGS.md` there.
+
+- **`spec`, `approve` and `execute` keep no record.** They are worked out from the spec files. So approving a spec is its own record, and legacy items need no writes (§3.2, §3.7, O9).
+- **`implement` and `converge` are one `execute` phase,** because one `/speclane:execute` run does both (§3.2, O10).
+- **Every gap in §10 is settled,** each by a rule a prototype scenario confirmed.
+- **Chores need a per-lane grader setting in `execute-lanes`,** which the prototype confirmed is missing today (§4.3).
+- **Finalize writes its record through a script** (§3.2).
+- **Q1 is closed.** Lane groups show in run order, confirmed in a live run (PR #2).
+
+**Revision 3** responded to the second review of PR #1:
 
 - Bugs are now test-first: SPEC-001 commits a failing test, and SPEC-002 makes it pass. The existing grader checks both at HEAD. The runner agent, the file swap and the failure-text matching are gone (ADR-0004, §4.3).
 - Chores converge with the existing grader agent on Sonnet. There is no runner agent (§4.3, O6).
@@ -29,21 +38,21 @@ Facts marked **(verified)** were checked on 2026-12-07 against this repository a
 
 ```
  intake ──► item (repo files)                        phase library (built in)
- /speclane:new   README frontmatter: type, issue      phase · actor · output keys · exit check
- #issue | ask    phases/<phase>.md = exit records     flows = subsets, per type (§3.3)
+ /speclane:new   README frontmatter: type, issue      phase · kind · actor · exit check
+ #issue | ask    phases/<phase>.md = exit records     kind: record | derived (from spec files)
                         │
          /speclane:next <item>                        /speclane:next   (no item)
            1. reconcile: current phase = first phase   → inbox over all local branches:
-              with no pass record (never re-checks)       waiting on you, then ready
-           2. actor is you? → say what to do
-           3. else run phase → check output keys → run exit check once → write record → commit
+              not passed (record or spec files)           waiting on you, then ready
+           2. human phase? check what you did → record it, or say what to do
+           3. agent phase → run it → check keys → exit check once → write record → commit
                         │
-     implement/converge reuse /speclane:execute + execute-lanes (spec lifecycle unchanged)
+     execute phase reuses /speclane:execute + execute-lanes (spec lifecycle unchanged)
                         │
      board: all items × phases, from the same reconcile (§6.2)
 ```
 
-- **Exit results are recorded, not recomputed.** A phase's exit check runs once, when the phase ends. Its result is committed as a record. Reconcile only reads records. This is the same rule speclane uses for spec statuses: they move forward only (§4.1).
+- **Two kinds of phase.** A *recorded* phase's exit check runs once, when the phase ends, and its result is committed as a record that is never re-checked. A *derived* phase (`spec`, `approve`, `execute`) passes whenever the spec files say so. The spec files are already a record that moves forward only (§3.2, §4.1).
 - **One reconcile, three readers.** `/speclane:next`, the inbox and the board all read the same computed state (ADR-0003).
 - **The spec lifecycle doesn't change.** Execute, converge and the trailer rules stay as they are in `skills/execute/SKILL.md` (ADR-0001).
 
@@ -120,35 +129,38 @@ An item is **`dropped`** only when you set `state: dropped` and a `dropped_reaso
 
 ### 3.2 Phase library
 
-The library has one canonical order (ADR-0002). A flow is a subset of it, in this order. "Output keys" are the frontmatter keys that the phase's record must carry. A script checks they are present and of the right kind. That is the extent of the "schema"; there is no schema language for markdown.
+The library has one canonical order (ADR-0002). A flow is a subset of it, in this order.
 
-| # | Phase | Actor | Output keys (in `phases/<phase>.md`) | Exit check (run once, when the phase ends) |
-|---|---|---|---|---|
-| 1 | `intake` | agent drafts; you confirm the type | `type`, `ask`, `source` | You confirmed the type |
-| 2 | `diagnose` | agent | `observed`, `expected`, `root_cause`, `confidence` (`confirmed` \| `inferred`), `test_plan` | Keys present. This check is weak on purpose: the real check of diagnose is SPEC-001's converge, which needs a test that fails at HEAD and exercises `root_cause` (ADR-0004). |
-| 3 | `investigate` | agent | `question`, `answer`, `facts` (each `verified` \| `unverified`) | Every fact is marked; `answer` is present or the question is marked unanswerable |
-| 4 | `decide` | agent writes; you accept ADRs | doc set (§3.6); the record lists the files | ADRs `Accepted`; no open Q blocks delivery phase 1 |
-| 5 | `review` | reviewer agents | the report path | You dismissed or resolved each blocker |
-| 6 | `spec` | `feature` and `refactor`: **you**, by running `/speclane:init`. `bug` and `chore`: agent (§4.5) | `specs` (list), `handoff` (`run` \| `skipped`) | Spec files and lanes table pass the state script's checks. For `feature` and `refactor`, the hand-off report exists. |
-| 7 | `approve` | you (or `auto` where allowed) | — | Every spec is `approved` or later |
-| 8 | `implement` | workers | — | Every spec is `committed` or later (from trailers) |
-| 9 | `converge` | grader agent (§4.3) | — | Every spec is `done` |
-| 10 | `finalize` | reviewers | report path | Today's done gate and validation report |
-| 11 | `deploy` | you or a configured command | `sha`, `env`, `at`, `how` | Record exists (Q10) |
-| 12 | `verify-deployed` | agent or you | `checks`, `result` | `result: pass` |
-| 13 | `report` | agent | an ADR or plan draft path | The file exists with status `Proposed` |
+- **Kind `record`:** the phase ends with a record in `phases/<phase>.md`. The record carries the "output keys", frontmatter keys that a script checks are present. That is the extent of the "schema"; there is no schema language for markdown. A record is written once and never re-checked.
+- **Kind `derived`:** no record. The phase passes when its predicate over the spec files holds. Spec statuses already move forward only and are reconciled from git, so they *are* the record (O9).
 
-- **Phases 8–10 are recomputed, not recorded.** Their checks read spec statuses, which already move forward only. So they can't go backwards.
-- **Phases 6–10 call today's commands.** The flow doesn't replace them.
+| # | Phase | Kind | Actor | Output keys | Exit check |
+|---|---|---|---|---|---|
+| 1 | `intake` | record | you confirm the type, inside `/speclane:new` | `type`, `ask`, `source` | You confirmed the type |
+| 2 | `diagnose` | record | agent | `observed`, `expected`, `root_cause`, `confidence` (`confirmed` \| `inferred`), `test_plan` | Keys present. Weak on purpose: the real check is SPEC-001's converge (ADR-0004). |
+| 3 | `investigate` | record | agent | `question`, `answer`, `facts` (each `verified` \| `unverified`) | Every fact is marked; `answer` is present or the question is marked unanswerable |
+| 4 | `decide` | record | agent writes; you accept ADRs | doc set (§3.6); the record lists the files | ADRs `Accepted`; no open Q blocks delivery phase 1 |
+| 5 | `review` | record | reviewer agents | the report path | You dismissed or resolved each blocker |
+| 6 | `spec` | derived | `feature`, `refactor`: **you**, by running `/speclane:init`. `bug`, `chore`: agent (§4.5) | — | Spec files exist in the type's shape (bug: two specs in lanes A and B; chore: one) and pass the state script's pre-flight |
+| 7 | `approve` | derived | you (or `auto` where allowed) | — | Every spec is `approved` or later |
+| 8 | `execute` | derived | `/speclane:execute` (workers and grader) | — | Every spec is `done` |
+| 9 | `finalize` | record | `/speclane:finalize`; its script writes the record | `verdict`, `report` | `verdict: pass` |
+| 10 | `deploy` | record | you or a configured command | `sha`, `env`, `how` | Record exists (Q10) |
+| 11 | `verify-deployed` | record | agent or you | `checks`, `result` | `result: pass` |
+| 12 | `report` | record | agent | an ADR or plan draft path | The file exists with status `Proposed` |
+
+- **Derived phases can go back, by design.** A new draft spec reopens `spec` or `approve`. Unblocking a spec reopens `execute`. They mirror spec statuses, and that is correct (prototype: `test_new_draft_spec_reopens_approve`).
+- **Recorded phases never go back on their own.** Diagnose stays passed after the fix lands (prototype: `test_bug_flow_and_monotonic_after_fix`). Only redo removes a record (§4.2).
+- **Phases 6–9 call today's commands.** The flow doesn't replace them.
 
 ### 3.3 Flows
 
 | Type | Phases | What differs |
 |---|---|---|
-| `feature` | intake · decide · review · spec · approve · implement · converge · finalize · deploy · verify-deployed | Today's path, with the doc set and the deploy checks added |
-| `bug` | intake · diagnose · spec · approve · implement · converge · finalize · deploy · verify-deployed | Diagnose first. The agent drafts two specs in two lanes: SPEC-001 commits a failing regression test, and SPEC-002 (lane B, depends on A) makes it pass (ADR-0004). Then it runs the hand-off check. `hotfix: true` waives finalize's reviewers but keeps the high-risk verify. |
-| `refactor` | intake · decide · spec · approve · implement · converge · finalize | Converge mode `behaviour-unchanged`. Decide needs only the ADR; the other docs are waived by default. |
-| `chore` | intake · spec · approve · implement · converge | The agent drafts one spec, with no hand-off check. Sonnet worker. Converge mode `gate`. No grader-model call (R11). Runs until it waits on you (O2). |
+| `feature` | intake · decide · review · spec · approve · execute · finalize · deploy · verify-deployed | Today's path, with the doc set and the deploy checks added |
+| `bug` | intake · diagnose · spec · approve · execute · finalize · deploy · verify-deployed | Diagnose first. The agent drafts two specs in two lanes: SPEC-001 commits a failing regression test, and SPEC-002 (lane B, depends on A) makes it pass (ADR-0004). Then it runs the hand-off check. `hotfix: true` waives finalize's reviewers but keeps the high-risk verify. |
+| `refactor` | intake · decide · spec · approve · execute · finalize | Converge mode `behaviour-unchanged`. Decide needs only the ADR; the other docs are waived by default. |
+| `chore` | intake · spec · approve · execute | The agent drafts one spec, with no hand-off check. Sonnet worker. Converge mode `gate`. No grader-model call (R11). Runs until it waits on you (O2). |
 | `spike` | intake · investigate · report | No commits under `Spec:`. The report can seed a `feature` with `/speclane:plan --from`. |
 
 ### 3.4 Item layout
@@ -204,9 +216,9 @@ The decide phase writes the document set from §2.5 into `docs/`, with `design.m
 
 An item whose README has no `type` uses the internal **`legacy`** profile. It is not a sixth type.
 
-- Its flow is: spec · approve · implement · converge · finalize.
+- Its flow is: spec · approve · execute · finalize.
 - Earlier phases count as implicitly waived.
-- Reconcile reads a legacy item without writing to it.
+- `spec`, `approve` and `execute` are derived phases, so a legacy item reconciles from its spec files alone, and nothing is written (prototype: `test_legacy_item_reads_without_writing`).
 - `/speclane:next` adds `type: feature` and the implied waivers only when you advance the item with it.
 - `/speclane:execute` and `/speclane:finalize` keep working on legacy items unchanged (N2).
 
@@ -218,8 +230,9 @@ Reconcile is a read-only script. It runs no exit checks and runs no commands exc
 
 1. Read the README frontmatter, the waivers (config and item), and `phases/*.md`.
 2. Walk the flow in canonical order, skipping waived phases. The current phase is the first one that:
-   - has no `exit: pass` record (for phases 1–7 and 11–13); or
-   - fails its spec-status check (for phases 8–10).
+   - has no `exit: pass` record (recorded phases); or
+   - fails its predicate over the spec files (derived phases).
+   A spec that is `blocked` makes the item `blocked`, whatever the current phase.
 3. Only once `specs/` exists, run today's state script without `--write`. Use `${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md` and pass execute's folder as the skill-folder argument (O4).
 4. Work out the state (§3.1).
 
@@ -227,7 +240,7 @@ Reconcile is a read-only script. It runs no exit checks and runs no commands exc
 
 | Option | Cost | What it locks in | When we'd regret it |
 |---|---|---|---|
-| **A committed record per phase, written once (chosen)** | A commit per phase transition | Phases move forward only, as spec statuses do | When a record is wrong. Fix: delete it in a commit, and the phase runs again. |
+| **Records for recorded phases, spec files for the rest (chosen)** | A commit for each recorded phase | Phases move forward only, as spec statuses do | When a record is wrong. Fix: redo (§4.2). |
 | Recompute every exit check on each reconcile | Commands run on every inbox call | Nothing stored | At once. Diagnose's "repro fails" turns false after the fix, and the item drops back. |
 | Cache the phase in README frontmatter | One field | Frontmatter becomes the source, against ADR-0003 | When the cache and git disagree with nothing to settle it |
 
@@ -237,11 +250,17 @@ Reconcile is a read-only script. It runs no exit checks and runs no commands exc
 
 - **With an item:**
   1. Reconcile.
-  2. If the item is `waiting-on-human`, print exactly what to do and stop: "run `/speclane:init 42-…`", "approve SPEC-001", or "answer Q2 in questions.md".
-  3. Otherwise run the current phase.
-  4. Check the output keys. Run the exit check once, and write the record.
+  2. If the item's furthest copy is on another branch, refuse and name that branch (§6.3).
+  3. **Human phase:** check what you have already done, for example a deploy record you wrote. If the check passes, write the record with `checked_by: human` and go on. Otherwise print exactly what to do and stop: "run `/speclane:init 42-…`", "approve SPEC-001", or "answer Q2 in questions.md". Derived human phases such as `approve` pass by themselves once you act.
+  4. **Agent phase:** run it. For a recorded phase, check the output keys, run the exit check once, and write the record.
   5. Commit the record with `chore(items): <slug> <phase> <pass|fail>`, through a script (N6).
   6. Repeat for the next phase only if the type runs until waiting (O2).
+- **Retry:** a `fail` record is replaced by the next attempt's record, with `attempt` counting up. Two failed attempts block the item.
+- **Redo:** `/speclane:next <item> --redo <phase>` deletes that phase's record and every later record, in one commit. Nothing stale survives. Redo is also how you unblock an item (prototype: `test_retry_block_and_redo`).
+- **Measured call counts (prototype):**
+  - a chore takes `/speclane:new`, two `next` calls and one approval;
+  - a bug with deploy waived takes four `next` calls and one approval: diagnose, spec, execute, finalize.
+  - The call that drafts specs already reports "approve", so approval costs no extra call.
 - **Without an item:** print the inbox (§6.3).
 
 **Options considered for how much one call does (O2):**
@@ -265,7 +284,11 @@ Workflow scripts can't run commands, and the converge agent is read-only (§2.1)
 | `behaviour-unchanged` | refactor (later) | `graderModel` | The existing tests pass. `git diff --name-status` over the spec's commits shows no modified test file (renames allowed). Whether the public API changed beyond what the spec lists is **a model's judgement**: speclane has no API diff that works across languages. |
 | `gate` | chore | **Sonnet**, set per lane | The spec's acceptance criteria are the project's gate commands, each expected to exit 0. The converge agent runs them like any acceptance command. A project with no `analyze` or `test` command can't use it: pre-flight error. |
 
-- **`gate` needs one change in `execute-lanes`:** a per-lane grader model, like today's per-lane `worker`. The prototype checks this in the harness (§10).
+- **`gate` needs one change in `execute-lanes`:** a per-lane `grader` setting, like today's per-lane `worker`. It is read by `convergeSpecs` and carried in the state script's lane input. Today a `sonnet` worker lane still converges on the global `graderModel`, which the prototype's harness test confirmed.
+- **Test-first bugs need no change.** In the prototype's harness tests against today's `execute-lanes`:
+  - lane A converges before lane B starts;
+  - a test that catches nothing blocks lane A, and lane B is skipped;
+  - SPEC-001 is never re-graded after the fix.
 - **For chores, the worker and grader are both on Sonnet.** That gives up the different-model split. It is acceptable because the verdict comes from commands, not judgement.
 
 **Log line wording.** `execute-lanes` logs `converge pass`, not `→ done`. Only the skill's results step decides `done`, because a pass behind a blocked spec stays `committed` (§2.1).
@@ -350,6 +373,8 @@ Items and their exit records live on whichever branch the work happens on. That 
 - **Reading:** the inbox lists `refs/heads/*`. For each branch it reads `{workDir}/items/*/README.md` and `phases/*.md` with `git show <branch>:<path>`, without checking anything out.
 - **One item on several branches:** the copy with the furthest phase wins, and the board shows its branch.
 - **Spec statuses on other branches:** read from spec frontmatter as committed on that branch. Trailers are reconciled only for the current checkout. The board marks those rows "as of the last run".
+- **`next` refuses** an item whose furthest copy is on another branch, and names that branch (prototype: `test_inbox_reads_other_branches_and_next_refuses_elsewhere`).
+- **Cost:** every call reconciles every item on every local branch. Cache the results by branch tip, and skip items that are `done` on the default branch.
 - **Not covered:** uncommitted changes in other worktrees.
 
 **Options considered (O7):**
@@ -391,8 +416,10 @@ Model calls per item, on the happy path with no fix rounds. "Session" means the 
 Fixtures: scratch repos built by `tests/scripts/test_scripts.py`. Each has one item per type, in these states: new, mid-flow, waiting on you, blocked, done, and legacy.
 
 Cases:
+The prototype's 12 scenarios (`test_flowproto.py`) and 4 harness scenarios (`bug_lanes.test.mjs`) are the seed for these tests.
+
 - **Reconcile:**
-  - the current phase follows the records, and a later pass never re-opens an earlier phase;
+  - the current phase follows records and spec files, and a later pass never re-opens a recorded phase;
   - waivers pass a phase;
   - legacy items start at `spec` and nothing is written;
   - no state script runs before `specs/` exists.
@@ -435,19 +462,25 @@ Cases:
 | O5 | Items with no `type` use an internal `legacy` profile. | §3.7 |
 | O6 | No runner agent. Chores converge with the existing grader agent on Sonnet, set per lane. (Revision 2's runner was dropped in revision 3.) | §4.3 |
 | O7 | The inbox and board read every local branch through `git show`. | §6.3 |
-| O8 | Exit results are committed records, written once (§4.1). | §4.1 |
+| O8 | Exit results of recorded phases are committed records, written once. | §4.1 |
+| O9 | `spec`, `approve` and `execute` are derived from spec files and keep no record. | §3.2 |
+| O10 | `implement` and `converge` are merged into one `execute` phase. | §3.2 |
 
-## 10. Known gaps, to settle with the prototype
+## 10. Gaps from the second review, settled by the prototype
 
-The second review found these. They concern state semantics that a running prototype answers better than another paper revision. Each will be fixed here once the prototype has settled it.
+Each row was settled by running it in the [prototype](https://github.com/logdin/speclane/tree/claude/prototype-item-flows/prototype/item-flows). The scenario names are in `test_flowproto.py` unless marked.
 
-| Gap | The problem | Prototype candidate |
-|---|---|---|
-| Human phases never get recorded | `next` stops when an item waits on you, so nothing writes the record for `approve`, `intake`, `decide` or the feature `spec` phase. The item waits forever. | Before saying an item waits on you, run the human phase's exit check. On a pass, write the record with `checked_by: human` and continue. |
-| Legacy items look stuck at `spec` | They have no records, and reconcile won't write any | For legacy items, work out `spec` and `approve` from spec statuses instead of records |
-| Finalize is mislabelled | Its check is a validation report, not spec statuses; the report may not be committed | Make finalize a recorded phase whose record keeps the verdict |
-| Redo, retry and unblock are undefined | Deleting one record leaves later ones in place. "Written once" conflicts with `attempt`. There is no way to unblock an item. | Redo deletes the record for that phase and every later one, in one commit. A `fail` record is replaced by the next attempt's record. Unblock means deleting the `fail` record. |
-| Phases 8–10 can go backwards | Unblocking a spec or adding a draft reopens implement or converge | Accept it: these phases mirror spec statuses on purpose, and going back is correct there |
-| Inbox items checked out elsewhere | `next` can't act on an item whose branch is checked out in another worktree | `next` refuses an item whose winning copy isn't on the current branch, and names that branch |
-| The plan's live exits use later phases | Phase 3's exit needs intake (phase 4) and decide (phase 6). Phase 4's needs deploy (phase 7). `review` has no phase. | Each live exit names the waivers it uses. `review` goes into phase 6. |
-| N6 is overstated | init, finalize and decide still write with the Write tool | Limit N6 to the writes `next` makes |
+| Gap | Rule | Where | Scenario |
+|---|---|---|---|
+| Human phases never get recorded | Derived phases need no record. For recorded human phases, `next` checks what you did before saying it waits. | §3.2, §4.2 | `test_chore_takes_new_plus_two_calls`, `test_human_phase_recorded_when_done` |
+| Legacy items look stuck at `spec` | Derived phases reconcile from spec files; nothing is written | §3.7 | `test_legacy_item_reads_without_writing` |
+| Finalize is mislabelled | A recorded phase; finalize's script writes the record with the verdict | §3.2 | (rule; the prototype's `finalize` callback writes `verdict`) |
+| Redo, retry and unblock are undefined | Retry replaces a `fail` record. Redo deletes from that phase on, and also unblocks. | §4.2 | `test_retry_block_and_redo`, `test_blocked_spec_blocks_item_and_unblock_resumes` |
+| Phases 8–10 can go backwards | Accepted for derived phases, by design | §3.2 | `test_new_draft_spec_reopens_approve` |
+| Inbox items checked out elsewhere | `next` refuses and names the branch | §4.2, §6.3 | `test_inbox_reads_other_branches_and_next_refuses_elsewhere` |
+| The plan's live exits use later phases | Each live exit names the waivers it uses; `review` goes into plan phase 6 | Plan | — |
+| N6 is overstated | N6 covers only the writes `next` makes | PRD N6 | — |
+| (new) Chores can't converge on Sonnet | Per-lane `grader` setting | §4.3 | `bug_lanes.test.mjs` (GAP scenario) |
+| (new) implement and converge cost two calls | Merged into `execute` | §3.2 | call counts in `test_bug_flow_and_monotonic_after_fix` |
+
+**Still open:** Q12 (a worker committing a test that must fail) needs a live run. The prototype also read spec statuses from frontmatter, not through the real state script from `Spec:` trailers.

@@ -1,6 +1,6 @@
 # PRD: Work-item flows in speclane
 
-- **Status:** Draft for review (revision 3: test-first bugs and open gaps, after the second PR #1 review)
+- **Status:** Draft for review (revision 4: rules settled by the prototype)
 - **Date:** 2026-12-07
 - **Decisions:** [ADR-0001](../adr/0001-types-are-profiles-over-one-phase-library.md) (types as profiles) · [ADR-0002](../adr/0002-built-in-phases-configurable-flows.md) (built-in phases) · [ADR-0003](../adr/0003-repo-is-the-system-of-record.md) (repo is the record) · [ADR-0004](../adr/0004-bug-done-means-fails-before-passes-after.md) (bug acceptance)
 - **Design:** [Design spec](design.md) · **Delivery:** [Plan](plan.md)
@@ -95,7 +95,8 @@ speclane also gives no view of where an item stands. You find out that you are t
 All of these come from items and git history. Exit records are commits, so their dates give phase timings. No telemetry is needed.
 
 - **Bug fixes are proven.** Every `bug` item has a SPEC-001 whose converge confirmed a failing test, and a SPEC-002 whose converge confirmed it passing, except items on the escape hatch. Escape-hatch items stay under a third.
-- **Chores are cheap.** A `chore` item takes two `/speclane:next` calls and one approval, with no grader-model call.
+- **Chores are cheap.** A `chore` item takes `/speclane:new`, two `/speclane:next` calls and one approval, with no grader-model call. The prototype measured this.
+- **Bugs are short.** A `bug` item with deploy waived takes four `/speclane:next` calls and one approval. The prototype measured this, once `implement` and `converge` were merged into `execute`.
 - **You aren't the hidden blocker.** Measure the time between the record before a human phase and the human phase's record.
 - **Fix rounds per type.** If a type averages near the cap, its flow is missing a phase.
 - **Follow-up fixes, between types only.** A later item that links the same issue as an earlier item counts against the earlier one. A comparison with ad-hoc work isn't planned: ad-hoc commits rarely carry `Refs:`, so the history gives no fair baseline (Q9).

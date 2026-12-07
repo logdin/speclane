@@ -1,6 +1,6 @@
 # Work-item flows: design docs
 
-- **Status:** Draft for review (revision 3: test-first bugs and open gaps, after the second PR #1 review)
+- **Status:** Draft for review (revision 4: rules settled by the prototype)
 - **Date:** 2026-12-07
 
 speclane today has one path, built for features that need several specs. This proposal gives each kind of work (feature, bug, refactor, chore, spike) a flow of phases sized to it. Each phase is checked by something other than the agent that did it. `/speclane:next` runs the next phase, and an inbox lists what is waiting on you. The idea came from whiteboarding "a Jira workflow for agents" that a small team, or one person, can run without anyone to manage it.
@@ -33,13 +33,26 @@ These docs follow a docs-first format used on another project (design §2.5), as
 - **A bug fix is proven by ordering, not machinery.** Checking "fails before" after the fix lands needed ever more machinery, and kept failing review. Writing the test first makes "before" simply HEAD at an earlier point (ADR-0004).
 - **Phases must only move forward.** Spec statuses work because they are recorded and never recomputed. Item phases need the same rule (design §4.1).
 
+## What revision 4 changed
+
+A [prototype](https://github.com/logdin/speclane/tree/claude/prototype-item-flows/prototype/item-flows) ran the state rules instead of reasoning about them on paper. It has 12 scenarios in scratch git repos, plus 4 harness scenarios against today's `execute-lanes`. Its `FINDINGS.md` has the details.
+
+- **`spec`, `approve` and `execute` keep no record.** They are worked out from the spec files, which already move forward only. That alone fixed the "human phases never recorded" blocker and the stuck legacy items.
+- **`implement` and `converge` are one `execute` phase.** A bug now takes four `next` calls; a chore takes two.
+- **Each gap in design §10 is settled** by a rule a scenario confirmed: retry and redo (redo also unblocks), `next` refusing items whose furthest copy is on another branch, and finalize writing a record through a script.
+- **Found:** chores need a per-lane grader setting in `execute-lanes` (plan phase 4).
+- **Verified:** test-first bugs run on today's `execute-lanes` unchanged.
+- **Plan phase 1 shipped for review as PR #2.** Its live run closed Q1.
+
+Still open: Q12, whether a worker will commit a test that must fail, which needs a live run.
+
 ## What revision 3 changed
 
 A second independent review found two more blockers and several major gaps.
 
 - **The bug check is now test-first** (ADR-0004). SPEC-001 commits a failing test, and SPEC-002 makes it pass. The existing grader checks each one at HEAD. This removed revision 2's runner agent, file swap and failure-text matching, along with five findings that came with them.
 - **Chores converge on Sonnet** with the existing grader agent. There is no new agent.
-- **The other state-logic gaps are listed in [design §10](design.md#10-known-gaps-to-settle-with-the-prototype),** each with a candidate rule. A prototype will settle them before the next revision: recording human phases, legacy items, redo and unblock, finalize as a recorded phase, and the inbox's handling of other worktrees.
+- **The other state-logic gaps are listed in [design §10](design.md#10-gaps-from-the-second-review-settled-by-the-prototype),** each with a candidate rule. A prototype will settle them before the next revision: recording human phases, legacy items, redo and unblock, finalize as a recorded phase, and the inbox's handling of other worktrees.
 
 ## What revision 2 changed
 
