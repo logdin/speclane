@@ -72,7 +72,7 @@ Facts marked **(verified)** were checked on 2026-12-07 against this repository a
 
 - **The run display is built from three things only:** phase groups (`meta.phases`, `phase()`, `opts.phase`), agent labels, and `log()` lines. There is no status badge for each item and no custom rendering.
 - **`meta` must be a plain literal,** so it can't list lane names that come from `args`.
-- **A `phase()` or `opts.phase` with no matching `meta` entry gets its own progress group.** How those groups are ordered in `/workflows` is **(unverified)** (Q1).
+- **A `phase()` or `opts.phase` with no matching `meta` entry gets its own progress group.** They are ordered by first use, which is run order (**verified** 2026-12-07 in a live run, Q1).
 - **The display lasts for the session.** It can't be the lifecycle view.
 
 ### 2.3 Vercel Board (read from the launch post, 18 Nov 2026, via a subagent summary on 2026-12-07)
@@ -411,7 +411,7 @@ Cases:
 
 | ID | Question | Blocks | Status / leaning |
 |---|---|---|---|
-| Q1 | How does `/workflows` order groups that aren't in `meta.phases`? | Plan phase 1 exit | Open. Check in the phase 1 live run. |
+| Q1 | How does `/workflows` order groups that aren't in `meta.phases`? | — | Closed (2026-12-07, live run in a scratch project, PR #2). Groups appear in run order (`Lane A` index 1, `Lane B` index 2), and the fix agent sits inside its lane. Read from the run record's `workflowProgress`, not a screenshot. |
 | Q2 | Does `CLAUDE_SKILL_DIR` point at the running skill's folder, so `../execute/SKILL.md` resolves? | — | Closed (revision 2). Use `${CLAUDE_PLUGIN_ROOT}`, as execute does (`skills/execute/SKILL.md:22`). |
 | Q3 | Is putting the parent's source files back in the session's tree safe enough for the before run? | — | Closed (revision 3). Test-first bugs need no swap (ADR-0004). |
 | Q4 | Is a feature's delivery phase a child item (`parent:`) or a folder inside the feature item? | Plan phase 6 | Open. Leaning: a child item. |
