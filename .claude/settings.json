@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "speclane": {
+      "source": {
+        "source": "github",
+        "repo": "logdin/speclane"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "speclane@speclane": true
+  }
+}
