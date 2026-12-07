@@ -75,6 +75,12 @@ class Legacy(unittest.TestCase):
         r.record('finalize', verdict='pass', report='reports/validation.md')
         self.assertEqual(r.state()[1]['state'], 'done')
 
+    def test_spec_phase_from_init_waits_on_you(self):
+        r = Item(self, [], [])               # an item folder with no specs yet: specs come from /speclane:init
+        code, out = r.state()
+        self.assertEqual((out['phase'], out['state']), ('spec', 'waiting-on-human'))
+        self.assertIn('/speclane:init fx', out['why'])
+
     def test_draft_spec_waits_for_approval(self):
         r = Item(self, [S('SPEC-001', 'A', status='draft')], ONE)
         code, out = r.state()

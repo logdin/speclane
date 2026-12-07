@@ -55,6 +55,9 @@ FLOWS = {
     'legacy':   ['spec', 'approve', 'execute', 'finalize'],                       # internal: items with no type
 }
 SPEC_SHAPE = {'bug': 2, 'chore': 1}   # bug: test-first, SPEC-001 + SPEC-002 (ADR-0004)
+# The spec phase is yours where specs come from /speclane:init (disable-model-invocation: only you can start it);
+# for bug and chore, /speclane:next drafts them (design §3.2, §4.5).
+SPEC_BY_HUMAN = {'feature', 'refactor', 'legacy'}
 MAX_ATTEMPTS = 2                       # failed attempts of a recorded phase before the item is blocked
 RUN_DEFAULT = {'chore': 'until-waiting'}
 HUMAN_HINT = {
@@ -240,11 +243,13 @@ def reconcile(root, item_abs, cfg):
             rec = it['records'].get(ph) or {}
             if rec.get('exit') == 'pass':
                 continue
-            if rec.get('exit') == 'fail' and int(rec.get('attempt') or 1) >= MAX_ATTEMPTS:
-                out.update(phase=ph, state='blocked', why=f'{ph} failed {rec.get("attempt")} times: {rec.get("why") or "see its record"}')
+            attempt = int(rec['attempt']) if str(rec.get('attempt') or '').isdigit() else 1
+            if rec.get('exit') == 'fail' and attempt >= MAX_ATTEMPTS:
+                out.update(phase=ph, state='blocked', why=f'{ph} failed {attempt} times: {rec.get("why") or "see its record"}')
                 return finish(out, specs, it)
         out['phase'] = ph
-        if p['actor'] == 'human':
+        actor = 'human' if ph == 'spec' and typ in SPEC_BY_HUMAN else p['actor']
+        if actor == 'human':
             drafts = ', '.join(k for k, s in specs.items() if s['status'] == 'draft')
             out.update(state='waiting-on-human', why=HUMAN_HINT.get(ph, '').format(slug=slug, ids=drafts or '-'))
         else:
