@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.4 (2026-12-07)
 
 - execute-lanes: `/workflows` now groups agents by lane (`Lane A`, `Lane B`, …) instead of by kind (Converge, Implement, Fix), and the run log has a line for each spec event: committed, converge pass/fail/untestable, fix committed, blocked, lane stopped. `meta.phases` is gone, since a static list can't name lanes.
 
