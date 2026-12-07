@@ -1,8 +1,8 @@
 # ADR-0003: The repo is the system of record; trackers are intake sources or one-way views
 
-- **Status:** Proposed
+- **Status:** Proposed (revision 2: fixes from the PR #1 review)
 - **Date:** 2026-12-07
-- **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD G3, N1](../work-item-flows/prd.md#goals), [Design §2, §6](../work-item-flows/design.md#2-verified-source-facts)
+- **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD G3, N1](../work-item-flows/prd.md#goals), [Design §4.1, §6.3](../work-item-flows/design.md#41-reconcile-an-item)
 
 ## Context
 
@@ -20,7 +20,7 @@ A docs-first process used on another project keeps phase checkboxes on a GitHub 
 ## Decision
 
 1. **Item state lives in repo files and git.** That means each item's README frontmatter, its phase outputs, and the `Spec:` trailers.
-2. **Item phase is computed, not edited.** A reconcile step works it out from outputs present, exit checks, spec statuses and merged commits. Frontmatter only caches the result, as spec frontmatter does today.
+2. **Item phase is computed from records that only move forward.** Each phase's exit check runs once, when the phase ends. Its result is committed as a record in `phases/<phase>.md`. Reconcile reads those records and the spec statuses, and never re-runs a past check. Re-running past checks moves items backwards: once a bug is fixed, "the reproduction fails" is no longer true (design §4.1). You edit only two things by hand: spec approval, as today, and `state: dropped`.
 3. **Trackers are intake sources.** `/speclane:new <issue>` reads a GitHub issue to fill the type, title and ask. The issue doesn't hold speclane state.
 4. **A view outside the repo is a one-way copy, and opt-in.** If a project later wants phase shown on a Projects board or in Vercel Board, a skill writes it on each change and never reads it back.
 
@@ -39,8 +39,10 @@ A docs-first process used on another project keeps phase checkboxes on a GitHub 
 ## Consequences
 
 - **No new service or credential.** Speclane keeps working offline and in headless runs.
-- **The board is generated.** It reads items and git, so it can't disagree with them (Design §6.2).
-- **Branches hold different states.** An item on a feature branch shows that branch's phase. The board reads the current checkout only.
+- **The board is generated.** It reads items and git, so it can't disagree with them (design §6.2).
+- **A commit per phase transition.** `/speclane:next` commits each exit record, as execute already commits its bookkeeping.
+- **Branches hold different states.** Items live on the branch where their work happens, including other sessions' worktrees. The inbox and board read every local branch with `git show`, without checking anything out. Uncommitted work in other worktrees stays invisible (design §6.3).
+- **Records made after a merge have no obvious branch.** `deploy` and `verify-deployed` happen after the merge, so where their records go is open (design Q10).
 
 **Revisit when**
 - a stakeholder who doesn't use git needs to watch progress;

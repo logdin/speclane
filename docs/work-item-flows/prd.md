@@ -1,6 +1,6 @@
 # PRD: Work-item flows in speclane
 
-- **Status:** Draft for review
+- **Status:** Draft for review (revision 2: fixes from the PR #1 review)
 - **Date:** 2026-12-07
 - **Decisions:** [ADR-0001](../adr/0001-types-are-profiles-over-one-phase-library.md) (types as profiles) · [ADR-0002](../adr/0002-built-in-phases-configurable-flows.md) (built-in phases) · [ADR-0003](../adr/0003-repo-is-the-system-of-record.md) (repo is the record) · [ADR-0004](../adr/0004-bug-done-means-fails-before-passes-after.md) (bug acceptance)
 - **Design:** [Design spec](design.md) · **Delivery:** [Plan](plan.md)
@@ -44,11 +44,19 @@ speclane also gives no view of where an item stands. You find out that you are t
 
 ## User stories
 
-1. Issue #42 says search results ignore the date filter. You run `/speclane:new #42`. Intake reads the `bug` label and asks you to confirm the type. `/speclane:next 42-search-date-filter` runs diagnose, which writes a reproduction command that fails. The next call drafts one spec with a regression test. You approve it. Execute commits the fix, and converge shows the test failing before the fix and passing after.
-2. You need to bump a lint dependency. `/speclane:new "bump eslint to 9.x" --type chore` creates an item. One `/speclane:next` drafts a single spec. With `approve: auto` set for chores, the same call runs a Sonnet worker and the gate commands. No Opus call is made.
-3. You come back after a week and run `/speclane:next`. It lists two items waiting on you: a spec to approve, and a question from diagnose about which time zone the filter should use. You answer the question in the item's `questions.md`. The next call resumes from your answer.
-4. A new data source needs a design. The `feature` flow's decide phase writes the doc set: README, ADR, PRD, design spec and plan. `/speclane:next` refuses to start delivery phase 2 while Q3, which it is blocked on, is still open.
-5. During `/speclane:execute`, `/workflows` shows Lane A and Lane B as separate groups, with lines such as `SPEC-002 converge pass → done`.
+1. Issue #42 says search results ignore the date filter. You run `/speclane:new #42`. Intake reads the `bug` label and asks you to confirm the type.
+   - `/speclane:next 42-search-date-filter` runs diagnose. It records a reproduction command and the assertion message it fails with: "expected 3 results, got 7".
+   - The next call drafts one spec with a regression test and runs the hand-off check. You approve the spec.
+   - Execute commits the fix. Converge shows HEAD's test failing with that message on the old source, and passing on the new.
+2. You need to bump a lint dependency. `/speclane:new "bump eslint to 9.x" --type chore` creates an item.
+   - `/speclane:next` drafts one spec and stops for your approval. Chores run until they wait on you.
+   - After you approve, a second `/speclane:next` runs a Sonnet worker and the gate commands.
+   - No grader-model call is made.
+3. You come back after a week and run `/speclane:next`. It lists two items waiting on you, from two different branches: a spec to approve, and a question from diagnose about which time zone the filter should use. You answer the question in the item's `questions.md`. The next call resumes from your answer.
+4. A new data source needs a design. The `feature` flow's decide phase writes the doc set: README, ADR, PRD, design spec and plan.
+   - At the spec phase, `/speclane:next` tells you to run `/speclane:init`. Init is yours to start.
+   - Later, `/speclane:next` refuses to start delivery phase 2 while Q3, which it is blocked on, is still open.
+5. During `/speclane:execute`, `/workflows` shows Lane A and Lane B as separate groups, with lines such as `SPEC-002 converge pass`.
 
 ## Requirements
 
@@ -59,14 +67,14 @@ speclane also gives no view of where an item stands. You find out that you are t
 | R1 | Every item has one of five types: `feature`, `bug`, `refactor`, `chore`, `spike`. Intake proposes it, and you confirm. | G1 |
 | R2 | Each type follows its flow from [Design §3.3](design.md#33-flows). | G1 |
 | R3 | A project can waive a phase with a reason, set phase parameters, and set a phase's actor where the library allows it. | G4 |
-| R4 | `/speclane:next <item>` runs the item's current phase, then its exit check. If the phase's actor is you, it says what it is waiting on. It runs one phase per call. | G3 |
-| R5 | `/speclane:next` without an item lists the inbox: items waiting on you, then items ready to run. | G3 |
-| R6 | A `bug` item's converge runs its regression test before and after the fix (ADR-0004). | G5 |
-| R7 | Each phase's output is checked against its schema before its exit check runs. | G5 |
+| R4 | `/speclane:next <item>` runs the item's current phase and its exit check once, then commits the result as a record. If the phase's actor is you, it says exactly what to do. It runs one phase per call, or until the item waits on you for types set that way. | G3 |
+| R5 | `/speclane:next` without an item lists the inbox across every local branch: items waiting on you, then items ready to run. | G3 |
+| R6 | A `bug` item's converge runs HEAD's regression test against the old and the new source, and matches the failure text that diagnose recorded (ADR-0004). | G5 |
+| R7 | Each phase's record carries required frontmatter keys, which a script checks before the exit check runs. | G5 |
 | R8 | An agent can ask a question in the item's `questions.md`. The item then waits on you, and your answer resumes it. | G3 |
 | R9 | A board shows every item, with one column per phase. It highlights items waiting on you and shows waived phases with their reasons. | G3 |
 | R10 | The `execute-lanes` run display groups agents by lane, with a log line for each spec status change. | G3 |
-| R11 | The `chore` flow makes no Opus call. Its acceptance is the project's gate commands. | G2 |
+| R11 | The `chore` flow makes no grader-model call and no hand-off check. Its acceptance is the project's gate commands. | G2 |
 | R12 | `/speclane:new` takes a GitHub issue number or a plain request. A label map in config sets the type for issues. | G1 |
 | R13 | The `feature` decide phase writes the design-doc set with stable IDs. A delivery phase is ready only when everything it is blocked on is closed. | G5 |
 | R14 | The `deploy` and `verify-deployed` phases record evidence: what was deployed, where, and what was checked. | G5 |
@@ -76,24 +84,25 @@ speclane also gives no view of where an item stands. You find out that you are t
 | ID | Requirement |
 |---|---|
 | N1 | No new service, credential or store. State lives in repo files and git (ADR-0003). |
-| N2 | Existing v5 work items run unchanged. An item with no type is a `feature`. |
+| N2 | Existing v5 work items run unchanged under `/speclane:execute` and `/speclane:finalize`. Items with no type use the `legacy` profile, which starts at `spec`, and nothing is written to them until you advance them with `/speclane:next`. |
 | N3 | Existing tests pass unchanged, apart from tests that assert display phase names (plan phase 1). |
-| N4 | A script computes an item's phase. No skill works it out from memory. |
+| N4 | A script computes an item's phase from committed records. No skill works it out from memory, and no past exit check is re-run. |
 | N5 | Each release updates `CHANGELOG.md` and the plugin version under semver. |
+| N6 | Every write to an item goes through a script, not the Write or Edit tools, so the default `workDir` under `.claude/` doesn't ask for approval or fail headless. |
 
 ## Success measures
 
-All of these come from items and git history. No telemetry is needed.
+All of these come from items and git history. Exit records are commits, so their dates give phase timings. No telemetry is needed.
 
-- **Bug fixes are proven.** Every `bug` item shows a test failing before and passing after, except items on the escape hatch. Escape-hatch items stay under a third.
-- **Fewer follow-up fixes.** Count commits that reference the same issue within 14 days of the item closing. Compare flow items with ad-hoc fixes from the prior history (Q9).
-- **Chores are cheap.** A `chore` item finishes in one or two `/speclane:next` calls, with no Opus call.
-- **You aren't the hidden blocker.** Measure how long items wait on you, from the inbox history.
+- **Bug fixes are proven.** Every `bug` item shows a test failing with the recorded message on the old source and passing on the new, except items on the escape hatch. Escape-hatch items stay under a third.
+- **Chores are cheap.** A `chore` item takes two `/speclane:next` calls and one approval, with no grader-model call.
+- **You aren't the hidden blocker.** Measure the time between the record before a human phase and the human phase's record.
 - **Fix rounds per type.** If a type averages near the cap, its flow is missing a phase.
+- **Follow-up fixes, between types only.** A later item that links the same issue as an earlier item counts against the earlier one. A comparison with ad-hoc work isn't planned: ad-hoc commits rarely carry `Refs:`, so the history gives no fair baseline (Q9).
 
 ## Open questions
 
 The design spec tracks them in [§9](design.md#9-open-questions). In short:
-- Q3 (can converge run a test at an older commit safely?) blocks the bug flow.
+- Q3 (is putting the old source back in the session's tree safe?) and Q11 (is matching failure text reliable?) block the bug flow.
 - Q4 (are a feature's delivery phases child items or folders?) blocks the feature doc set.
-- Q6 (do existing v5 items need any migration?) blocks the item model.
+- Q10 (where do records go after the merge?) blocks the deploy phases.

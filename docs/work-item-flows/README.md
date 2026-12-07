@@ -1,6 +1,6 @@
 # Work-item flows: design docs
 
-- **Status:** Draft for review
+- **Status:** Draft for review (revision 2: fixes from the PR #1 review)
 - **Date:** 2026-12-07
 
 speclane today has one path, built for features that need several specs. This proposal gives each kind of work (feature, bug, refactor, chore, spike) a flow of phases sized to it. Each phase is checked by something other than the agent that did it. `/speclane:next` runs the next phase, and an inbox lists what is waiting on you. The idea came from whiteboarding "a Jira workflow for agents" that a small team, or one person, can run without anyone to manage it.
@@ -30,8 +30,29 @@ These docs follow a docs-first format used on another project (design §2.5), as
 - **Agent-to-human communication is speclane's weak spot.** Approvals, blocked specs and untestable criteria exist, but nothing gathers them across items. The LangChain essay on ticketing for agents names this "blockers and approvals" channel (design §2.4). The inbox and `questions.md` fill it.
 - **Vercel Board provides coordination, not process.** It has claims, leases, dependencies and schemas with versions. It has no phases, gates or approvals. Schemas for phase outputs are worth borrowing. A hosted store is not (design §2.3, ADR-0003).
 - **Stable IDs make readiness checkable by a script.** Q and ADR IDs in a plan's "Blocked on" table let `/speclane:next` decide whether a phase can start without reading prose (design §3.6).
-- **A bug fix can be proven mechanically.** A regression test that fails before the fix and passes after replaces a model's judgement (ADR-0004).
+- **A bug fix can be proven mechanically, but only carefully.** The naive "run the test at the parent commit" passes for free. The check needs HEAD's test, the old source, and the failure text recorded at diagnose (ADR-0004).
+- **Phases must only move forward.** Spec statuses work because they are recorded and never recomputed. Item phases need the same rule (design §4.1).
+
+## What revision 2 changed
+
+An independent review of revision 1 against the code found four blockers. All four are fixed here.
+
+- **Reconcile could move items backwards.** It re-ran exit checks that stop holding once later phases succeed; for example, "the bug reproduces" turns false after the fix. Now each exit result is a committed record, written once (design §4.1, ADR-0003).
+- **`/speclane:next` couldn't start `/speclane:init`,** which only you can start. The `feature` spec phase is now your step. Bugs and chores get their own one-spec drafter (design §4.5).
+- **"Fails before the fix" passed for free,** because the test didn't exist at the parent commit. Now HEAD's test runs against the old source and must fail with the failure text diagnose recorded (ADR-0004).
+- **Reconcile broke on items without specs.** It now runs the state script only once `specs/` exists.
+
+Other fixes:
+
+- **The command-based checks had nowhere to run.** A Sonnet runner agent now runs them inside `execute-lanes`.
+- **v5 items got stuck at intake.** They now use a `legacy` profile that starts at `spec`.
+- **The inbox missed work on other branches.** It now reads every local branch with `git show`.
+- **The chore claims contradicted each other.** Chores now have no hand-off check and run until they wait on you.
+- **Writes under `.claude/` ask for approval.** Every write now goes through a script.
+- **Budgets and success measures were wrong or unmeasurable.** Both are corrected.
+- **Two states didn't exist.** `dropped` and `untestable` are now defined.
+- **Two claims were oversold.** The phase-output "schemas" are now described as required frontmatter keys. Checking the public API in refactors is labelled a model's judgement.
 
 ## How to review
 
-Comment on the pull request, or edit the docs directly. Decide ADR-0001 first: the other three ADRs assume it. Then give a leaning on Q4, Q6 and Q7 in the [design spec](design.md#9-open-questions). The [plan](plan.md) lists what blocks each later phase.
+Comment on the pull request, or edit the docs directly. Decide ADR-0001 first: the other three ADRs assume it. Then give a leaning on Q3, Q4, Q7 and Q10 in the [design spec](design.md#9-open-questions). The [plan](plan.md) lists what blocks each later phase.

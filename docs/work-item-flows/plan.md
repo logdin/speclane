@@ -1,6 +1,6 @@
 # Plan: delivering work-item flows
 
-- **Status:** Draft for review
+- **Status:** Draft for review (revision 2: fixes from the PR #1 review)
 - **Date:** 2026-12-07
 - **Inputs:** [PRD](prd.md) · [Design spec](design.md) · [ADR-0001](../adr/0001-types-are-profiles-over-one-phase-library.md) · [ADR-0002](../adr/0002-built-in-phases-configurable-flows.md) · [ADR-0003](../adr/0003-repo-is-the-system-of-record.md) · [ADR-0004](../adr/0004-bug-done-means-fails-before-passes-after.md)
 
@@ -19,24 +19,24 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 | Phase | Blocked on |
 |---|---|
 | 1 | — (Q1 is checked during the phase) |
-| 2 | ADR-0001, ADR-0002, ADR-0003, Q6 |
+| 2 | ADR-0001, ADR-0002, ADR-0003 |
 | 3 | Phase 2 |
-| 4 | Phase 3, ADR-0004, Q3, Q5, Q7 |
-| 5 | Phase 2, Q2 |
+| 4 | Phase 3, ADR-0004, Q3, Q5, Q7, Q11 |
+| 5 | Phase 2 |
 | 6 | Phase 3, Q4 |
-| 7 | Phase 3 |
+| 7 | Phase 3, Q10 |
 
 ## Phase 0: Decide (this review)
 
 - Accept or amend ADR-0001 to ADR-0004.
-- Give a leaning on Q4, Q6 and Q7.
+- Give a leaning on Q3, Q4, Q7 and Q10.
 
 **Exit:** the four ADRs are marked Accepted or Rejected.
 
 ## Phase 1: Group the run display by lane (S) — 0.1.4
 
 - `workflows/execute.js:329`, `:381`, `:426`: set `opts.phase` to `` `Lane ${l.lane}` ``. Remove `meta.phases` (`:100-104`).
-- Add `log()` lines for each spec status change (design §6.1).
+- Add `log()` lines for each spec event (design §6.1). Say `converge pass`, not `done`.
 - `tests/workflow/execute.test.mjs`:
   - rewrite the meta test (`:10-12`);
   - assert `opts.phase` for each lane;
@@ -47,46 +47,63 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 - Tests pass. Labels are unchanged.
 - In a live run in a scratch project with two lanes and a forced fix round, `/workflows` shows Lane A and Lane B groups in run order, with the fix agent inside its lane. This also answers Q1.
 
-## Phase 2: Item model and reconcile (M) — 0.2.0
+## Phase 2: Item model, exit records and reconcile (M) — 0.2.0
 
-- Add README frontmatter (design §3.5) to `skills/init/readme-template.md`.
-- Add a phase library definition: the canonical order, actors, output schemas and exit checks (design §3.2), as data the scripts read.
-- Add an item reconcile script (design §4.1). It calls the existing state script, which gains `specs` and `lanes` fields in its output.
+- Add README frontmatter (design §3.5) to `skills/init/readme-template.md`. Define the exit record format for `phases/<phase>.md`.
+- Add a phase library definition: the canonical order, actors, output keys and exit checks (design §3.2), as data the scripts read.
+- Add the `legacy` profile for items with no `type` (design §3.7).
+- Add the item reconcile script (design §4.1):
+  - it is read-only and runs no exit checks;
+  - it runs the state script only once `specs/` exists;
+  - it reads the state script from `${CLAUDE_PLUGIN_ROOT}` and passes execute's folder;
+  - it reads `converge: untestable` from spec frontmatter.
+- The state script gains `specs` and `lanes` fields in its output, added alongside the existing ones.
 - Add `flows` and `intake` to `schema/speclane.schema.json` and `docs/config.md`.
-- Add scratch-repo tests: each type's phase order, waivers, no type means `feature`, and a v5 item running unchanged.
+- Scratch-repo tests:
+  - each type's phase order;
+  - a later pass never re-opens an earlier phase;
+  - waivers, including config and item waivers together;
+  - legacy items read without any write;
+  - an item with no `specs/` reconciles without error.
 
 **Exit:**
-- Tests pass, and an existing v5 item runs through `/speclane:execute` unchanged (N2).
+- Tests pass.
+- An existing v5 item runs through `/speclane:execute` and `/speclane:finalize` unchanged, and its files stay byte-identical after a reconcile (N2).
 - Reconcile prints the right phase for one fixture item per type.
 
 ## Phase 3: `/speclane:next`, the inbox and questions (M) — 0.3.0
 
-- New skill `skills/next/SKILL.md`:
-  - with an item, it runs one phase, validates its schema and runs its exit check (design §4.2);
-  - without an item, it prints the inbox.
-- `questions.md` format and handling (design §4.4).
-- `feature` items route the phases that already exist (spec, approve, implement, converge, finalize) to today's skills.
+- New skill `skills/next/SKILL.md` (design §4.2):
+  - with an item, it runs the phase, checks its output keys, runs its exit check once, and writes and commits the record through a script (N6);
+  - for a human phase, it prints exactly what to do, for example "run `/speclane:init <slug>`";
+  - without an item, it prints the inbox across local branches (design §6.3).
+- The `questions.md` format and handling (design §4.4).
+- `skills/init/SKILL.md`: accept an existing item folder that has README frontmatter and no `specs/` yet.
 
 **Exit:**
-- Tests pass.
-- In a scratch project, a feature item reaches `done` using only `/speclane:next`.
+- Tests pass, including the inbox finding an item that exists only on another branch.
+- In a scratch project, a feature item goes from intake to `done` using `/speclane:next` plus the human steps it names: `/speclane:init` and approval.
 - A question puts the item in the inbox, and answering it resumes the item.
 
 ## Phase 4: Bug and chore flows (L) — 0.4.0
 
 - `/speclane:new` intake, from an issue or a plain request, with the label map (design §6.4).
-- `diagnose` phase, with its schema and `repro_cmd` exit check.
-- Converge modes `fail-before-pass-after` and `gate` (design §4.3). This touches `agents/converge.md` and `workflows/execute.js`.
-- The `chore` flow, with a Sonnet worker and no Opus call.
+- The `diagnose` phase, with `expected_failure` and its exit check (design §3.2).
+- The spec drafter for one-spec flows, with the hand-off check for bugs only (design §4.5).
+- The runner agent in `execute-lanes`, and converge modes `fail-before-pass-after` and `gate` (design §4.3, ADR-0004).
+- `run: until-waiting` for chores (design §4.2).
 
 **Exit:**
-- Tests pass, including a regression test that passes at the parent commit being rejected.
-- Live: a bug from a real issue goes from intake to `done`, with converge showing the test failing before and passing after.
-- Live: a chore finishes in two calls or fewer, with no grader call.
+- Tests pass, including these rejections:
+  - a regression test whose old-source output lacks `expected_failure`;
+  - a diagnose record from a command that fails for another reason;
+  - a swap that leaves a file changed.
+- Live: a bug from a real issue goes from intake to `done`.
+- Live: a chore takes two `/speclane:next` calls and one approval, with no grader-model call.
 
 ## Phase 5: Board (M) — 0.5.0
 
-- New skill `skills/status/SKILL.md`: a terminal table plus HTML in `${TMPDIR}` (design §6.2).
+- New skill `skills/status/SKILL.md`: a terminal table plus HTML in `${TMPDIR}`, over all local branches (design §6.2).
 
 **Exit:**
 - Tests pass, including escaping and an unchanged working tree.
@@ -94,18 +111,19 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 
 ## Phase 6: Feature doc set and ID-based readiness (L) — 0.6.0
 
-- The `decide` phase writes the doc set into `docs/` using templates under `skills/` (design §3.6).
-- Reconcile reads the plan's "Blocked on" table, the Q statuses and the ADR headers.
+- The `decide` phase writes the doc set into `docs/`, using templates under `skills/` (design §3.6).
+- `/speclane:next` reads the plan's "Blocked on" table, the Q statuses and the ADR headers before it starts a delivery phase.
 - Delivery-phase items, per Q4.
-- Rename the feature-level document to "design spec" across the docs (O1).
+- Use the name "design spec" for the feature-level document throughout (O1).
 
 **Exit:**
 - Tests pass.
 - Live: `/speclane:next` refuses a delivery phase while its Q is open, and allows it once the Q is closed.
+- A Q added after a phase started doesn't move that phase back.
 
 ## Phase 7: Deploy and verify-deployed phases (M) — 0.7.0
 
-- `deploy` and `verify-deployed` phases with their schemas (design §3.2). The actor is you by default, or a configured command.
+- `deploy` and `verify-deployed` phases, with records placed as Q10 decides. The actor is you by default, or a configured command.
 
 **Exit:**
 - Tests pass.
@@ -114,25 +132,28 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 ## Later, not planned
 
 - `refactor` and `spike` flows. Both reuse phase 4's machinery, plus the `behaviour-unchanged` mode and the `investigate` and `report` phases.
-- Opt-in one-way copy of phase to GitHub Projects or Vercel Board (ADR-0003).
+- An opt-in one-way copy of phase to GitHub Projects or Vercel Board (ADR-0003).
 - Claims with leases for parallel sessions (Q8).
 
 ## Risks
 
 | Risk | Effect | Mitigation |
 |---|---|---|
-| Ceremony creeps back into small flows | People skip speclane for small work again (G2 lost) | Success measure: chores finish in two calls or fewer. Review any phase added to `chore` or `bug`. |
+| Ceremony creeps back into small flows | People skip speclane for small work again (G2 lost) | Success measure: a chore takes two calls and one approval. Review any phase added to `chore` or `bug`. |
+| A wrong exit record sticks, because records are never re-checked | An item moves on from a bad diagnose | Records carry the sha and who checked. To redo a phase, delete its record in a commit. The bug's before/after check catches a wrong diagnose later. |
 | Item reconcile and spec reconcile disagree | The board and `/speclane:next` show different states | One script for both. Item reconcile calls the spec state script and never re-parses specs itself. |
-| The test before the fix runs in the session's tree | Uncommitted work is lost or mixed up | Q3 decides isolation before phase 4. The run refuses to start on a dirty tree. |
+| The runner's old-source swap is interrupted | The session's tree holds old source | The swap touches only committed files. `git checkout HEAD -- <files>` restores them. Execute's clean-tree guard runs first (Q3). |
+| Failure-text matching is brittle across test runners | Bug converge fails on real fixes | Q11. Escape hatch: `untestable`, then `manual`. |
 | Agents mark facts "verified" by habit | The decide phase's exit check means nothing | The grader re-checks one verified fact per document in phase 6. |
 | Removing `meta.phases` renders badly | The run display gets worse, not better | Phase 1's live exit check. Revert if the groups are out of order. |
+| The inbox reads many branches slowly | `/speclane:next` feels slow in big repos | Read only branches whose tip changed since the last run; cache in `${TMPDIR}`. |
 
 ## Rollback
 
 - **Phase 1:** revert the PR. It only changes the display.
-- **Phase 2:** revert the PR. The frontmatter cache fields are ignored by today's skills. The new state-script fields only add to its output.
-- **Phase 3:** revert the PR. The existing commands keep working, since `/speclane:next` only calls them.
-- **Phase 4:** revert the PR. Bug items fall back to converge mode `criteria`. `/speclane:new` disappears, and items it created still run as features.
+- **Phase 2:** revert the PR. Today's skills ignore README frontmatter and `phases/`. The new state-script fields only add to its output.
+- **Phase 3:** revert the PR. The existing commands keep working. Committed exit records stay as inert files.
+- **Phase 4:** revert the PR. Bug items fall back to converge mode `criteria`. `/speclane:new` disappears, and items it created run as features.
 - **Phase 5:** revert the PR. Nothing else depends on the board.
 - **Phase 6:** revert the PR. Feature items without the doc set still run through the `plans/` path.
 - **Phase 7:** revert the PR, or waive `deploy` and `verify-deployed` in config.
