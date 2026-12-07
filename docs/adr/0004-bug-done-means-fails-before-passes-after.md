@@ -1,54 +1,53 @@
-# ADR-0004: A bug is done when a regression test fails before the fix and passes after it
+# ADR-0004: A bug is fixed test-first: one spec commits a failing test, the next makes it pass
 
-- **Status:** Proposed (revision 2: fixes from the PR #1 review)
+- **Status:** Proposed (revision 3: test-first, after the second PR #1 review)
 - **Date:** 2026-12-07
-- **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD R6](../work-item-flows/prd.md#functional), [Design §4.3](../work-item-flows/design.md#43-converge-modes-and-where-commands-run), [Design Q3, Q11](../work-item-flows/design.md#9-open-questions)
+- **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD R6](../work-item-flows/prd.md#functional), [Design §3.3, §4.3](../work-item-flows/design.md#43-converge-modes-and-where-commands-run)
 
 ## Context
 
-Today the converge grader (`agents/converge.md`) reads each acceptance criterion and judges it pass, fail or untestable. That is a judgement call made by a model.
+Today the converge grader (`agents/converge.md`) reads each acceptance criterion and judges it pass, fail or untestable. For a bug, the stronger evidence is a regression test that fails before the fix and passes after it.
 
-A bug offers something stronger: a regression test that reproduces the bug should fail on the code before the fix and pass on the code after.
+Two earlier drafts of this ADR tried to check "fails before" *after* the fix had landed, by running the test against older code. Both reviews of PR #1 broke them:
 
-The obvious way to check that is gameable, and the first draft of this ADR used it. "Run the test at the parent of the fix commit" passes for free:
+- **Revision 1** ran the test at the parent commit. The test usually doesn't exist there, so "fails" came for free.
+- **Revision 2** put the parent's source back in the working tree and matched a failure text recorded by diagnose. That needed a runner agent and a file swap, and the review still found holes:
+  - the restore step fails on deleted files;
+  - after fix rounds, the parent commit already contains the fix;
+  - the agent that chose the failure text could game it;
+  - diagnose needed a test that didn't exist yet.
 
-- the test is usually added in the fix commit, so at the parent it doesn't exist and the command fails anyway;
-- a fresh checkout at the parent lacks installed dependencies and generated code, so it fails for unrelated reasons;
-- "the command exits non-zero" also accepts a typo.
+Each fix added machinery, and the machinery brought new ways to fail.
 
-The check also needs somewhere to run. Workflow scripts can't run commands, and the converge agent is read-only: it must never check out or reset (`agents/converge.md:17-21`).
+The underlying problem is the order of events. "Fails before" is easy to check while "before" is still HEAD.
 
 ## Decision
 
-1. **Diagnose records the failure before any fix.** The `diagnose` phase writes `repro_cmd` and `expected_failure`. `expected_failure` is text copied from the real failing output, such as an assertion message. Its exit check runs `repro_cmd` once and requires a non-zero exit *and* `expected_failure` in the output. The result is recorded with the sha (design §3.2).
-2. **The fix spec names the regression test** and its command in its acceptance criteria.
-3. **A runner agent does the before/after check inside `execute-lanes`** (design §4.3):
-   - **after:** the test passes at HEAD;
-   - **before:** it puts the parent commit's versions of the spec's non-test `## Files` back in place, keeping HEAD's tests and the installed dependencies. It runs the test and requires `expected_failure` in the output. Then it restores HEAD's versions with `git checkout HEAD -- <files>`.
-   - Either result being wrong is a converge `fail`, and the normal fix rounds apply.
-4. **The grader still reads the other criteria,** as it does today.
-5. **Escape hatch:** when the bug can't be reproduced in a test (timing, infrastructure, an outside service), the spec marks the criterion `untestable` with the reason. The item waits on you, and you can set `converge: manual` as today.
+1. **A bug item has two specs in two lanes.**
+   - **Lane A, SPEC-001: the regression test only.** Its acceptance criteria say the test command exits non-zero, with the assertion that shows the bug. Another criterion says the test exercises the root cause that diagnose recorded.
+   - **Lane B, SPEC-002: the fix,** depending on lane A. Its acceptance criteria say the same test command exits 0, plus whatever else the fix needs.
+2. **The existing grader checks both, at HEAD, with no new machinery.** Lanes run serially (`workflows/execute.js`). Lane A converges while HEAD holds the test without the fix, so "fails" is checked while it is true. Lane B converges after the fix lands.
+3. **The grader is on a different model from the worker** (today's pin, or `graderModel`). It judges whether the test asserts the bug's behaviour. So the agent that wrote the test doesn't grade it (G5).
+4. **Diagnose records the root cause only:** observed and expected behaviour, root cause, and confidence. It writes no test, and its record feeds SPEC-001's criteria.
+5. **Escape hatch:** when the bug can't be reproduced in a test (timing, infrastructure, an outside service), SPEC-001 is waived with a reason. SPEC-002's test criterion is `untestable`, the item waits on you, and you can set `converge: manual` as today.
 
 ## Options considered
 
 | Option | Cost | What it locks in | When we'd regret it |
 |---|---|---|---|
-| **HEAD's test against the parent's source, with the failure text matched (chosen)** | A runner agent. A short window when the session's tree holds old source (Q3). | Bug fixes come with a test that fails for the recorded reason | When the swap is interrupted. HEAD is committed, so `git checkout HEAD -- <files>` recovers. |
-| Run the test at the parent commit as-is | Small | Nothing: it passes for free (see Context) | Immediately |
-| Run it in a temporary worktree at the parent | Worktree setup | Isolation from the session's tree | When dependencies and generated files are missing there, which is most projects |
-| Require a test, check only that it passes at HEAD | Small | Nothing proves the test catches the bug | When a test that passes before and after looks the same as a real one |
+| **Test-first in two lanes, checked by the existing grader (chosen)** | Two specs per bug, and a commit with a failing test on the item branch until lane B lands | "Fails before" is checked at HEAD, when it is true. No new agent or swap. | If the lane A worker treats the failing test as its own failure and won't commit (the prototype's harness can't show this; it needs a live run) |
+| Put the parent's source back and match the failure text (revision 2) | Runner agent, file swap, failure-text plumbing | A step that briefly rewrites the session's tree | Second review: wrong baseline after fix rounds, restore fails on deletes, gameable text |
+| Run the test at the parent commit (revision 1) | Small | Nothing: it passes for free | Immediately |
 | Grader reads criteria only (today) | None | A model judges whether the bug is fixed | When the grader accepts a plausible fix that doesn't reproduce |
 
-**The deciding reason:** matching the recorded failure text is the smallest check that can't be passed by a missing file, a broken environment or a typo. Switch to a temporary worktree if Q3 finds the swap unsafe, and accept that the project must say how to install dependencies there.
+**The deciding reason:** ordering the work makes the check trivial, and it reuses converge as it is. Switch only if live runs show workers won't commit a failing test, even when its acceptance requires it.
 
 ## Consequences
 
-- **Diagnose comes first.** The bug flow needs a recorded reproduction before the spec (design §3.3).
-- **A new agent role.** The Sonnet runner adds one call per converge round (design §7).
-- **The runner writes, briefly.** It is the one agent in converge that changes files, and only the spec's own non-test files. Execute's clean-tree guard must hold before it runs.
-- **Matching text depends on the test runner's output.** Q11 tracks whether that is stable enough.
+- **A failing test sits on the item branch** between lane A and lane B. Finalize's gate runs after both, so `main` never sees it. A run that stops after lane A leaves the branch red, and the item shows as blocked or waiting.
+- **No runner agent and no new converge mode for bugs.** Plan phase 4 shrinks.
+- **The bug flow drafts two specs, not one.** The spec drafter writes a two-lane table: `A | SPEC-001`, `B | SPEC-002 | depends on A`.
 
 **Revisit when**
-- more than about a third of bug items use the escape hatch;
-- Q3 or Q11 comes back negative;
-- a swap is ever left unrestored.
+- workers refuse or "fix" the failing test in lane A;
+- more than about a third of bug items use the escape hatch.

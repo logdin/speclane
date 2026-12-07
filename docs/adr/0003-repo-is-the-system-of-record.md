@@ -15,7 +15,7 @@ A work-item flow adds item-level state: type, current phase, and who the item is
 - **A Claude artifact with a database.**
 - **A local SQLite file.**
 
-A docs-first process used on another project keeps phase checkboxes on a GitHub issue that people tick by hand (Design §2.4). That works when people keep the issue honest. Agents mark work done generously, so a hand-ticked list would be the first thing to drift.
+A docs-first process used on another project keeps phase checkboxes on a GitHub issue that people tick by hand (Design §2.5). That works when people keep the issue honest. Agents mark work done generously, so a hand-ticked list would be the first thing to drift.
 
 ## Decision
 

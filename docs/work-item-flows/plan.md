@@ -1,6 +1,6 @@
 # Plan: delivering work-item flows
 
-- **Status:** Draft for review (revision 2: fixes from the PR #1 review)
+- **Status:** Draft for review (revision 3: test-first bugs and open gaps, after the second PR #1 review)
 - **Date:** 2026-12-07
 - **Inputs:** [PRD](prd.md) · [Design spec](design.md) · [ADR-0001](../adr/0001-types-are-profiles-over-one-phase-library.md) · [ADR-0002](../adr/0002-built-in-phases-configurable-flows.md) · [ADR-0003](../adr/0003-repo-is-the-system-of-record.md) · [ADR-0004](../adr/0004-bug-done-means-fails-before-passes-after.md)
 
@@ -21,7 +21,7 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 | 1 | — (Q1 is checked during the phase) |
 | 2 | ADR-0001, ADR-0002, ADR-0003 |
 | 3 | Phase 2 |
-| 4 | Phase 3, ADR-0004, Q3, Q5, Q7, Q11 |
+| 4 | Phase 3, ADR-0004, Q5, Q7, Q12 |
 | 5 | Phase 2 |
 | 6 | Phase 3, Q4 |
 | 7 | Phase 3, Q10 |
@@ -29,7 +29,7 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 ## Phase 0: Decide (this review)
 
 - Accept or amend ADR-0001 to ADR-0004.
-- Give a leaning on Q3, Q4, Q7 and Q10.
+- Give a leaning on Q4, Q7 and Q10.
 
 **Exit:** the four ADRs are marked Accepted or Rejected.
 
@@ -88,16 +88,14 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 ## Phase 4: Bug and chore flows (L) — 0.4.0
 
 - `/speclane:new` intake, from an issue or a plain request, with the label map (design §6.4).
-- The `diagnose` phase, with `expected_failure` and its exit check (design §3.2).
-- The spec drafter for one-spec flows, with the hand-off check for bugs only (design §4.5).
-- The runner agent in `execute-lanes`, and converge modes `fail-before-pass-after` and `gate` (design §4.3, ADR-0004).
+- The `diagnose` phase and its record (design §3.2).
+- The spec drafter: two specs in two lanes for bugs, one spec for chores, with the hand-off check for bugs only (design §4.5, ADR-0004).
+- A per-lane grader model in `execute-lanes`, so chore lanes converge on Sonnet (design §4.3). The state script and workflow inputs carry the lane's grader model.
 - `run: until-waiting` for chores (design §4.2).
 
 **Exit:**
-- Tests pass, including these rejections:
-  - a regression test whose old-source output lacks `expected_failure`;
-  - a diagnose record from a command that fails for another reason;
-  - a swap that leaves a file changed.
+- Tests pass, including a two-lane bug where a SPEC-001 test that passes is a converge `fail`, and a chore lane that never uses the grader model.
+- Live: a lane A worker commits a test that fails as its acceptance requires (Q12).
 - Live: a bug from a real issue goes from intake to `done`.
 - Live: a chore takes two `/speclane:next` calls and one approval, with no grader-model call.
 
@@ -142,8 +140,8 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 | Ceremony creeps back into small flows | People skip speclane for small work again (G2 lost) | Success measure: a chore takes two calls and one approval. Review any phase added to `chore` or `bug`. |
 | A wrong exit record sticks, because records are never re-checked | An item moves on from a bad diagnose | Records carry the sha and who checked. To redo a phase, delete its record in a commit. The bug's before/after check catches a wrong diagnose later. |
 | Item reconcile and spec reconcile disagree | The board and `/speclane:next` show different states | One script for both. Item reconcile calls the spec state script and never re-parses specs itself. |
-| The runner's old-source swap is interrupted | The session's tree holds old source | The swap touches only committed files. `git checkout HEAD -- <files>` restores them. Execute's clean-tree guard runs first (Q3). |
-| Failure-text matching is brittle across test runners | Bug converge fails on real fixes | Q11. Escape hatch: `untestable`, then `manual`. |
+| A lane A worker won't commit a failing test, or "fixes" it | The bug flow stalls at lane A | Q12, checked live in phase 4. The spec's acceptance states that the failure is required. |
+| A run stops between lanes A and B | The item branch has a failing test | The item shows blocked or waiting. Finalize's gate keeps `main` clean. |
 | Agents mark facts "verified" by habit | The decide phase's exit check means nothing | The grader re-checks one verified fact per document in phase 6. |
 | Removing `meta.phases` renders badly | The run display gets worse, not better | Phase 1's live exit check. Revert if the groups are out of order. |
 | The inbox reads many branches slowly | `/speclane:next` feels slow in big repos | Read only branches whose tip changed since the last run; cache in `${TMPDIR}`. |

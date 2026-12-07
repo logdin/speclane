@@ -1,6 +1,6 @@
 # Work-item flows: design docs
 
-- **Status:** Draft for review (revision 2: fixes from the PR #1 review)
+- **Status:** Draft for review (revision 3: test-first bugs and open gaps, after the second PR #1 review)
 - **Date:** 2026-12-07
 
 speclane today has one path, built for features that need several specs. This proposal gives each kind of work (feature, bug, refactor, chore, spike) a flow of phases sized to it. Each phase is checked by something other than the agent that did it. `/speclane:next` runs the next phase, and an inbox lists what is waiting on you. The idea came from whiteboarding "a Jira workflow for agents" that a small team, or one person, can run without anyone to manage it.
@@ -30,8 +30,16 @@ These docs follow a docs-first format used on another project (design §2.5), as
 - **Agent-to-human communication is speclane's weak spot.** Approvals, blocked specs and untestable criteria exist, but nothing gathers them across items. The LangChain essay on ticketing for agents names this "blockers and approvals" channel (design §2.4). The inbox and `questions.md` fill it.
 - **Vercel Board provides coordination, not process.** It has claims, leases, dependencies and schemas with versions. It has no phases, gates or approvals. Schemas for phase outputs are worth borrowing. A hosted store is not (design §2.3, ADR-0003).
 - **Stable IDs make readiness checkable by a script.** Q and ADR IDs in a plan's "Blocked on" table let `/speclane:next` decide whether a phase can start without reading prose (design §3.6).
-- **A bug fix can be proven mechanically, but only carefully.** The naive "run the test at the parent commit" passes for free. The check needs HEAD's test, the old source, and the failure text recorded at diagnose (ADR-0004).
+- **A bug fix is proven by ordering, not machinery.** Checking "fails before" after the fix lands needed ever more machinery, and kept failing review. Writing the test first makes "before" simply HEAD at an earlier point (ADR-0004).
 - **Phases must only move forward.** Spec statuses work because they are recorded and never recomputed. Item phases need the same rule (design §4.1).
+
+## What revision 3 changed
+
+A second independent review found two more blockers and several major gaps.
+
+- **The bug check is now test-first** (ADR-0004). SPEC-001 commits a failing test, and SPEC-002 makes it pass. The existing grader checks each one at HEAD. This removed revision 2's runner agent, file swap and failure-text matching, along with five findings that came with them.
+- **Chores converge on Sonnet** with the existing grader agent. There is no new agent.
+- **The other state-logic gaps are listed in [design §10](design.md#10-known-gaps-to-settle-with-the-prototype),** each with a candidate rule. A prototype will settle them before the next revision: recording human phases, legacy items, redo and unblock, finalize as a recorded phase, and the inbox's handling of other worktrees.
 
 ## What revision 2 changed
 
@@ -44,7 +52,7 @@ An independent review of revision 1 against the code found four blockers. All fo
 
 Other fixes:
 
-- **The command-based checks had nowhere to run.** A Sonnet runner agent now runs them inside `execute-lanes`.
+- **The command-based checks had nowhere to run.** Revision 2 added a Sonnet runner agent. Revision 3 removed it again.
 - **v5 items got stuck at intake.** They now use a `legacy` profile that starts at `spec`.
 - **The inbox missed work on other branches.** It now reads every local branch with `git show`.
 - **The chore claims contradicted each other.** Chores now have no hand-off check and run until they wait on you.
@@ -55,4 +63,4 @@ Other fixes:
 
 ## How to review
 
-Comment on the pull request, or edit the docs directly. Decide ADR-0001 first: the other three ADRs assume it. Then give a leaning on Q3, Q4, Q7 and Q10 in the [design spec](design.md#9-open-questions). The [plan](plan.md) lists what blocks each later phase.
+Comment on the pull request, or edit the docs directly. Decide ADR-0001 first: the other three ADRs assume it. Then give a leaning on Q4, Q7 and Q10 in the [design spec](design.md#9-open-questions). The [plan](plan.md) lists what blocks each later phase.
