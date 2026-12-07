@@ -5,7 +5,7 @@ import re
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-SHIPPED = [os.path.join(d, f) for top in ('skills', 'agents', 'workflows') for d, _, fs in os.walk(os.path.join(ROOT, top)) for f in fs]
+SHIPPED = [os.path.join(d, f) for top in ('skills', 'agents', 'workflows', 'scripts') for d, _, fs in os.walk(os.path.join(ROOT, top)) for f in fs]
 # Source-project and stack-specific terms that must not survive in the shipped plugin (examples/ and docs/ may name a stack)
 BANNED = [r'\bfvm\b', r'\bdart\b', r'flutter', r'freezed', r'build_runner', r'lib/features', r'\bVOs?\b',
           r'spec-converge', r'spec-handoff-check', r'/spec-execute', r'/spec-init', r'/work-finalize', r'/create-plan',
