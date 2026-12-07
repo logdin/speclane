@@ -44,7 +44,7 @@ A [prototype](https://github.com/logdin/speclane/tree/claude/prototype-item-flow
 - **Verified:** test-first bugs run on today's `execute-lanes` unchanged.
 - **Plan phase 1 shipped for review as PR #2.** Its live run closed Q1.
 
-Still open: Q12, whether a worker will commit a test that must fail, which needs a live run.
+**Q12 closed by a live run:** a lane A worker committed a regression test that was meant to fail. The grader passed it at that commit, and lane B fixed the code without touching the test (design §9).
 
 ## What revision 3 changed
 

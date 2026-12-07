@@ -308,6 +308,7 @@ Workflow scripts can't run commands, and the converge agent is read-only (§2.1)
 - It uses `skills/init/spec-template.md`.
 - It writes a one-lane table: `A | SPEC-001 | default or sonnet | —`.
 - It writes both through a script, so nothing hits the `.claude/` approval prompt.
+- For `bug`, SPEC-001's context and acceptance say outright that the test must fail when committed, and that `## Files` excludes the code under test. The Q12 live run relied on this wording.
 - For `bug`, it then dispatches `speclane:handoff-check` once, as init does.
 - For `chore`, it skips the hand-off check.
 
@@ -449,7 +450,7 @@ The prototype's 12 scenarios (`test_flowproto.py`) and 4 harness scenarios (`bug
 | Q9 | Can the flows be compared with ad-hoc work at all? | — (success measure) | Open. Ad-hoc commits rarely carry `Refs:`, so a baseline from history isn't comparable. Leaning: compare types with each other, and drop the ad-hoc baseline. |
 | Q10 | Where do the `deploy` and `verify-deployed` records go, since they happen after the merge? | Plan phase 7 | Open. Options: a small follow-up commit on the default branch, records kept outside git, or the PR's merge commit. |
 | Q11 | Is matching `expected_failure` text reliable across test runners? | — | Closed (revision 3). No failure text is matched; the grader judges the assertion at HEAD. |
-| Q12 | Will a lane A worker commit a test that fails, when its acceptance requires the failure? The worker contract says to commit "only after its checks pass" (`skills/execute/SKILL.md:240`). | Plan phase 4 | Open. Needs a live run; the harness can't show a model's reading of the contract. |
+| Q12 | Will a lane A worker commit a test that fails, when its acceptance requires the failure? The worker contract says to commit "only after its checks pass" (`skills/execute/SKILL.md:240`). | — | Closed (2026-12-07, live run in a scratch project). Yes. The lane A worker, on the session model, committed only `tests/test_average.py`, with no `failedAt`, no deviations and no change to `stats.py`. The grader passed SPEC-001 at lane A's HEAD, citing `AssertionError: 2.0 != 3`. Lane B's Sonnet worker then fixed `stats.py` without touching the test. One run, with a spec that says outright the test must fail. The spec drafter must write that wording (§4.5). |
 
 ### Options decided inside this spec
 
@@ -483,4 +484,4 @@ Each row was settled by running it in the [prototype](https://github.com/logdin/
 | (new) Chores can't converge on Sonnet | Per-lane `grader` setting | §4.3 | `bug_lanes.test.mjs` (GAP scenario) |
 | (new) implement and converge cost two calls | Merged into `execute` | §3.2 | call counts in `test_bug_flow_and_monotonic_after_fix` |
 
-**Still open:** Q12 (a worker committing a test that must fail) needs a live run. The prototype also read spec statuses from frontmatter, not through the real state script from `Spec:` trailers.
+**Q12 is closed** by a live run (§9). **Still open:** the prototype read spec statuses from frontmatter, not through the real state script from `Spec:` trailers.

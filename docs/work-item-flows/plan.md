@@ -21,7 +21,7 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 | 1 | — (Q1 is checked during the phase) |
 | 2 | ADR-0001, ADR-0002, ADR-0003 |
 | 3 | Phase 2 |
-| 4 | Phase 3, ADR-0004, Q5, Q7, Q12 |
+| 4 | Phase 3, ADR-0004, Q5, Q7 |
 | 5 | Phase 2 |
 | 6 | Phase 3, Q4 |
 | 7 | Phase 3, Q10 |
@@ -98,7 +98,7 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 
 **Exit:**
 - Tests pass, including a two-lane bug where a SPEC-001 test that passes is a converge `fail`, and a chore lane that never uses the grader model.
-- Live: a lane A worker commits a test that fails as its acceptance requires (Q12).
+- Live: a lane A worker commits a test that fails as its acceptance requires. **Already seen once** in the Q12 live run (2026-12-07). Repeat it with a spec written by the drafter.
 - Live: a bug from a real issue goes from intake to `done` in four `/speclane:next` calls and one approval, with `deploy` and `verify-deployed` waived (they ship in phase 7).
 - Live: a chore takes `/speclane:new`, two `/speclane:next` calls and one approval, with no grader-model call.
 
@@ -144,7 +144,7 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 | Ceremony creeps back into small flows | People skip speclane for small work again (G2 lost) | Success measure: a chore takes two calls and one approval. Review any phase added to `chore` or `bug`. |
 | A wrong exit record sticks, because records are never re-checked | An item moves on from a bad diagnose | Records carry the sha and who checked. To redo a phase, delete its record in a commit. The bug's before/after check catches a wrong diagnose later. |
 | Item reconcile and spec reconcile disagree | The board and `/speclane:next` show different states | One script for both. Item reconcile calls the spec state script and never re-parses specs itself. |
-| A lane A worker won't commit a failing test, or "fixes" it | The bug flow stalls at lane A | Q12, checked live in phase 4. The spec's acceptance states that the failure is required. |
+| A lane A worker won't commit a failing test, or "fixes" it | The bug flow stalls at lane A | Q12 live run: the worker committed the failing test as asked. Keep the drafter's wording explicit, and repeat the check in phase 4. |
 | A run stops between lanes A and B | The item branch has a failing test | The item shows blocked or waiting. Finalize's gate keeps `main` clean. |
 | Agents mark facts "verified" by habit | The decide phase's exit check means nothing | The grader re-checks one verified fact per document in phase 6. |
 | Removing `meta.phases` renders badly | The run display gets worse, not better | Phase 1's live exit check. Revert if the groups are out of order. |

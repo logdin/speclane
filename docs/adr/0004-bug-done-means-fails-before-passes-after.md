@@ -49,5 +49,5 @@ The underlying problem is the order of events. "Fails before" is easy to check w
 - **The bug flow drafts two specs, not one.** The spec drafter writes a two-lane table: `A | SPEC-001`, `B | SPEC-002 | depends on A`.
 
 **Revisit when**
-- workers refuse or "fix" the failing test in lane A;
+- workers refuse or "fix" the failing test in lane A. A live run on 2026-12-07 (design Q12) saw the worker commit it as asked, but that was a single run;
 - more than about a third of bug items use the escape hatch.

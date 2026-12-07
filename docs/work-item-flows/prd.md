@@ -104,6 +104,6 @@ All of these come from items and git history. Exit records are commits, so their
 ## Open questions
 
 The design spec tracks them in [§9](design.md#9-open-questions). In short:
-- Q12 (will a worker commit a test that is meant to fail?) blocks the bug flow and needs a live run.
+- Q12 (will a worker commit a test that is meant to fail?) is closed: a live run showed yes.
 - Q4 (are a feature's delivery phases child items or folders?) blocks the feature doc set.
 - Q10 (where do records go after the merge?) blocks the deploy phases.
