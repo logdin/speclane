@@ -94,7 +94,7 @@ class Typed(unittest.TestCase):
         r.no_specs()
         r.set_readme_fm({'type': 'chore'})
         self.assertEqual(r.state()[1]['phase'], 'intake')          # nothing confirmed yet
-        r.record('intake', type='chore', ask='bump eslint')
+        r.record('intake', type='chore', ask='bump eslint', source='chat')
         code, out = r.state()
         self.assertEqual(code, 0, out)
         self.assertEqual((out['phase'], out['state'], out['run']), ('spec', 'active', 'until-waiting'))
@@ -193,6 +193,105 @@ class Errors(unittest.TestCase):
         by = {i['item']: i for i in out['items']}
         self.assertEqual(by['fx']['phase'], 'finalize')
         self.assertEqual(by['zz-bad']['state'], 'error')
+
+
+
+class ReviewFixes(unittest.TestCase):
+    """Cases from the PR #4 review: blocked/skipped specs, legacy finalize, flows, waivers, shapes, robustness."""
+
+    def test_blocked_or_skipped_spec_is_past_approve(self):
+        r = Item(self, [S('SPEC-001', 'A', status='blocked', reason='"3 rounds"'), S('SPEC-002', 'B', status='skipped', deps=['SPEC-001'])], TWO)
+        code, out = r.state()
+        self.assertEqual((out['phase'], out['state']), ('execute', 'blocked'))
+
+    def test_legacy_finalize_passes_on_todays_validation_report(self):
+        r = Item(self, [S('SPEC-001', 'A', status='done')], ONE)
+        os.makedirs(r.p(r.item, 'reports'))
+        open(r.p(r.item, 'reports', 'validation-2026-12-01.md'), 'w').write('# Validation\n')
+        self.assertEqual(r.state()[1]['state'], 'done')
+
+    def test_feature_refactor_spike_flow_starts(self):
+        for typ, after_intake, state in (('feature', 'decide', 'waiting-on-human'), ('refactor', 'decide', 'waiting-on-human'),
+                                         ('spike', 'investigate', 'active')):
+            r = Item(self, [], [])
+            r.no_specs()
+            r.set_readme_fm({'type': typ})
+            r.record('intake', type=typ, ask='x', source='chat')
+            out = r.state()[1]
+            self.assertEqual((out['phase'], out['state']), (after_intake, state), typ)
+
+    def test_records_hold_while_derived_phases_reopen(self):
+        r = Item(self, [S('SPEC-001', 'A', status='done'), S('SPEC-002', 'B', status='draft', deps=['SPEC-001'])], TWO)
+        r.set_readme_fm({'type': 'bug'})
+        r.record('intake', type='bug', ask='x', source='chat')
+        r.record('diagnose', **DIAG)
+        r.record('finalize', verdict='pass', report='r.md')    # finalize passed earlier; a new draft spec reopens approve
+        out = r.state()[1]
+        self.assertEqual((out['phase'], out['state']), ('approve', 'waiting-on-human'))
+
+    def test_bug_shape_needs_two_lanes_in_order(self):
+        same_lane = [('A', ['SPEC-001', 'SPEC-002'], 'default', [])]
+        r = Item(self, [S('SPEC-001', 'A', status='draft'), S('SPEC-002', 'A', status='draft', deps=['SPEC-001'])], same_lane)
+        r.set_readme_fm({'type': 'bug'})
+        r.record('intake', type='bug', ask='x', source='chat')
+        r.record('diagnose', **DIAG)
+        out = r.state()[1]
+        self.assertEqual(out['phase'], 'spec')
+        self.assertIn('test-first', out['why'])
+        r2 = Item(self, [S('SPEC-001', 'A', status='draft'), S('SPEC-002', 'B', status='draft', deps=['SPEC-001'])], TWO)
+        r2.set_readme_fm({'type': 'bug'})
+        r2.record('intake', type='bug', ask='x', source='chat')
+        r2.record('diagnose', **DIAG)
+        self.assertEqual(r2.state()[1]['phase'], 'approve')
+
+    def test_config_and_item_waivers_add_up_and_run_override(self):
+        cfg = {'flows': {'bug': {'waive': {'deploy': 'library'}, 'run': 'until-waiting'}}}
+        r = Item(self, [], [], cfg=cfg)
+        r.no_specs()
+        r.set_readme_fm({'type': 'bug', 'waivers': {'verify-deployed': 'library'}})
+        out = r.state()[1]
+        self.assertEqual(set(out['waived']), {'deploy', 'verify-deployed'})
+        self.assertEqual(out['run'], 'until-waiting')
+
+    def test_dirty_tree_passes_through(self):
+        r = Item(self, [S('SPEC-001', 'A', status='approved')], ONE)
+        os.makedirs(r.p('out'), exist_ok=True)
+        open(r.p('out', 'SPEC-001.txt'), 'w').write('half-written\n')
+        code, out = r.state()
+        self.assertEqual(code, 0)
+        self.assertEqual(out['phase'], 'execute')
+        self.assertEqual(out['dirty'][0]['spec'], 'SPEC-001')
+
+    def test_human_phase_never_blocks_on_attempts(self):
+        r = Item(self, [S('SPEC-001', 'A', status='done'), S('SPEC-002', 'B', status='done', deps=['SPEC-001'])], TWO,
+                 cfg={'flows': {'bug': {'waive': {'verify-deployed': 'n/a'}}}})
+        r.set_readme_fm({'type': 'bug'})
+        r.record('intake', type='bug', ask='x', source='chat')
+        r.record('diagnose', **DIAG)
+        r.record('finalize', verdict='pass', report='r.md')
+        r.record('deploy', exit_='fail', attempt=3, why='no access')
+        out = r.state()[1]
+        self.assertEqual((out['phase'], out['state']), ('deploy', 'waiting-on-human'))
+
+    def test_parser_block_scalars_maps_quotes_bom(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('item_state', ITEM_STATE)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        self.assertEqual(m.parse_fm('---\nexit: pass\nroot_cause: |\n  attempt: 2\n  exit: fail\nwhy: ok\n---\n'),
+                         {'exit': 'pass', 'root_cause': None, 'why': 'ok'})
+        self.assertEqual(m.parse_fm('---\ntype: bug\nwaivers: {}\n---\n'), {'type': 'bug', 'waivers': {}})
+        self.assertEqual(m.parse_fm('---\nwaivers:\n  "verify-deployed": "library"\n---\n'), {'waivers': {'verify-deployed': 'library'}})
+        self.assertEqual(m.parse_fm('\ufeff---\ntype: chore\n---\n'), {'type': 'chore'})
+
+    def test_malformed_config_is_an_error_not_a_crash(self):
+        for cfg, msg in (({'flows': {'bug': None}}, 'must be an object'), ([], 'must be a JSON object'),
+                         ({'flows': []}, 'must map type'), ({'flows': {'bug': {'waive': {'deploy': 5}}}}, 'needs a reason'),
+                         ({'workDir': 5}, 'workDir')):
+            r = Item(self, [], [], cfg=cfg)
+            code, out = r.state()
+            self.assertEqual(code, 1, cfg)
+            self.assertIn(msg, out['errors'][0], cfg)
 
 
 if __name__ == '__main__':

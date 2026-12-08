@@ -167,7 +167,7 @@ nul = lambda v: None if v in (None, '', 'null') else v
 out['specs'] = {sid: dict(title=s['title'], lane=s['lane'], status=s['status'], deps=s['deps'], rounds=s['rounds'],
                           commits=s['commits'], converge=nul(s['converge']), blocked_reason=nul(s['blocked_reason']))
                 for sid, s in specs.items()}
-out['lanes'] = {n: dict(specs=l['specs'], worker=l['worker'], deps=l['deps']) for n, l in lanes.items()}
+out['laneTable'] = {n: dict(specs=l['specs'], worker=l['worker'], deps=l['deps']) for n, l in lanes.items()}  # not input.lanes (the workflow's)
 # ---- §3 Guard: uncommitted changes in any non-draft, non-done spec's ## Files (pathspecs passed as argv, never shell-globbed)
 for sid, s in specs.items():
     if s['status'] in ('draft', 'done') or not s['files']: continue
@@ -209,7 +209,7 @@ PYEOF
 
 Exit code: `0` ready, `1` pre-flight errors, `2` dirty tree.
 
-The output's `specs` (every spec after reconcile: title, lane, status, deps, rounds, commits, converge, blocked_reason) and `lanes` are read by `${CLAUDE_PLUGIN_ROOT}/scripts/item_state.py`. This skill doesn't print them.
+The output's `specs` (every spec after reconcile: title, lane, status, deps, rounds, commits, converge, blocked_reason) and `laneTable` (the README lanes table) are read by `${CLAUDE_PLUGIN_ROOT}/scripts/item_state.py`. This skill doesn't print them.
 
 ### §1 Pre-flight
 Always run the script **without** `--write` first. On exit `1`, stop before anything else: print each entry of `errors` and change nothing. A spec without `status:`/`lane:` is in an older format, or was written by hand without the template. Point the user to `${CLAUDE_PLUGIN_ROOT}/docs/upgrading-v4.md`.

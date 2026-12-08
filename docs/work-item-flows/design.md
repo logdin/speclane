@@ -316,7 +316,7 @@ The state script's pre-flight checks still apply.
 
 ### 4.6 Waivers
 
-A waiver names a phase, or an output inside a phase, and gives a reason. Config waivers apply to every item of the type. Item waivers add to them. An item can't remove a config waiver.
+A waiver names a phase, or an output inside a phase, and gives a reason. The first release supports phase waivers only; waiving a single output arrives with the decide phase (plan phase 6). Config waivers apply to every item of the type. Item waivers add to them. An item can't remove a config waiver.
 
 Reconcile treats a waived phase as passed. The board shows it struck through, with its reason. A waiver without a reason is a pre-flight error.
 

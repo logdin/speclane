@@ -61,7 +61,7 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
   - it reads the state script from `${CLAUDE_PLUGIN_ROOT}` and passes execute's folder;
   - it reads `converge: untestable` from spec frontmatter.
 - The state script gains `specs` and `lanes` fields in its output, added alongside the existing ones.
-- Add `flows` and `intake` to `schema/speclane.schema.json` and `docs/config.md`. `flows.<type>` supports only `waive` and `run` for now (ADR-0002, decision 5).
+- Add `flows` to `schema/speclane.schema.json` and `docs/config.md`. `flows.<type>` supports only `waive` and `run` for now (ADR-0002, decision 5). `intake` (the label map) moves to phase 4 with `/speclane:new`, which is its only reader (plan review, 2026-12-07).
 - Scratch-repo tests:
   - each type's phase order;
   - a later pass never re-opens a recorded phase, while derived phases follow the spec files;
@@ -92,7 +92,7 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 
 ## Phase 4: Bug and chore flows (L) — 0.4.0
 
-- `/speclane:new` intake, from an issue or a plain request, with the label map (design §6.4).
+- `/speclane:new` intake, from an issue or a plain request, with the label map (design §6.4). Add `intake.labels` to the schema and `docs/config.md` here.
 - The `diagnose` phase and its record (design §3.2).
 - The spec drafter: two specs in two lanes for bugs, one spec for chores, with the hand-off check for bugs only (design §4.5, ADR-0004).
 - A per-lane `grader` setting in `execute-lanes`, read by `convergeSpecs`, so chore lanes converge on Sonnet (design §4.3). The state script's lane input carries it. The prototype's harness confirmed it is missing today.

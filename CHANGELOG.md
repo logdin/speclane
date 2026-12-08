@@ -4,7 +4,7 @@
 
 - Internal groundwork for work-item flows; no command uses it yet:
   - `scripts/item_state.py` works out a work item's phase and state (read-only) from its README frontmatter, `phases/` records and the spec statuses reconciled from `Spec:` trailers. Items without a `type` (every item today) follow the built-in `legacy` flow.
-  - execute's state script now also outputs every spec (`specs`) and the lanes (`lanes`).
+  - execute's state script now also outputs every spec (`specs`) and the lanes table (`laneTable`).
   - New `flows` config key (`waive`, `run`), checked by the schema and by `item_state.py`.
 
 ## 0.1.4 (2026-12-07)
