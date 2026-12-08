@@ -144,11 +144,17 @@ The library has one canonical order (ADR-0002). A flow is a subset of it, in thi
 | 6 | `spec` | derived | `feature`, `refactor`: **you**, by running `/speclane:init`. `bug`, `chore`: agent (§4.5) | — | Spec files exist in the type's shape (bug: two specs in lanes A and B; chore: one) and pass the state script's pre-flight |
 | 7 | `approve` | derived | you (or `auto` where allowed) | — | Every spec is `approved` or later |
 | 8 | `execute` | derived | `/speclane:execute` (workers and grader) | — | Every spec is `done` |
-| 9 | `finalize` | record | `/speclane:finalize`; its script writes the record | `verdict`, `report` | `verdict: pass` |
+| 9 | `finalize` | record | `/speclane:finalize`; its script writes the record, committed with the reports | `verdict` (`pass` \| `fail` \| `unverified`), `report` | `verdict: pass`, or `unverified` that you accepted (`manual: "true"`) |
 | 10 | `deploy` | record | you or a configured command | `sha`, `env`, `how` | Record exists (Q10) |
 | 11 | `verify-deployed` | record | agent or you | `checks`, `result` | `result: pass` |
 | 12 | `report` | record | agent | an ADR or plan draft path | The file exists with status `Proposed` |
 
+- **Finalize's verdict comes from the gate alone** (lead decision, plan review of phase 3b, 2026-12-07):
+  - `pass`: every configured gate command ran and exited 0.
+  - `fail`: a gate command exited non-zero. It counts toward the retry limit like any agent phase.
+  - `unverified`: no gate commands are configured, so nothing ran. Retrying can't change that, so it burns no attempt (like execute's `untestable`). The record's script adds a question to `questions.md`. Answering it `→ accept` makes the next `/speclane:next` record `exit: pass` with `manual: "true"`. You can also configure commands and finalize again, or waive finalize.
+  - Reviewer findings and the cross-model verifier stay advisory. The validation report's Verdict line names them (`Verdict: pass (advisory: 2 critical review findings, verifier FAIL on …)`), so they are seen at merge.
+  - Legacy items, and types whose flow has no finalize, get no record. Their validation report counts, as before (N2).
 - **Derived phases can go back, by design.** A new draft spec reopens `spec` or `approve`. Unblocking a spec reopens `execute`. They mirror spec statuses, and that is correct (prototype: `test_new_draft_spec_reopens_approve`).
 - **Recorded phases never go back on their own.** Diagnose stays passed after the fix lands (prototype: `test_bug_flow_and_monotonic_after_fix`). Only redo removes a record (§4.2).
 - **Phases 6–9 call today's commands.** The flow doesn't replace them.
@@ -200,7 +206,7 @@ attempt: 1
 root_cause: "date filter compares UTC midnight to local timestamps"
 confidence: confirmed
 test_plan: "src/search/date.test.ts: 'filters by date' expects 3 results for 2026-12-01"
-# …other output keys…
+# …other output keys…  (a path such as finalize's `report` is relative to the item folder)
 ---
 <the phase's notes>
 ```
@@ -305,6 +311,7 @@ Workflow scripts can't run commands, and the converge agent is read-only (§2.1)
 - **Open** means `- [ ] Q<n>:`. `item_state.py` reads exactly this form; any open entry puts the item in the inbox as `waiting-on-human`.
 - **You answer** by writing the answer after `→` and ticking the box (`- [x]`). The item leaves the waiting-on-you list.
 - **An agent asks** through a script that appends an entry, and **the next `/speclane:next`** passes the answers to the phase that asked. Both arrive in plan phase 4 with the first phases that ask (diagnose and the spec drafter).
+- **The first question** comes earlier, in plan phase 3b: `item_records.py finalize --verdict unverified` appends it in the same commit as the record, tagged `(finalize, <date>)`, one open at a time. An answer starting `accept` lets `item_records.py human` record the manual pass (§3.2).
 
 ### 4.5 The spec phase for bug and chore
 

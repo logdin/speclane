@@ -25,6 +25,16 @@ Finalize: **$ARGUMENTS**
 
 Three checks, three jobs: per-lane converge already graded each spec against its acceptance (`/speclane:execute`). Here, the reviewers judge each `agents.review` group as a whole. The serial gate proves the merged tree analyzes and tests clean. A strict cross-model verifier (pinned `claude-opus-4-6`) adds a completeness pass for items that touch a `highRisk` path.
 
+## 0. Can this run be recorded?
+
+```bash
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" finalize "{workDir}/items/{item}" --check
+```
+
+- `recorded: null`: a legacy item (no `type`), or a type whose flow has no finalize. Go on: nothing is recorded, and the reports stay as this skill leaves them.
+- `ok: true`: a typed item at its finalize phase. Go on; step 7 records the result.
+- Exit 1: print `errors` and stop. They say why (finalize already passed, the item isn't at finalize yet, or it has got further on another branch), and what to run instead.
+
 ## 1. Reconcile and gate: the finalize script
 
 One deterministic script does the forward-only reconcile, the `done` gate, changed-file collection, reviewer grouping and the high-risk check. Run it from the repo root, with `{item}` set to the work-item folder name:
@@ -170,7 +180,17 @@ Run this only after every reviewer (and the verifier, when it ran) has returned.
 
 With none configured, record "no gate commands configured" and treat the gate as **not run** (not a pass).
 
-Record each command's exit code and the tail of its output (issue count, then pass/fail counts). Both results go in the validation report. A failure doesn't stop the report; it makes the item's verdict **fail**.
+Record each command's exit code and the tail of its output (issue count, then pass/fail counts). Both results go in the validation report. A failure doesn't stop the report.
+
+**Verdict** (design §3.2, row 9). Only the gate decides it:
+
+| Gate | Verdict |
+|------|---------|
+| every configured gate command ran and exited 0 | `pass` |
+| any gate command exited non-zero | `fail` (counts toward the item's retry limit) |
+| no gate commands configured (not run) | `unverified`: not a pass and not a fail. You decide (step 7) |
+
+Reviewer findings and the verifier's verdict are **advisory**: they never change the verdict, but the Verdict line names them so they're seen at merge.
 
 ## 6. Write the validation report
 
@@ -181,6 +201,7 @@ Write to `{workDir}/items/{item}/reports/validation-{date}.md`:
 
 **Date**: {date}
 **Specs**: {count} done
+**Verdict**: {pass | fail | unverified}{, advisory: N critical review findings, verifier FAIL on {paths}; omit when there are none}
 
 ## Summary
 
@@ -208,7 +229,19 @@ Write to `{workDir}/items/{item}/reports/validation-{date}.md`:
 {files changed by step 3, uncommitted}
 ```
 
-## 7. Report completion
+## 7. Record the result (typed items)
+
+Skip this step when step 0 said `recorded: null`. Otherwise run, with `{date}` as in step 6:
+
+```bash
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" finalize "{workDir}/items/{item}" \
+  --verdict {pass|fail|unverified} --report reports/validation-{date}.md \
+  [--with reports/verify-{date}.md] [--why "{the failing gate commands, for fail}"] [--advisory "{the advisory part of the Verdict line}"]
+```
+
+Pass `--with` only when step 4 wrote the verify report. The script commits `phases/finalize.md` with those reports in one commit (`chore(items): {item} finalize {verdict}`), and nothing else: step 3's auto-fix edits stay uncommitted. For `unverified` it also adds a question to `questions.md`. Print `commit` and `exit`, or the error. On an error the reports are left uncommitted; say so.
+
+## 8. Report completion
 
 ```markdown
 ## Work Item Finalized: {item}
@@ -220,7 +253,11 @@ Write to `{workDir}/items/{item}/reports/validation-{date}.md`:
 | Gate | pass/fail per command |
 | Reviews | critical/warning/suggestion counts |
 | Cross-model verify | verdict or skipped |
+| Verdict | pass / fail / unverified (+ advisory) |
 | Report | reports/validation-{date}.md |
+| Record | `phases/finalize.md` in {commit}, or "none (legacy item)" |
 ```
+
+Then the next step: `/speclane:next {item}` for a typed item. After `unverified`, answer the new question in `questions.md` first: `→ accept` records a manual pass. Otherwise configure gate commands and run finalize again, or waive finalize.
 
 Merging: the item's branch goes in with `git merge --no-ff` (never squash or rebase: the per-spec commits and their `Spec:` trailers are the record). See `${CLAUDE_PLUGIN_ROOT}/docs/runbook.md`.

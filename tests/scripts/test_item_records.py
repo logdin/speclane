@@ -134,6 +134,140 @@ class Records(unittest.TestCase):
         self.assertIn('validation-*.md counts instead', out['errors'][0])
 
 
+WAIVE = {'decide': 'test', 'review': 'test', 'deploy': 'test', 'verify-deployed': 'test'}
+
+
+class Finalize(unittest.TestCase):
+    """plan phase 3b: finalize's record, committed with its reports; verdicts pass, fail, unverified."""
+
+    def setUp(self):
+        r = self.r = Item(self, [S('SPEC-001', 'A', status='done')], ONE)
+        r.set_readme_fm({'type': 'feature', 'waivers': WAIVE})
+        r.commit_all('feature item')
+        self.assertEqual(run(r.dir, RECORDS, 'human', r.item)[1]['recorded'], 'intake')
+        self.assertEqual(r.state()[1]['phase'], 'finalize')
+
+    def report(self, name='validation-d.md'):
+        os.makedirs(self.r.p(self.r.item, 'reports'), exist_ok=True)
+        open(self.r.p(self.r.item, 'reports', name), 'w').write('# report\n')
+        return f'reports/{name}'
+
+    def fin(self, *a):
+        return run(self.r.dir, RECORDS, 'finalize', self.r.item, *a)
+
+    def test_pass_commits_record_and_reports_only(self):
+        r = self.r
+        rep, ver = self.report(), self.report('verify-d.md')
+        open(r.p('wip.txt'), 'w').write('staged\n')
+        sh(r.dir, 'git', 'add', 'wip.txt')
+        self.assertEqual(self.fin('--check')[1]['ok'], True)
+        code, out = self.fin('--verdict', 'pass', '--report', rep, '--with', ver, '--advisory', '1 critical review finding')
+        self.assertEqual((code, out['exit']), (0, 'pass'), out)
+        files = sorted(sh(r.dir, 'git', 'show', '--name-only', '--format=', 'HEAD').split())
+        self.assertEqual(files, sorted(f'{r.item}/{f}' for f in ('phases/finalize.md', rep, ver)))
+        self.assertIn('fx finalize pass', sh(r.dir, 'git', 'log', '-1', '--format=%s'))
+        self.assertIn('A  wip.txt', sh(r.dir, 'git', 'status', '--porcelain'))
+        self.assertEqual(r.state()[1]['state'], 'done')
+        code, out = self.fin('--check')
+        self.assertIn('already passed', out['errors'][0])
+
+    def test_fail_twice_blocks_with_the_reason(self):
+        rep = self.report()
+        self.assertEqual(self.fin('--verdict', 'fail', '--report', rep, '--why', 'npm test exited 1')[1]['attempt'], 1)
+        self.assertEqual(self.r.state()[1]['state'], 'active')
+        self.assertEqual(self.fin('--verdict', 'fail', '--report', rep, '--why', 'npm test exited 1')[1]['attempt'], 2)
+        out = self.r.state()[1]
+        self.assertEqual(out['state'], 'blocked')
+        self.assertIn('npm test exited 1', out['why'])
+
+    def test_unverified_asks_once_and_burns_no_attempt(self):
+        r, rep = self.r, self.report()
+        code, out = self.fin('--verdict', 'unverified', '--report', rep)
+        self.assertEqual((code, out['exit'], out['attempt']), (0, 'unverified', 0), out)
+        self.assertIn(f'{r.item}/questions.md', sh(r.dir, 'git', 'show', '--name-only', '--format=', 'HEAD').split())
+        st = r.state()[1]
+        self.assertEqual((st['phase'], st['state'], st['why']), ('finalize', 'waiting-on-human', 'answer Q1 in questions.md'))
+        self.fin('--verdict', 'unverified', '--report', rep)       # still open: no second question
+        self.assertEqual(open(r.p(r.item, 'questions.md')).read().count('(finalize, '), 1)
+        self.assertEqual(self.fin('--verdict', 'fail', '--report', rep)[1]['attempt'], 1)
+        self.assertEqual(r.state()[1]['state'], 'waiting-on-human')  # one real failure: not blocked; Q1 still open
+
+    def test_fail_then_unverified_keeps_the_fail_count(self):
+        rep = self.report()
+        self.fin('--verdict', 'fail', '--report', rep)
+        self.assertEqual(self.fin('--verdict', 'unverified', '--report', rep)[1]['attempt'], 1)
+        self.assertEqual(self.fin('--verdict', 'fail', '--report', rep)[1]['attempt'], 2)
+        self.assertEqual(self.r.state()[1]['state'], 'blocked')
+
+    def answer(self, text):
+        p = self.r.p(self.r.item, 'questions.md')
+        t = open(p).read().replace('- [ ] Q1:', '- [x] Q1:').rstrip('\n') + f' → {text}\n'
+        open(p, 'w').write(t)
+
+    def test_accept_records_a_manual_pass(self):
+        r = self.r
+        self.fin('--verdict', 'unverified', '--report', self.report())
+        self.answer('accept, docs only')
+        code, out = run(r.dir, RECORDS, 'human', r.item)
+        self.assertEqual((code, out['recorded'], out['exit']), (0, 'finalize', 'pass'), out)
+        rec = open(r.p(r.item, 'phases', 'finalize.md')).read()
+        for line in ('manual: "true"', 'checked_by: "human"', 'verdict: "unverified"', 'question: "Q1"', 'report: "reports/validation-d.md"'):
+            self.assertIn(line, rec)
+        self.assertTrue(r.clean())                                  # the answer went in with the record
+        self.assertEqual(r.state()[1]['state'], 'done')
+
+    def test_other_answers_record_nothing(self):
+        r = self.r
+        self.fin('--verdict', 'unverified', '--report', self.report())
+        self.answer('I will add commands')
+        self.assertIsNone(run(r.dir, RECORDS, 'human', r.item)[1]['recorded'])
+        self.assertEqual(r.state()[1]['phase'], 'finalize')
+
+    def test_refusals(self):
+        rep = self.report()
+        for args, msg in ((['--verdict', 'maybe', '--report', rep], 'must be one of'),
+                          (['--verdict', 'pass', '--report', '../../../../README.md'], 'not a file inside'),
+                          (['--verdict', 'pass', '--report', rep, '--with', 'reports/nope.md'], 'not a file inside'),
+                          (['--verdict', 'pass'], '--report is required')):
+            code, out = self.fin(*args)
+            self.assertEqual(code, 1, args)
+            self.assertIn(msg, out['errors'][0])
+        self.assertFalse(os.path.exists(self.r.p(self.r.item, 'phases', 'finalize.md')))
+
+    def test_refused_before_its_phase(self):
+        r = Item(self, [S('SPEC-001', 'A', status='draft')], ONE)
+        r.set_readme_fm({'type': 'feature', 'waivers': WAIVE})
+        r.commit_all('feature item')
+        run(r.dir, RECORDS, 'human', r.item)
+        code, out = run(r.dir, RECORDS, 'finalize', r.item, '--check')
+        self.assertEqual(code, 1)
+        self.assertIn('is at approve, not finalize', out['errors'][0])
+
+    def test_failed_commit_leaves_no_record(self):
+        r, rep = self.r, self.report()
+        hook = r.p('.git', 'hooks', 'pre-commit')
+        open(hook, 'w').write('#!/bin/sh\nexit 1\n')
+        os.chmod(hook, 0o755)
+        code, out = self.fin('--verdict', 'pass', '--report', rep)
+        self.assertEqual(code, 1)
+        self.assertFalse(os.path.exists(r.p(r.item, 'phases', 'finalize.md')))
+        self.assertNotIn(f'A  {r.item}', sh(r.dir, 'git', 'status', '--porcelain'))
+        self.assertEqual(r.state()[1]['phase'], 'finalize')
+
+    def test_legacy_and_chore_get_no_record(self):
+        r = Item(self, [S('SPEC-001', 'A', status='done')], ONE)
+        os.makedirs(r.p(r.item, 'reports'))
+        open(r.p(r.item, 'reports', 'validation-d.md'), 'w').write('x\n')
+        head = sh(r.dir, 'git', 'rev-parse', 'HEAD')
+        code, out = run(r.dir, RECORDS, 'finalize', r.item, '--verdict', 'pass', '--report', 'reports/validation-d.md')
+        self.assertEqual((code, out['recorded']), (0, None))
+        self.assertIn('legacy item', out['why'])
+        self.assertEqual(sh(r.dir, 'git', 'rev-parse', 'HEAD'), head)
+        self.assertFalse(os.path.exists(r.p(r.item, 'phases')))
+        c = typed(self, 'chore', [S('SPEC-001', 'A', status='done')], ONE)
+        self.assertIsNone(run(c.dir, RECORDS, 'finalize', c.item, '--check')[1]['recorded'])
+
+
 class Inbox(unittest.TestCase):
     def setUp(self):
         self.r = Item(self, [S('SPEC-001', 'A', status='draft')], ONE)
