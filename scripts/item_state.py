@@ -221,7 +221,9 @@ def load_item(root, item_abs):
     questions = read(os.path.join(item_abs, 'questions.md')) or ''   # format provisional: phase 3 (/speclane:next) defines it
     rdir = os.path.join(item_abs, 'reports')
     validated = os.path.isdir(rdir) and any(re.match(r'validation-.*\.md$', f) for f in os.listdir(rdir))
-    return dict(fm=fm, records=records, validated=validated,
+    body = re.sub(r'^\ufeff?---[ \t]*\n.*?\n---[ \t]*(\n|$)', '', readme, count=1, flags=re.S)   # not a frontmatter comment
+    title = re.search(r'^#\s+(.+?)\s*$', body, re.M)
+    return dict(fm=fm, records=records, validated=validated, title=title.group(1) if title else None,
                 open_questions=re.findall(r'^\s*- \[ \] (Q\d+)\b', questions, re.M))
 
 
@@ -258,8 +260,8 @@ def reconcile(root, item_abs, cfg):
     it = load_item(root, item_abs)
     fm = it['fm']
     typ = fm.get('type') or 'legacy'
-    out = dict(item=slug, path=os.path.relpath(item_abs, root), type=typ, phase=None, state=None, why='',
-               waived={}, run=None, specs={}, errors=[], dirty=[])
+    out = dict(item=slug, path=os.path.relpath(item_abs, root), title=it['title'] or slug, type=typ, phase=None, state=None, why='',
+               waived={}, run=None, specs={}, lanes={}, errors=[], dirty=[])
     if typ not in FLOWS or typ == 'legacy' and fm.get('type'):
         raise Error(f'{slug}: unknown type {typ!r}')
     out['run'] = (cfg['flows'].get(typ) or {}).get('run') or RUN_DEFAULT.get(typ, 'one-phase')
@@ -283,7 +285,9 @@ def reconcile(root, item_abs, cfg):
         specs = st.get('specs') or {}
         lanes = st.get('laneTable') or {}
         out['dirty'] = st.get('dirty', [])
-    out['specs'] = {k: dict(status=v['status'], lane=v['lane'], converge=v.get('converge')) for k, v in specs.items()}
+    out['specs'] = {k: dict(status=v['status'], lane=v['lane'], converge=v.get('converge'), title=v.get('title') or '',
+                            deps=v.get('deps') or [], blocked_reason=v.get('blocked_reason')) for k, v in specs.items()}
+    out['lanes'] = lanes
 
     for ph in FLOWS[typ]:
         if ph in waivers:

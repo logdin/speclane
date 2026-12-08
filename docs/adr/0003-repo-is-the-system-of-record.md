@@ -1,6 +1,7 @@
 # ADR-0003: The repo is the system of record; trackers are intake sources or one-way views
 
 - **Status:** Accepted (2026-12-07)
+- **Erratum (2026-12-07):** "The board" under Consequences, and in ADR-0001/0002, is the local **status view** (`/speclane:status`, design §6.2); "board" now means ADR-0005's agent board. The inbox and status view read other branches in worktrees, not with `git show`, and uncommitted work in a branch's own worktree counts (design §6.3, O7). The decision itself is unchanged.
 - **Date:** 2026-12-07
 - **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD G3, N1](../work-item-flows/prd.md#goals), [Design §4.1, §6.3](../work-item-flows/design.md#41-reconcile-an-item)
 
