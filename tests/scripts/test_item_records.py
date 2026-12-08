@@ -113,6 +113,7 @@ class Records(unittest.TestCase):
         sh(r.dir, 'git', 'switch', '-q', base)
         code, out = self.rec(r, 'human', r.item)
         self.assertEqual((code, out['recorded'], out['elsewhere']['branch']), (0, None, 'feat'))
+        self.assertIsNone(out['elsewhere']['worktree'])    # read from a temporary worktree, deleted since: name no folder
         self.assertFalse(os.path.exists(r.p(r.item, 'phases', 'intake.md')))
 
     def test_redo_removes_from_phase_on_and_refuses_derived(self):
@@ -155,6 +156,7 @@ class Inbox(unittest.TestCase):
         self.assertEqual(sorted(c['branch'] for c in row['copies']), sorted([self.base, 'feat']))
         code, one = run(r.dir, ITEM_STATE, r.item)
         self.assertEqual(one['elsewhere']['branch'], 'feat')
+        self.assertIn(one['elsewhere']['worktree'], (self.wt, os.path.realpath(self.wt)))   # a real worktree is named
         code, here = run(self.wt, ITEM_STATE, r.item)  # in the furthest worktree itself: nothing elsewhere
         self.assertIsNone(here['elsewhere'])
 
@@ -211,6 +213,62 @@ class Inbox(unittest.TestCase):
         code, out = run(r.dir, ITEM_STATE, '--inbox')
         self.assertEqual(code, 0, out)
         self.assertFalse(os.path.exists(fired))
+
+    def test_a_tag_named_like_a_branch_changes_nothing(self):
+        r = self.r
+        sh(r.dir, 'git', 'worktree', 'add', '-q', '-b', 'feat', self.wt)
+        p = os.path.join(self.wt, r.item, 'specs', 'SPEC-001-x.md')
+        text = open(p).read().replace('status: draft', 'status: approved')
+        open(p, 'w').write(text)
+        sh(r.dir, 'git', 'switch', '-q', '-c', 'other')
+        os.makedirs(r.p(r.work_dir, 'items', 'zz'))
+        open(r.p(r.work_dir, 'items', 'zz', 'README.md'), 'w').write('---\ntype: chore\n---\n# zz\n')
+        r.commit_all('zz')
+        sh(r.dir, 'git', 'switch', '-q', self.base)
+        sh(r.dir, 'git', 'tag', 'feat')
+        sh(r.dir, 'git', 'tag', 'other')
+        code, out = run(r.dir, ITEM_STATE, '--inbox')
+        rows = {i['item']: i for i in out['items']}
+        self.assertEqual((rows['fx']['branch'], rows['fx']['phase']), ('feat', 'execute'))   # still matched to its worktree
+        self.assertEqual(rows['zz']['branch'], 'other')
+        self.assertNotIn('heads/', json.dumps(out))
+
+    def test_reading_another_branch_writes_only_item_folders(self):
+        r = self.r
+        log = r.p('.git', 'smudge.log')
+        sh(r.dir, 'git', 'config', 'filter.logit.smudge', f'sh -c "echo run >> {log}; cat"')
+        sh(r.dir, 'git', 'config', 'filter.logit.clean', 'cat')
+        sh(r.dir, 'git', 'switch', '-q', '-c', 'other')
+        open(r.p('.gitattributes'), 'w').write('*.bin filter=logit\n')
+        open(r.p('big.bin'), 'w').write('pretend LFS\n')
+        os.makedirs(r.p('out'), exist_ok=True)
+        open(r.p('out', 'SPEC-001.txt'), 'w').write('SPEC-001\n')     # the spec's own file, outside workDir
+        p = r.p(r.item, 'specs', 'SPEC-001-x.md')
+        text = open(p).read().replace('status: draft', 'status: approved')
+        open(p, 'w').write(text)
+        r.commit_all('other: approve, with a filtered file')
+        sh(r.dir, 'git', 'switch', '-q', self.base)
+        if os.path.exists(log):
+            os.remove(log)
+        code, out = run(r.dir, ITEM_STATE, '--inbox')
+        self.assertEqual(code, 0, out)
+        row = {i['item']: i for i in out['items']}['fx']
+        self.assertEqual((row['branch'], row['phase'], row['worktree']), ('other', 'execute', None))
+        self.assertEqual(row['dirty'], [])                          # files never written don't show as deleted
+        self.assertFalse(os.path.exists(log), 'a smudge filter ran on a file outside the item folders')
+        self.assertNotIn('worktreeConfig', sh(r.dir, 'git', 'config', '--list'))
+
+    def test_a_question_holds_the_item_and_answering_resumes_it(self):
+        r = self.r
+        r.set_fm('SPEC-001', 'status', 'approved')
+        r.commit_all('approve')
+        inbox = lambda: {i['item']: i for i in run(r.dir, ITEM_STATE, '--inbox')[1]['items']}['fx']
+        self.assertEqual((inbox()['phase'], inbox()['state']), ('execute', 'active'))
+        open(r.p(r.item, 'questions.md'), 'w').write('- [ ] Q1: Which time zone? (execute, 2026-12-07)\n')
+        row = inbox()
+        self.assertEqual((row['state'], row['why']), ('waiting-on-human', 'answer Q1 in questions.md'))
+        open(r.p(r.item, 'questions.md'), 'w').write('- [x] Q1: Which time zone? (execute, 2026-12-07) → UTC\n')
+        self.assertEqual((inbox()['phase'], inbox()['state']), ('execute', 'active'))
 
 
 if __name__ == '__main__':
