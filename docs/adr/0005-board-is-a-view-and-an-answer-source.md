@@ -47,11 +47,13 @@ Two things must not change:
 
    - **The board's truth is the `item.state` snapshot.**
      - `item.state` carries the reconciled state that `scripts/item_state.py` computes: phase, state and what it waits on (`why`), waivers, and open question ids.
-     - Consumers treat the latest snapshot per (`repo`, `item`, `branch`), ordered by `at`, as the item's state on that branch.
+     - Each snapshot's `data` carries `tip` (the sha of the branch's tip commit) and `tip_time` (that commit's committer time).
+     - Consumers keep, per (`repo`, `item`, `branch`), the snapshot with the newest `tip_time`, then the newest `at`, then the highest `id`. They don't use `at` alone: a clone that is behind can take a snapshot later, and its later `at` would show an older tip's state.
      - Every other type is a feed on top: useful for a timeline and Slack messages, never used to work out state.
      - **Why snapshots:** several changes have no writer and so no fine-grained event. These are `--redo`, hand edits (`state: dropped`, spec approval, answers typed into `questions.md`), waivers, the derived phases (`spec`, `approve`, `execute`) and deleted branches. A snapshot taken from reconcile shows all of them.
    - **`id`** is deterministic, so re-emitting the same fact gives the same id, and consumers deduplicate on it. It is the SHA-256 of `repo`, `branch`, `item`, `type` and the content that makes the fact:
      - for `item.phase.recorded`, `question.asked`, `question.answered` and `run.summary`: the sha of the commit that wrote the record, the question or the run's bookkeeping. A redo deletes the record and the next write starts again at `attempt: 1` (`item_records.py:77`), but its commit is new, so its id is too.
+     - A rebase or squash gives a recorded fact a new commit sha, so the feed may show that fact twice. This is accepted: the snapshot stays correct.
      - for `lane.*`: the lane, plus the lane branch's tip sha (`lane.started`, `lane.conflict`) or the merge sha (`lane.merged`);
      - for `item.state`: the snapshot's `data`, plus the sha of the branch's tip commit. Hashing the tip gives a new id when a state comes back after later commits, for example `waiting-on-human` → `active` → `waiting-on-human`. Without it, the board would drop the second snapshot as a duplicate and keep showing the stale state in between.
      - `branch` is part of every id, so two branches' copies of one item never collide.
@@ -62,21 +64,27 @@ Two things must not change:
      - **No `origin`:** `local:` plus the first 16 hex digits of the SHA-256 of the main worktree's absolute path. All worktrees of a clone share the main worktree, so they agree. Clones on other machines don't, and the board must show such a repo as local only.
    - **Types in v1:**
      - snapshots: `item.state`, `branch.gone`;
-     - feed: `item.phase.recorded`, `item.waiting` (`data.on`: `human` or `agent`, plus what for), `question.asked`, `question.answered`, `run.summary`, `lane.started`, `lane.merged`, `lane.conflict`.
+     - feed: `item.phase.recorded`, `question.asked`, `question.answered`, `run.summary`, `lane.started`, `lane.merged`, `lane.conflict`.
+     - There is no `item.waiting` event. No code writes it, and the snapshot already carries what the item waits on (`why`).
    - **A deleted branch** is shown through an explicit `branch.gone` event, not by leaving the branch out of a later set of snapshots.
      - **How:** the shipper keeps the branches it has shipped snapshots for in `outbox.state`. When one of them has no local ref and no `refs/remotes/origin/` ref, the shipper emits `branch.gone`. Its id hashes `repo`, `branch` and the branch's last shipped tip sha. The board then marks that branch's copies gone.
      - **Why not omission:** each clone holds a different set of local branches. A snapshot set from one clone that lacks a branch doesn't mean another clone deleted it, so the board can't infer deletion from it. An explicit event from the clone that last shipped the branch is unambiguous and idempotent.
    - **Compatibility:** consumers ignore unknown types and unknown fields. Adding either stays `v: 1`. Removing or changing the meaning of a field is `v: 2`.
 
 4. **Shipping is a separate, opt-in step.**
-   - `scripts/board_ship.py` reads the outbox under the lock and sends pending events in batches to the board's ingest endpoint. It then removes the ids the board accepted, by id, not by line index. Lines appended meanwhile are kept, and lines the board did not accept are retried on the next call.
+   - `scripts/board_ship.py` never holds the lock across a network call. It works in three steps:
+     1. It takes the lock, reads the pending events, and releases the lock.
+     2. It POSTs them in batches to the board's ingest endpoint.
+     3. It takes the lock again and removes the ids the board accepted, by id, not by line index.
+
+     Lines appended meanwhile are kept, and lines the board did not accept are retried on the next call.
    - `/speclane:next` and `/speclane:execute` run it at the end, as a non-fatal step. It can also be run by hand.
    - **`board_ship.py --backfill <item>`** is for a board configured after the work started. It emits, for every local branch that holds the item:
      - a current `item.state` snapshot. This is what makes the board correct.
      - one `item.phase.recorded` per `phases/*.md`. A record's `at:` field holds a commit sha, not a time, so the event's `at` is that record commit's commit time.
      - one `question.answered` per entry that has a board continuation line (decision 5).
    - **Backfill can't rebuild:**
-     - `item.waiting`, `question.asked` and `lane.*`: they keep no record. Their current effect is in the snapshot (open questions, the waiting state), but their history is lost.
+     - `question.asked` and `lane.*`: they keep no record. Their current effect is in the snapshot (open questions, the waiting state), but their history is lost.
      - `run.summary`: no run id exists anywhere, and the summary isn't stored.
    - **Credentials** come from the environment (for the agent board, a Cloudflare Access service token). They are never written to `.claude/speclane.json`.
 
@@ -94,7 +102,7 @@ Two things must not change:
        answered_by: oidc:…:sub · answered_at: 2026-12-07T21:04Z · source: board · <thread url>
      ```
 
-   - **Sanitising:** the imported answer and every metadata value are made into one line, with newlines replaced by spaces. A leading `- [` is escaped as `\- [`.
+   - **Sanitising:** the imported answer and every metadata value are made into one line, with every line terminator replaced by a space: whatever Python's `str.splitlines()` splits on, including `\n`, `\r`, `\x85`, U+2028 and U+2029. A leading `- [` is escaped as `\- [`.
      - **Why:** the open-entry reader (`item_state.py:224` in PR #5) matches `^\s*- \[ \] (Q\d+)\b`. It matches indented lines too, so a multi-line answer could plant a fake open question.
      - The continuation line always starts with `answered_by:`, so it never matches.
      - The line is optional and written only for board imports.
@@ -137,7 +145,7 @@ Two things must not change:
 ## Open questions
 
 - **Q13:** Should `question.answered` events carry the answer text, or only a link? Text makes Slack digests readable. A link keeps sensitive answers inside the repo. Leaning: text, with a per-project `board.redactAnswers` switch.
-- **Q14:** Do several clones of one repo shipping the same events need ordering beyond `at`? Leaning: no. Ids deduplicate, and consumers sort by `at`, then `id`.
+- **Q14:** Do feed events from several clones need ordering beyond `at`? Snapshots are already ordered by `tip_time` (decision 3). Leaning: no. Feed ids deduplicate, and consumers sort feed events by `at`, then `id`.
 
 **Revisit when**
 
