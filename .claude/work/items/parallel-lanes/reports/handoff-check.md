@@ -1,19 +1,23 @@
 # Hand-off check: parallel-lanes
 
-**Date**: 2026-12-08 · **Agent**: speclane:handoff-check (claude-opus-4-6, agent pin)
-**Summary**: Nine draft specs checked. No blockers found. Two warnings on SPEC-008 (ambiguous criterion wording and one file over the size guideline). The specs are detailed, their line references match the repo, and each is standalone enough for a worker who has never seen the plan.
+**Date**: 2026-12-08 (second run, after fixing the first run's two SPEC-008 warnings) · **Agent**: speclane:handoff-check (claude-opus-4-6, agent pin)
+**Summary**: Nine draft specs reviewed. Zero blockers. One warning on SPEC-008 (a grep criterion that cannot verify the README.md changes the spec requires). Four notes on minor line-reference inaccuracies and an expected missing config key in the blocked SPEC-009.
 
 ## Warnings
 | Spec | Check | Detail | Ref |
 |------|-------|--------|-----|
-| SPEC-008 | acceptance-checkable | Criterion 1 says "both descriptions in `.claude-plugin/` are identical", but there are three `description` fields (plugin.json root, marketplace.json root, marketplace.json `plugins[0]`). Reword to: the plugin description in plugin.json and in marketplace.json `plugins[0]` are identical. | specs/SPEC-008-docs.md:36 |
-| SPEC-008 | size | Six non-test MODIFY files against a guideline of ~5. All are docs about one concern; the `docs/config.md` cross-links could move to SPEC-001, which already edits that file. | specs/SPEC-008-docs.md:24-31 |
+| SPEC-008 | acceptance-checkable | `git grep "serial lanes" -- README.md .claude-plugin/` can't verify the README changes: README.md says "one lane at a time" (line 5) and "run lanes serially" (line 18), not "serial lanes". **Fixed after this run:** a separate README criterion greps for both phrases and requires `maxParallelLanes`. | SPEC-008-docs.md, Acceptance 1 |
 
 ## Notes
 | Spec | Check | Detail | Ref |
 |------|-------|--------|-----|
-| SPEC-002 | standalone | The plan's title mentions a name-based heredoc loader; the spec lists `test_scripts.py` as TEST because the `LANEEOF` delimiter leaves the positional `PYEOF` unpacking unaffected. A worker reading only the spec implements it correctly. | tests/scripts/test_scripts.py:28 |
-| SPEC-007 | acceptance-checkable | Functional criterion 6 packs about five sub-checks into one bullet; splitting (a)–(c) from (d)–(e) would give clearer converge feedback. | specs/SPEC-007-skill-wave-loop.md:51 |
-| SPEC-009 | standalone | Blocked on ADR-0005's outbox writer; the Files comment reminds the approver to add the writer before approving. No action now. | specs/SPEC-009-lane-events.md:29 |
+| SPEC-001 | acceptance-checkable | `check_examples.py` never prints `ALL PASS` (that comes from `tests/run.sh`). **Fixed after this run:** the criterion is now "exits 0". | tests/check_examples.py |
+| SPEC-002 | interfaces-match-code | The positional unpacking is at `test_scripts.py:27-28`, not 25-26. **Fixed after this run.** | tests/scripts/test_scripts.py:27-28 |
+| SPEC-007 | interfaces-match-code | The Q-numbering is at `item_records.py:239`, not 240. **Fixed after this run.** | scripts/item_records.py:239 |
+| SPEC-009 | standalone | Its criteria reference a `board` config key that no schema has yet. Expected: the spec stays draft until ADR-0005's outbox writer (and its config) is on main. | schema/speclane.schema.json |
 
-**Clean**: SPEC-001, SPEC-003, SPEC-004, SPEC-005, SPEC-006
+**Clean**: SPEC-003, SPEC-004, SPEC-005, SPEC-006
+
+## First run (resolved)
+- SPEC-008 acceptance-checkable: "both descriptions" was ambiguous across three `description` fields; the criterion now names `plugin.json` `description` and `marketplace.json` `plugins[0].description`.
+- SPEC-008 size: six files; the `docs/config.md` cross-links moved to SPEC-001, and SPEC-008 pins the runbook heading `## Parallel runs`.
