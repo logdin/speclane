@@ -11,8 +11,10 @@ speclane today has one path, built for features that need several specs. This pr
 | [ADR-0002](../adr/0002-built-in-phases-configurable-flows.md) | How much of a flow can a project configure? |
 | [ADR-0003](../adr/0003-repo-is-the-system-of-record.md) | Where does work-item state live: the repo, GitHub, or a hosted board? |
 | [ADR-0004](../adr/0004-bug-done-means-fails-before-passes-after.md) | What proves a bug is fixed? |
+| [ADR-0005](../adr/0005-board-is-a-view-and-an-answer-source.md) | Can an outside board see item events, and can answers to questions come back from it? |
+| [ADR-0006](../adr/0006-lead-owns-delivery-after-doc-set-acceptance.md) | After you accept a doc set (recorded, opt-in), can a lead session run spec and approve? |
 | [PRD](prd.md) | What problem, for whom, and what counts as done? |
-| [Design spec](design.md) | Phase library, flows, reconcile, `/speclane:next`, board, config, open questions |
+| [Design spec](design.md) | Phase library, flows, reconcile, `/speclane:next`, status view, config, open questions |
 | [Plan](plan.md) | In what order it ships, what blocks each phase, how to roll it back |
 
 These docs follow a docs-first format used on another project (design §2.5), as a first test of it. One deliberate difference: the feature-level document is `design.md`, not `spec.md`, because "spec" already means a one-commit task in speclane (design O1).
@@ -20,7 +22,7 @@ These docs follow a docs-first format used on another project (design §2.5), as
 ## Relationship to other work
 
 - Builds on the v5 state model: spec statuses, `Spec:` trailers, and reconcile in `skills/execute/SKILL.md`. None of these change.
-- Plan phase 1 (grouping the run display by lane) and phase 5 (board) come from an earlier plan in the same session. Phase 1 doesn't depend on any ADR here.
+- Plan phase 1 (grouping the run display by lane) and phase 5 (the status view, first called the board) come from an earlier plan in the same session. Phase 1 doesn't depend on any ADR here.
 - The docs are on branch `claude/workflows-speclane-research-7f05b3`, based on `main` at `8ccbf40`. No code has changed.
 
 ## Key findings so far

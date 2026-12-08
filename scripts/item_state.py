@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """speclane item state: which phase a work item is in, and who it is waiting on.
 
-Read-only: it writes nothing and runs no exit checks. The only commands it runs are git and
-execute's state script without --write (extracted at runtime from skills/execute/SKILL.md, so
-the spec rules live in one place).
+Read-only: it writes nothing in a working tree, the index, refs or commits, and runs no exit
+checks. The only commands it runs are git and execute's state script without --write (extracted
+at runtime from skills/execute/SKILL.md, so the spec rules live in one place). --inbox, and the
+other-branch check for one item, read a branch that no worktree holds through a temporary
+detached worktree with only .claude/ and {workDir}/ on disk, no hooks and no LFS smudge, created and
+removed again (git's worktree metadata is the only write). Such copies report `worktree: null`.
 
 Design: docs/work-item-flows/design.md §3-§4 and ADR-0001..0003.
 - A flow is an ordered subset of LIBRARY, chosen by the item's `type` (README frontmatter).
@@ -16,14 +19,18 @@ Design: docs/work-item-flows/design.md §3-§4 and ADR-0001..0003.
 
 Usage (from the repo root, or any directory inside it):
   python3 -I scripts/item_state.py <item-dir>    one item; path relative to the repo root, or absolute
-  python3 -I scripts/item_state.py --all         every item under {workDir}/items/
+  python3 -I scripts/item_state.py --all         every item under {workDir}/items/ in this checkout
+  python3 -I scripts/item_state.py --inbox       every item on every local branch; furthest copy wins
+One item also reports `elsewhere` when a copy on another branch has got further.
 Prints JSON. Exit 0 when the state was worked out (whatever it is), 1 on a usage or config error.
 """
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXECUTE_SKILL = os.path.join(PLUGIN_ROOT, 'skills', 'execute', 'SKILL.md')
@@ -120,7 +127,7 @@ def _value(v):
     v = v.strip()
     q = re.match(r'(["\'])((?:\\.|(?!\1).)*)\1', v)
     if q:
-        return q.group(2)
+        return re.sub(r'\\(.)', r'\1', q.group(2)) if q.group(1) == '"' else q.group(2)
     v = re.sub(r'\s+#.*$', '', v).strip()
     return None if v in ('', 'null', '~') else v
 
@@ -214,7 +221,9 @@ def load_item(root, item_abs):
     questions = read(os.path.join(item_abs, 'questions.md')) or ''   # format provisional: phase 3 (/speclane:next) defines it
     rdir = os.path.join(item_abs, 'reports')
     validated = os.path.isdir(rdir) and any(re.match(r'validation-.*\.md$', f) for f in os.listdir(rdir))
-    return dict(fm=fm, records=records, validated=validated,
+    body = re.sub(r'^\ufeff?---[ \t]*\n.*?\n---[ \t]*(\n|$)', '', readme, count=1, flags=re.S)   # not a frontmatter comment
+    title = re.search(r'^#\s+(.+?)\s*$', body, re.M)
+    return dict(fm=fm, records=records, validated=validated, title=title.group(1) if title else None,
                 open_questions=re.findall(r'^\s*- \[ \] (Q\d+)\b', questions, re.M))
 
 
@@ -251,8 +260,8 @@ def reconcile(root, item_abs, cfg):
     it = load_item(root, item_abs)
     fm = it['fm']
     typ = fm.get('type') or 'legacy'
-    out = dict(item=slug, path=os.path.relpath(item_abs, root), type=typ, phase=None, state=None, why='',
-               waived={}, run=None, specs={}, errors=[], dirty=[])
+    out = dict(item=slug, path=os.path.relpath(item_abs, root), title=it['title'] or slug, type=typ, phase=None, state=None, why='',
+               waived={}, run=None, specs={}, lanes={}, errors=[], dirty=[])
     if typ not in FLOWS or typ == 'legacy' and fm.get('type'):
         raise Error(f'{slug}: unknown type {typ!r}')
     out['run'] = (cfg['flows'].get(typ) or {}).get('run') or RUN_DEFAULT.get(typ, 'one-phase')
@@ -276,7 +285,9 @@ def reconcile(root, item_abs, cfg):
         specs = st.get('specs') or {}
         lanes = st.get('laneTable') or {}
         out['dirty'] = st.get('dirty', [])
-    out['specs'] = {k: dict(status=v['status'], lane=v['lane'], converge=v.get('converge')) for k, v in specs.items()}
+    out['specs'] = {k: dict(status=v['status'], lane=v['lane'], converge=v.get('converge'), title=v.get('title') or '',
+                            deps=v.get('deps') or [], blocked_reason=v.get('blocked_reason')) for k, v in specs.items()}
+    out['lanes'] = lanes
 
     for ph in FLOWS[typ]:
         if ph in waivers:
@@ -331,6 +342,147 @@ def finish(out, specs, it):
     return out
 
 
+# ----------------------------------------------------------------------------- inbox across branches
+STATE_ORDER = {'waiting-on-human': 0, 'blocked': 1, 'active': 2, 'error': 3, 'dropped': 4, 'done': 5}
+
+
+def rank(st):
+    """How far an item has got: done or dropped beats everything (both are final), otherwise its
+    phase's place in the library."""
+    if st.get('state') in ('done', 'dropped'):
+        return len(ORDER) + 1
+    return ORDER.index(st['phase']) if st.get('phase') in ORDER else -1
+
+
+def git(cwd, *a, stdin=None, env=None):
+    r = subprocess.run(['git', *a], cwd=cwd, capture_output=True, text=True, input=stdin,
+                       env=dict(os.environ, **env) if env else None)
+    return r.returncode, r.stdout
+
+
+def current_branch(root):
+    code, out = git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD')
+    return out.strip() if code == 0 else '(detached)'
+
+
+def worktrees(root):
+    """{branch: path} for every branch checked out in a worktree of this repository."""
+    _, out = git(root, 'worktree', 'list', '--porcelain')
+    res, path = {}, None
+    for line in out.splitlines():
+        if line.startswith('worktree '):
+            path = line[len('worktree '):]
+        elif line.startswith('branch refs/heads/'):
+            res[line[len('branch refs/heads/'):]] = path
+    return res
+
+
+def scan_tree(path, branch, only=None):
+    """Every item in one checkout, each state tagged with its branch and worktree."""
+    cfg = load_config(path)
+    base = os.path.join(path, cfg['workDir'], 'items')
+    names = sorted(n for n in os.listdir(base) if os.path.isfile(os.path.join(base, n, 'README.md'))) if os.path.isdir(base) else []
+    res = []
+    for n in names:
+        if only and n != only:
+            continue
+        try:
+            st = reconcile(path, os.path.join(base, n), cfg)
+        except Error as e:
+            st = dict(item=n, state='error', errors=[str(e)], phase=None)
+        st.update(branch=branch, worktree=path)
+        res.append(st)
+    return res
+
+
+def scan(root, only=None):
+    """Items on every local branch. A branch checked out in a worktree is read there, so its
+    uncommitted approvals count. Any other branch that holds items is read through a temporary
+    detached worktree, removed afterwards."""
+    cur = current_branch(root)
+    wts = worktrees(root)
+    work_dir = load_config(root)['workDir']
+    copies, seen_root = [], False
+    # Full ref names: with a tag of the same name, %(refname:short) would say heads/<b>.
+    _, refs = git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads')
+    for ref in refs.splitlines():
+        b = ref[len('refs/heads/'):]
+        if b in wts:
+            if os.path.isdir(wts[b]):           # a worktree whose folder is gone is skipped
+                copies += scan_tree_safe(wts[b], b, only)
+                seen_root = seen_root or os.path.realpath(wts[b]) == os.path.realpath(root)
+            continue
+        code, ls = git(root, 'ls-tree', '-d', '--name-only', ref, '--', f'{work_dir}/items' + (f'/{only}' if only else ''))
+        if code or not ls.strip():
+            continue
+        tmp = tempfile.mkdtemp(prefix='speclane-inbox-')
+        try:
+            if checkout_for_reading(root, tmp, ref, work_dir):
+                # The temporary folder is gone once the scan ends: no worktree to name for this copy.
+                copies += [dict(c, worktree=None) for c in scan_tree_safe(tmp, b, only)]
+        finally:
+            git(root, 'worktree', 'remove', '--force', tmp)
+            shutil.rmtree(tmp, ignore_errors=True)
+    if not seen_root:                           # a detached HEAD is in no branch list
+        copies += scan_tree(root, cur, only)
+    return cur, copies
+
+
+def checkout_for_reading(root, tmp, ref, work_dir):
+    """A detached worktree of `ref` at `tmp` with only `.claude/` and `{workDir}/` on disk.
+
+    No hooks run (core.hooksPath), and no file outside those folders is written, so no smudge
+    filter (git-lfs ...) runs on the rest of the tree; GIT_LFS_SKIP_SMUDGE covers LFS files inside
+    them. The index is full, with every other path marked skip-worktree, so `git status` in the
+    copy reports nothing for files that were never written. No repository config is changed
+    (unlike `git sparse-checkout`, which turns on extensions.worktreeConfig)."""
+    if git(root, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', '--no-checkout', '--quiet', tmp, ref)[0]:
+        return False
+    if git(tmp, 'read-tree', 'HEAD')[0]:
+        return False
+    _, files = git(tmp, 'ls-files', '-z')
+    keep = ('.claude/', work_dir.rstrip('/') + '/')
+    skip = [f for f in files.split('\0') if f and not f.startswith(keep)]
+    if skip and git(tmp, 'update-index', '--skip-worktree', '-z', '--stdin', stdin='\0'.join(skip) + '\0')[0]:
+        return False
+    return git(tmp, 'checkout-index', '--all', '--force', env={'GIT_LFS_SKIP_SMUDGE': '1'})[0] == 0
+
+
+def scan_tree_safe(path, branch, only):
+    """scan_tree for another branch: a config error there becomes one error row, not a failed scan."""
+    try:
+        return scan_tree(path, branch, only)
+    except Error as e:
+        return [dict(item=f'({branch})', state='error', errors=[str(e)], phase=None, branch=branch, worktree=path)]
+
+
+def pick(cur, copies):
+    """One row per item: its furthest copy (this branch's on a tie), plus where the others are."""
+    by = {}
+    for c in copies:
+        by.setdefault(c['item'], []).append(c)
+    rows = []
+    for slug, cs in by.items():
+        best = max(rank(c) for c in cs)
+        tops = [c for c in cs if rank(c) == best]
+        win = next((c for c in tops if c['branch'] == cur), tops[0])
+        rows.append(dict(win, current=win['branch'] == cur,
+                         copies=[dict(branch=c['branch'], phase=c.get('phase'), state=c.get('state')) for c in cs]))
+    rows.sort(key=lambda r: (STATE_ORDER.get(r.get('state'), 9), r['item']))
+    return rows
+
+
+def elsewhere(root, out):
+    """For one item: the copy on another branch that has got further than this one, if any."""
+    cur, copies = scan(root, only=out['item'])
+    rows = pick(cur, copies + [dict(out, branch=cur, worktree=root)])
+    win = next((r for r in rows if r['item'] == out['item']), None)   # other rows are branch errors
+    if win and not win['current'] and rank(win) > rank(out):
+        # worktree is None when no worktree holds that branch: switch to it to act on the item.
+        return dict(branch=win['branch'], worktree=win.get('worktree'), phase=win.get('phase'), state=win.get('state'))
+    return None
+
+
 # ----------------------------------------------------------------------------- CLI
 def main(argv):
     if len(argv) != 1 or argv[0] in ('-h', '--help'):
@@ -350,8 +502,14 @@ def main(argv):
                     res.append(dict(item=n, state='error', errors=[str(e)]))
             print(json.dumps(dict(items=res), indent=1))
             return 0
+        if argv[0] == '--inbox':
+            cur, copies = scan(root)
+            print(json.dumps(dict(branch=cur, items=pick(cur, copies)), indent=1))
+            return 0
         item = argv[0] if os.path.isabs(argv[0]) else os.path.join(root, argv[0])
-        print(json.dumps(reconcile(root, os.path.normpath(item), cfg), indent=1))
+        out = reconcile(root, os.path.normpath(item), cfg)
+        out['elsewhere'] = elsewhere(root, out)
+        print(json.dumps(out, indent=1))
         return 0
     except Error as e:
         print(json.dumps(dict(state='error', errors=[str(e)]), indent=1))

@@ -74,7 +74,9 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 - An existing v5 item runs through `/speclane:execute` and `/speclane:finalize` unchanged, and its files stay byte-identical after a reconcile (N2).
 - Reconcile prints the right phase for one fixture item per type.
 
-## Phase 3: `/speclane:next`, the inbox and questions (M) — 0.2.0, with phase 2
+## Phase 3: `/speclane:next`, the inbox and questions (L) — 0.2.0, with phase 2
+
+Split in plan review (2026-12-07): **3a** is `/speclane:next`, `scripts/item_records.py`, the inbox across worktrees and branches, the `questions.md` format and redo; its live check uses a legacy item. **3b** is `/speclane:init` accepting an existing item folder and `/speclane:finalize` committing its reports with a `phases/finalize.md` record; its live check uses a hand-made `feature` item. Both ship as 0.2.0. **3a live check (2026-12-07):** `/speclane:finalize` invoked from `/speclane:next` through the Skill tool ran on the session model, not its `model: sonnet` pin (a direct run used Sonnet), so `next` hands finalize to you (plan review F1 fallback). **3b plan review (2026-12-07):** finalize's verdict is `pass`, `fail` or `unverified` (no gate commands; asks a question, burns no retry), from the gate alone (design §3.2).
 
 - New skill `skills/next/SKILL.md` (design §4.2):
   - with an item, it runs the phase, checks its output keys, runs its exit check once, and writes and commits the record through a script (N6);
@@ -104,13 +106,15 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 - Live: a bug from a real issue goes from intake to `done` in four `/speclane:next` calls and one approval, with `deploy` and `verify-deployed` waived (they ship in phase 7).
 - Live: a chore takes `/speclane:new`, two `/speclane:next` calls and one approval, with no grader-model call.
 
-## Phase 5: Board (M) — 0.5.0
+## Phase 5: Status view (M) — 0.5.0
+
+Renamed from "Board" (2026-12-07): "board" now means the agent board of ADR-0005. Built on 3a, before phase 4; it ships unreleased, with no version bump of its own.
 
 - New skill `skills/status/SKILL.md`: a terminal table plus HTML in `${TMPDIR}`, over all local branches (design §6.2).
 
 **Exit:**
 - Tests pass, including escaping and an unchanged working tree.
-- Live: the board matches `/speclane:next`'s inbox for the same items.
+- Live: the status view matches `/speclane:next`'s inbox for the same items.
 
 ## Phase 6: Feature doc set and ID-based readiness (L) — 0.6.0
 
@@ -145,7 +149,7 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 |---|---|---|
 | Ceremony creeps back into small flows | People skip speclane for small work again (G2 lost) | Success measure: a chore takes two calls and one approval. Review any phase added to `chore` or `bug`. |
 | A wrong exit record sticks, because records are never re-checked | An item moves on from a bad diagnose | Records carry the sha and who checked. To redo a phase, delete its record in a commit. The bug's before/after check catches a wrong diagnose later. |
-| Item reconcile and spec reconcile disagree | The board and `/speclane:next` show different states | One script for both. Item reconcile calls the spec state script and never re-parses specs itself. |
+| Item reconcile and spec reconcile disagree | The status view and `/speclane:next` show different states | One script for both. Item reconcile calls the spec state script and never re-parses specs itself. |
 | A lane A worker won't commit a failing test, or "fixes" it | The bug flow stalls at lane A | Q12 live run: the worker committed the failing test as asked. Keep the drafter's wording explicit, and repeat the check in phase 4. |
 | A run stops between lanes A and B | The item branch has a failing test | The item shows blocked or waiting. Finalize's gate keeps `main` clean. |
 | Agents mark facts "verified" by habit | The decide phase's exit check means nothing | The grader re-checks one verified fact per document in phase 6. |
@@ -158,6 +162,6 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 - **Phase 2:** revert the PR. Today's skills ignore README frontmatter and `phases/`. The new state-script fields only add to its output.
 - **Phase 3:** revert the PR. The existing commands keep working. Committed exit records stay as inert files.
 - **Phase 4:** revert the PR. Bug items fall back to converge mode `criteria`. `/speclane:new` disappears, and items it created run as features.
-- **Phase 5:** revert the PR. Nothing else depends on the board.
+- **Phase 5:** revert the PR. Nothing else depends on the status view.
 - **Phase 6:** revert the PR. Feature items without the doc set still run through the `plans/` path.
 - **Phase 7:** revert the PR, or waive `deploy` and `verify-deployed` in config.
