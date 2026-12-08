@@ -22,6 +22,15 @@ For plan-driven, multi-spec work. The main session plans; workers implement one 
 
 `/speclane:init` and `/speclane:plan` are `disable-model-invocation: true`: only you can start them.
 
+### Driving an item with `/speclane:next`
+
+`/speclane:next {item}` works out where an item is and does the next thing: it runs `/speclane:execute` itself, or tells you the one step that's yours (run `/speclane:init`, approve the drafts, run `/speclane:finalize`, answer a question). Finalize stays yours to start because its Sonnet pin applies only then. `/speclane:next` alone is the inbox: every item on every local branch, waiting on you first. Items read from another worktree include that worktree's uncommitted approvals.
+
+- The phase comes from `scripts/item_state.py`, never from memory. Items without a `type` (all items today) follow the legacy flow: spec → approve → execute → finalize. A finalized legacy item counts as done once `reports/validation-*.md` exists.
+- `/speclane:next {item} --redo {phase}` deletes a recorded phase's result and every later one, so it runs again. Derived phases (`spec`, `approve`, `execute`) keep no record; a blocked spec unblocks as in "State" below.
+- If the item has got further on another branch, `next` refuses and names that branch: run it there.
+- Typed flows (`bug`, `chore`, `feature` …) and their phases are in `docs/work-item-flows/`. Their own phases (intake, diagnose, the spec drafter, decide, review, deploy) arrive over the next releases; until then `next` says which release brings them.
+
 ## State
 
 - **Authority**: the `Spec:` commit trailers in git. Spec frontmatter (`status`, `commits`, `converge`) is a cache that `/speclane:execute` reconciles forward and is its only writer. Workers write code and commits only.
