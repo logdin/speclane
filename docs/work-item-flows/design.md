@@ -376,18 +376,21 @@ New keys in `.claude/speclane.json`, all optional:
 
 Items and their exit records live on whichever branch the work happens on. That includes the worktrees of other sessions, which share the repository's branches. If the inbox read only the current checkout, it would miss most items.
 
-- **Reading:** the inbox lists `refs/heads/*`. For each branch it reads `{workDir}/items/*/README.md` and `phases/*.md` with `git show <branch>:<path>`, without checking anything out.
+- **Reading:** the inbox lists `refs/heads/*` and reconciles each branch's items in a checkout of that branch:
+  - A branch held by a worktree is read in that worktree, so its uncommitted changes (approvals, answers) count.
+  - Any other branch that has `{workDir}/items/` is checked out in a temporary detached worktree, with hooks disabled (`core.hooksPath=/dev/null`). The inbox reads it and removes it again. Git's worktree metadata is the only write.
+  - A branch whose config fails to load is one error row, not a failed inbox.
 - **One item on several branches:** the copy with the furthest phase wins, and the board shows its branch.
-- **Spec statuses on other branches:** read from spec frontmatter as committed on that branch. Trailers are reconciled only for the current checkout. The board marks those rows "as of the last run".
+- **Spec statuses on other branches:** reconciled from that branch's own `Spec:` trailers, because each checkout runs execute's state script (read-only).
 - **`next` refuses** an item whose furthest copy is on another branch, and names that branch (prototype: `test_inbox_reads_other_branches_and_next_refuses_elsewhere`).
 - **Cost:** every call reconciles every item on every local branch. Cache the results by branch tip, and skip items that are `done` on the default branch.
-- **Not covered:** uncommitted changes in other worktrees.
+- **Not covered:** a worktree whose folder is gone (its branch is skipped), a detached HEAD in another worktree, and branches whose config sets a different `workDir`.
 
 **Options considered (O7):**
 
 | Option | Cost | What it locks in | When we'd regret it |
 |---|---|---|---|
-| **Read every local branch through git (chosen)** | One `git show` per file per branch | Committed state only | When most work sits uncommitted for long stretches |
+| **Read every local branch through git (chosen)** | One temporary worktree checkout per branch that no worktree holds, on every call | Uncommitted state counts only for branches held by a worktree; other branches are read as committed | In big repos, where a full checkout per branch makes `next` slow (plan risk: cache by branch tip) |
 | The current checkout only | None | The inbox misses work on other branches | At once, with worktree sessions |
 | Keep items on the default branch only | Item commits go to `main` outside PRs | A second write path to `main` | With branch protection |
 
@@ -429,7 +432,7 @@ The prototype's 12 scenarios (`test_flowproto.py`) and 4 harness scenarios (`bug
   - waivers pass a phase;
   - legacy items start at `spec` and nothing is written;
   - no state script runs before `specs/` exists.
-- **Inbox:** finds items on another branch with `git show`; the furthest phase wins.
+- **Inbox:** finds items on another branch, read in its worktree or a temporary one; the furthest phase wins.
 - **`/speclane:next`:**
   - one phase per call, or until waiting for `chore`;
   - stops on `waiting-on-human` with the right instruction;
@@ -467,7 +470,7 @@ The prototype's 12 scenarios (`test_flowproto.py`) and 4 harness scenarios (`bug
 | O4 | Item reconcile runs execute's state script, extracted at runtime from `${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md`, and passes execute's folder. | §4.1 |
 | O5 | Items with no `type` use an internal `legacy` profile. | §3.7 |
 | O6 | No runner agent. Chores converge with the existing grader agent on Sonnet, set per lane. (Revision 2's runner was dropped in revision 3.) | §4.3 |
-| O7 | The inbox and board read every local branch through `git show`. | §6.3 |
+| O7 | The inbox and board read every local branch: in its worktree, or in a temporary detached worktree with hooks disabled. | §6.3 |
 | O8 | Exit results of recorded phases are committed records, written once. | §4.1 |
 | O9 | `spec`, `approve` and `execute` are derived from spec files and keep no record. | §3.2 |
 | O10 | `implement` and `converge` are merged into one `execute` phase. | §3.2 |

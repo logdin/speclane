@@ -96,6 +96,15 @@ class Records(unittest.TestCase):
         self.assertEqual(fm['exit'], 'pass')
         self.assertEqual(fm['root_cause'], 'compares "UTC" midnight: local # not a comment')
 
+    def test_write_warns_about_dropped_keys(self):
+        r = typed(self, 'bug')
+        self.rec(r, 'human', r.item)
+        p = subprocess.run(['python3', '-I', RECORDS, 'write', r.item, 'diagnose', *[f'{k}={v}' for k, v in DIAG.items()], 'Note-1=x'],
+                           cwd=r.dir, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertIn("output key 'Note-1' dropped", p.stderr)
+        self.assertNotIn('Note-1', open(r.p(r.item, 'phases', 'diagnose.md')).read())
+
     def test_human_records_nothing_when_the_item_got_further_elsewhere(self):
         r = typed(self, 'bug')
         base = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()

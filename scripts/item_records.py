@@ -81,6 +81,8 @@ def write(root, item_abs, phase, ok=True, by='agent', why=None, outputs=None):
     if why:
         lines.append(f'why: {quote(why)}')
     lines += [f'{k}: {quote(v)}' for k, v in outputs.items() if re.match(r'^[a-z_]+$', k)]
+    for k in (k for k in outputs if not re.match(r'^[a-z_]+$', k)):
+        print(f'warning: output key {k!r} dropped: keys are lower_snake_case', file=sys.stderr)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w') as f:
         f.write('\n'.join(lines + ['---', '']))
