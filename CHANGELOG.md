@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **New `/speclane:next`.** `/speclane:next <item>` works out the item's phase and runs it (`/speclane:execute`) or tells you the one step that's yours (`/speclane:init`, approval, `/speclane:finalize`, a question). `/speclane:next` alone is an inbox of every item on every local branch, waiting on you first; items in other worktrees include their uncommitted approvals. `--redo <phase>` reruns a recorded phase. Existing items work unchanged: without a `type` they follow spec → approve → execute → finalize.
+- **New `/speclane:status`.** A read-only status view of every work item on every local branch: one column per phase in canonical order, waived phases struck through with their reason, items waiting on you first, plus a self-contained HTML copy at `${TMPDIR}/speclane-status.html`. `/speclane:status <item>` adds the item's lanes and specs by status. It reads the same scan as the inbox, so the two always agree (`scripts/item_status.py`; `item_state.py` output now also carries titles and the lanes table).
 - `scripts/item_records.py` writes and commits phase records; `scripts/item_state.py --inbox` reads every local branch.
 - Internal groundwork for work-item flows; no command uses it yet:
   - `scripts/item_state.py` works out a work item's phase and state (read-only) from its README frontmatter, `phases/` records and the spec statuses reconciled from `Spec:` trailers. Items without a `type` (every item today) follow the built-in `legacy` flow.

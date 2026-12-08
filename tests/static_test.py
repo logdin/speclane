@@ -38,7 +38,7 @@ class Static(unittest.TestCase):
             self.assertNotRegex(fm, r'mcp__', s)
             names[s] = re.search(r'(?m)^name: (.*)$', fm).group(1)
         self.assertEqual(names, {s: s for s in names})
-        self.assertEqual(sorted(names), ['execute', 'finalize', 'init', 'next', 'plan', 'review-plan'])
+        self.assertEqual(sorted(names), ['execute', 'finalize', 'init', 'next', 'plan', 'review-plan', 'status'])
         self.assertRegex(frontmatter(os.path.join(ROOT, 'skills/init/SKILL.md')), r'(?m)^disable-model-invocation: true$')
         # /speclane:next invokes these through the Skill tool, so the model must be allowed to.
         for s in ('execute', 'finalize'):
@@ -94,6 +94,13 @@ class Static(unittest.TestCase):
                     if not os.path.isfile(os.path.join(ROOT, 'scripts', name)):
                         missing.append(f'{os.path.relpath(p, ROOT)}: scripts/{name}')
         self.assertEqual(missing, [])
+
+    def test_status_skill_is_read_only(self):
+        # Plan phase 5: the status view writes nothing in the repo, so its skill may not edit files.
+        fm = frontmatter(os.path.join(ROOT, 'skills/status/SKILL.md'))
+        tools = re.search(r'(?ms)^allowed-tools:\n((?:  - .*\n?)*)', fm).group(1)
+        self.assertEqual(re.findall(r'- (\S+)', tools), ['Read', 'Bash'])
+        self.assertIn('scripts/item_status.py', open(os.path.join(ROOT, 'skills/status/SKILL.md')).read())
 
     def test_json_files_parse(self):
         for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'schema/speclane.schema.json'):

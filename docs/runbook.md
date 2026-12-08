@@ -29,6 +29,7 @@ For plan-driven, multi-spec work. The main session plans; workers implement one 
 - The phase comes from `scripts/item_state.py`, never from memory. Items without a `type` (all items today) follow the legacy flow: spec → approve → execute → finalize. A finalized legacy item counts as done once `reports/validation-*.md` exists.
 - `/speclane:next {item} --redo {phase}` deletes a recorded phase's result and every later one, so it runs again. Derived phases (`spec`, `approve`, `execute`) keep no record; a blocked spec unblocks as in "State" below.
 - If the item has got further on another branch, `next` refuses and names that branch: run it there.
+- `/speclane:status` shows every item on every local branch, one column per phase, waiting on you first, and writes an HTML copy to `${TMPDIR}/speclane-status.html`. `/speclane:status {item}` adds its lanes and specs. It reads what the inbox reads and changes nothing.
 - Typed flows (`bug`, `chore`, `feature` …) and their phases are in `docs/work-item-flows/`. Their own phases (intake, diagnose, the spec drafter, decide, review, deploy) arrive over the next releases; until then `next` says which release brings them.
 
 ## State

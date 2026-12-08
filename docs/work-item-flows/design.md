@@ -49,11 +49,11 @@ Facts marked **(verified)** were checked on 2026-12-07 against this repository a
                         │
      execute phase reuses /speclane:execute + execute-lanes (spec lifecycle unchanged)
                         │
-     board: all items × phases, from the same reconcile (§6.2)
+     status view: all items × phases, from the same reconcile (§6.2)
 ```
 
 - **Two kinds of phase.** A *recorded* phase's exit check runs once, when the phase ends, and its result is committed as a record that is never re-checked. A *derived* phase (`spec`, `approve`, `execute`) passes whenever the spec files say so. The spec files are already a record that moves forward only (§3.2, §4.1).
-- **One reconcile, three readers.** `/speclane:next`, the inbox and the board all read the same computed state (ADR-0003).
+- **One reconcile, three readers.** `/speclane:next`, the inbox and the status view all read the same computed state (ADR-0003).
 - **The spec lifecycle doesn't change.** Execute, converge and the trailer rules stay as they are in `skills/execute/SKILL.md` (ADR-0001).
 
 ## 2. Verified source facts
@@ -67,7 +67,7 @@ Facts marked **(verified)** were checked on 2026-12-07 against this repository a
 - **"Untestable" is not a status.** A spec whose converge result is `untestable (n/m)` stays `committed` until you decide (`docs/runbook.md:32`). The state script doesn't read the `converge` field.
 - **A pass can leave a spec `committed`.** A pass behind a blocked lane-mate stays `committed` (`skills/execute/SKILL.md:479-481`). The workflow doesn't know about that rule.
 - **The state script stops when an item has no `specs/` folder.** It exits with an error (`skills/execute/SKILL.md:76-77`).
-- **The state script prints only the specs that will run.** Its output has `input.lanes`, `held`, `awaiting`, `order` and `wouldSkip` (`skills/execute/SKILL.md:67`, `:171-188`). A board needs every spec, so it needs new fields (plan phase 2).
+- **The state script prints only the specs that will run.** Its output has `input.lanes`, `held`, `awaiting`, `order` and `wouldSkip` (`skills/execute/SKILL.md:67`, `:171-188`). A status view needs every spec, so it needs new fields (plan phase 2).
 - **Skills can find the plugin folder** through `${CLAUDE_PLUGIN_ROOT}` (`skills/execute/SKILL.md:22`).
 - **The state script's skill-folder argument sets `contractFile`** (`skills/execute/SKILL.md:73`). A caller must pass execute's folder, not its own.
 - **The converge agent is read-only.** It may run only the spec's acceptance commands, and must never check out, reset or set work aside (`agents/converge.md:17-21`).
@@ -323,7 +323,7 @@ The state script's pre-flight checks still apply.
 
 A waiver names a phase, or an output inside a phase, and gives a reason. The first release supports phase waivers only; waiving a single output arrives with the decide phase (plan phase 6). Config waivers apply to every item of the type. Item waivers add to them. An item can't remove a config waiver.
 
-Reconcile treats a waived phase as passed. The board shows it struck through, with its reason. A waiver without a reason is a pre-flight error.
+Reconcile treats a waived phase as passed. The status view shows it struck through, with its reason. A waiver without a reason is a pre-flight error.
 
 ## 5. Config
 
@@ -357,12 +357,15 @@ New keys in `.claude/speclane.json`, all optional:
   - `SPEC-002 blocked: <reason>`
   - `lane B skipped: depends on A`
 
-### 6.2 Board (plan phase 5)
+### 6.2 Status view (plan phase 5)
+
+Called the "status view", not "board": "board" now means the separate agent board of ADR-0005 (lead decision, 2026-12-07). Earlier text and ADRs 0001–0003 say "board" for this view.
 
 - **`/speclane:status`** prints a terminal table. It also writes one self-contained HTML file to `${TMPDIR}/speclane-status.html`.
 - **Rows** are items, from every local branch (§6.3). **Columns** are phases in canonical order. Waived cells are struck through, with the reason on hover. `waiting-on-human` items come first.
 - **With an item,** it shows that item's lanes and specs, coloured by spec status.
-- **It is read-only.**
+- **It is read-only.** `scripts/item_status.py` reads items through `item_state.py`'s inbox scan (§6.3), so it shows the same rows, in the same order, as the inbox. It writes only the HTML file, through a temporary file renamed into place. All text from the repo is HTML-escaped.
+- **No network and no publishing.** Publishing to the agent board (ADR-0005) is a later, separate option.
 
 **Options considered for where the HTML goes (O3):**
 
@@ -380,7 +383,7 @@ Items and their exit records live on whichever branch the work happens on. That 
   - A branch held by a worktree is read in that worktree, so its uncommitted changes (approvals, answers) count.
   - Any other branch that has `{workDir}/items/` is checked out in a temporary detached worktree, with hooks disabled (`core.hooksPath=/dev/null`). The inbox reads it and removes it again. Git's worktree metadata is the only write.
   - A branch whose config fails to load is one error row, not a failed inbox.
-- **One item on several branches:** the copy with the furthest phase wins, and the board shows its branch.
+- **One item on several branches:** the copy with the furthest phase wins, and the status view shows its branch.
 - **Spec statuses on other branches:** reconciled from that branch's own `Spec:` trailers, because each checkout runs execute's state script (read-only).
 - **`next` refuses** an item whose furthest copy is on another branch, and names that branch (prototype: `test_inbox_reads_other_branches_and_next_refuses_elsewhere`).
 - **Cost:** every call reconciles every item on every local branch. Cache the results by branch tip, and skip items that are `done` on the default branch.
@@ -440,7 +443,7 @@ The prototype's 12 scenarios (`test_flowproto.py`) and 4 harness scenarios (`bug
 - **Converge modes, in the workflow harness:**
   - a chore lane converges on Sonnet, and no call uses the grader model;
   - a two-lane bug: lane B runs only after SPEC-001 converges, and a SPEC-001 whose test passes is a converge `fail`.
-- **Board:** escapes spec text; writes nothing in the repo; leaves the working tree unchanged.
+- **Status view:** escapes spec text; writes nothing in the repo; leaves the working tree unchanged.
 - **Run display:** every agent in lane A has `phase: 'Lane A'`; the log lines appear for pass, fix round and blocked.
 
 ## 9. Open questions
@@ -466,11 +469,11 @@ The prototype's 12 scenarios (`test_flowproto.py`) and 4 harness scenarios (`bug
 |---|---|---|
 | O1 | Call the feature-level document the **design spec** (`design.md`). A speclane **spec** stays the one-commit task. | Header, §3.6 |
 | O2 | One phase per `/speclane:next` call by default; `chore` runs until it waits on you. | §4.2 |
-| O3 | The board's HTML goes to `${TMPDIR}`. | §6.2 |
+| O3 | The status view's HTML goes to `${TMPDIR}`. | §6.2 |
 | O4 | Item reconcile runs execute's state script, extracted at runtime from `${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md`, and passes execute's folder. | §4.1 |
 | O5 | Items with no `type` use an internal `legacy` profile. | §3.7 |
 | O6 | No runner agent. Chores converge with the existing grader agent on Sonnet, set per lane. (Revision 2's runner was dropped in revision 3.) | §4.3 |
-| O7 | The inbox and board read every local branch: in its worktree, or in a temporary detached worktree with hooks disabled. | §6.3 |
+| O7 | The inbox and status view read every local branch: in its worktree, or in a temporary detached worktree with hooks disabled. | §6.3 |
 | O8 | Exit results of recorded phases are committed records, written once. | §4.1 |
 | O9 | `spec`, `approve` and `execute` are derived from spec files and keep no record. | §3.2 |
 | O10 | `implement` and `converge` are merged into one `execute` phase. | §3.2 |

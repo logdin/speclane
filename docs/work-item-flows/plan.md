@@ -106,13 +106,15 @@ Split in plan review (2026-12-07): **3a** is `/speclane:next`, `scripts/item_rec
 - Live: a bug from a real issue goes from intake to `done` in four `/speclane:next` calls and one approval, with `deploy` and `verify-deployed` waived (they ship in phase 7).
 - Live: a chore takes `/speclane:new`, two `/speclane:next` calls and one approval, with no grader-model call.
 
-## Phase 5: Board (M) — 0.5.0
+## Phase 5: Status view (M) — 0.5.0
+
+Renamed from "Board" (2026-12-07): "board" now means the agent board of ADR-0005. Built on 3a, before phase 4; it ships unreleased, with no version bump of its own.
 
 - New skill `skills/status/SKILL.md`: a terminal table plus HTML in `${TMPDIR}`, over all local branches (design §6.2).
 
 **Exit:**
 - Tests pass, including escaping and an unchanged working tree.
-- Live: the board matches `/speclane:next`'s inbox for the same items.
+- Live: the status view matches `/speclane:next`'s inbox for the same items.
 
 ## Phase 6: Feature doc set and ID-based readiness (L) — 0.6.0
 
@@ -147,7 +149,7 @@ Split in plan review (2026-12-07): **3a** is `/speclane:next`, `scripts/item_rec
 |---|---|---|
 | Ceremony creeps back into small flows | People skip speclane for small work again (G2 lost) | Success measure: a chore takes two calls and one approval. Review any phase added to `chore` or `bug`. |
 | A wrong exit record sticks, because records are never re-checked | An item moves on from a bad diagnose | Records carry the sha and who checked. To redo a phase, delete its record in a commit. The bug's before/after check catches a wrong diagnose later. |
-| Item reconcile and spec reconcile disagree | The board and `/speclane:next` show different states | One script for both. Item reconcile calls the spec state script and never re-parses specs itself. |
+| Item reconcile and spec reconcile disagree | The status view and `/speclane:next` show different states | One script for both. Item reconcile calls the spec state script and never re-parses specs itself. |
 | A lane A worker won't commit a failing test, or "fixes" it | The bug flow stalls at lane A | Q12 live run: the worker committed the failing test as asked. Keep the drafter's wording explicit, and repeat the check in phase 4. |
 | A run stops between lanes A and B | The item branch has a failing test | The item shows blocked or waiting. Finalize's gate keeps `main` clean. |
 | Agents mark facts "verified" by habit | The decide phase's exit check means nothing | The grader re-checks one verified fact per document in phase 6. |
@@ -160,6 +162,6 @@ Split in plan review (2026-12-07): **3a** is `/speclane:next`, `scripts/item_rec
 - **Phase 2:** revert the PR. Today's skills ignore README frontmatter and `phases/`. The new state-script fields only add to its output.
 - **Phase 3:** revert the PR. The existing commands keep working. Committed exit records stay as inert files.
 - **Phase 4:** revert the PR. Bug items fall back to converge mode `criteria`. `/speclane:new` disappears, and items it created run as features.
-- **Phase 5:** revert the PR. Nothing else depends on the board.
+- **Phase 5:** revert the PR. Nothing else depends on the status view.
 - **Phase 6:** revert the PR. Feature items without the doc set still run through the `plans/` path.
 - **Phase 7:** revert the PR, or waive `deploy` and `verify-deployed` in config.

@@ -17,6 +17,7 @@ Everything project-specific lives in one config file, `.claude/speclane.json`.
 | `/speclane:init <plan.md \| feature>` | Draft specs + lanes in `{workDir}/items/<slug>/`, then the `speclane:handoff-check` agent. User-invoked only |
 | `/speclane:execute <slug> [SPEC-NNN] [--dry-run]` | Pre-flight, reconcile from git, run lanes serially, converge, record state, bookkeeping commit |
 | `/speclane:next [slug] [--redo <phase>]` | With a slug: work out the item's phase and run it (execute) or say the one step that's yours (init, approval, finalize, a question). Alone: the inbox of every item on every local branch, waiting on you first |
+| `/speclane:status [slug]` | Read-only status view: every item on every local branch by phase (waived phases struck through, waiting on you first), plus an HTML copy in `${TMPDIR}`. With a slug: its lanes and specs by status |
 | `/speclane:finalize <slug>` | (Runs on Sonnet.) Gate on `done`, reviewers per group, cross-model verify for high-risk paths, one serial analyze/test pass, validation report |
 
 Agents: `speclane:converge` (grader) and `speclane:handoff-check` (spec checker), both pinned to `claude-opus-4-6`. Workflows (called by the skills, not meant to be run by hand): `speclane:execute-lanes`, `speclane:finalize-agents`, `speclane:review-plan-agents`. Their names differ from the skills' on purpose: a plugin workflow is also a slash command, and one named like a skill shadows it.
