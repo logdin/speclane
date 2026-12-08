@@ -93,6 +93,9 @@ def human(root, item_abs):
     s = st.reconcile(root, item_abs, cfg)
     if s.get('state') != 'waiting-on-human' or s.get('phase') != 'intake':
         return dict(recorded=None, phase=s.get('phase'), state=s.get('state'))
+    far = st.elsewhere(root, s)
+    if far:                                     # recording here would fork the item's records
+        return dict(recorded=None, phase='intake', state='waiting-on-human', elsewhere=far)
     readme = st.read(os.path.join(item_abs, 'README.md')) or ''
     fm = st.parse_fm(readme)
     if not fm.get('type'):

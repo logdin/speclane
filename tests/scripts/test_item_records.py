@@ -94,7 +94,17 @@ class Records(unittest.TestCase):
         spec.loader.exec_module(m)
         fm = m.parse_fm(open(r.p(r.item, 'phases', 'diagnose.md')).read())
         self.assertEqual(fm['exit'], 'pass')
-        self.assertIn('# not a comment', fm['root_cause'])
+        self.assertEqual(fm['root_cause'], 'compares "UTC" midnight: local # not a comment')
+
+    def test_human_records_nothing_when_the_item_got_further_elsewhere(self):
+        r = typed(self, 'bug')
+        base = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+        sh(r.dir, 'git', 'switch', '-q', '-c', 'feat')
+        self.rec(r, 'human', r.item)                       # intake recorded on feat
+        sh(r.dir, 'git', 'switch', '-q', base)
+        code, out = self.rec(r, 'human', r.item)
+        self.assertEqual((code, out['recorded'], out['elsewhere']['branch']), (0, None, 'feat'))
+        self.assertFalse(os.path.exists(r.p(r.item, 'phases', 'intake.md')))
 
     def test_redo_removes_from_phase_on_and_refuses_derived(self):
         r = typed(self, 'bug')
@@ -155,6 +165,43 @@ class Inbox(unittest.TestCase):
         self.assertEqual(out['items'][0]['state'], 'waiting-on-human')
         self.assertEqual(sh(r.dir, 'git', 'worktree', 'list', '--porcelain'), before)
         self.assertTrue(r.clean())
+
+    def test_dropped_copy_beats_a_live_one(self):
+        r = self.r
+        sh(r.dir, 'git', 'switch', '-q', '-c', 'drop')
+        p = r.p(r.item, 'README.md')
+        open(p, 'w').write('---\nstate: dropped\ndropped_reason: not needed\n---\n' + open(p).read())
+        r.commit_all('drop')
+        code, out = run(r.dir, ITEM_STATE, r.item)
+        self.assertEqual((out['state'], out['elsewhere']), ('dropped', None))
+        rows = {i['item']: i for i in run(r.dir, ITEM_STATE, '--inbox')[1]['items']}
+        self.assertEqual((rows['fx']['branch'], rows['fx']['state']), ('drop', 'dropped'))
+
+    def test_bad_config_on_another_branch_is_one_error_row(self):
+        r = self.r
+        sh(r.dir, 'git', 'switch', '-q', '-c', 'broken')
+        os.makedirs(r.p('.claude'), exist_ok=True)
+        open(r.p('.claude', 'speclane.json'), 'w').write('{nope')
+        r.commit_all('broken config')
+        sh(r.dir, 'git', 'switch', '-q', self.base)
+        code, out = run(r.dir, ITEM_STATE, '--inbox')
+        self.assertEqual(code, 0, out)
+        rows = {i['item']: i for i in out['items']}
+        self.assertEqual(rows['(broken)']['state'], 'error')
+        self.assertEqual(rows['fx']['branch'], self.base)
+        code, one = run(r.dir, ITEM_STATE, r.item)
+        self.assertEqual((code, one['state'], one['elsewhere']), (0, 'waiting-on-human', None))
+
+    def test_reading_another_branch_runs_no_hooks(self):
+        r = self.r
+        sh(r.dir, 'git', 'branch', 'other')
+        fired = r.p('fired')
+        hook = r.p('.git', 'hooks', 'post-checkout')
+        open(hook, 'w').write(f'#!/bin/sh\necho x >> "{fired}"\n')
+        os.chmod(hook, 0o755)
+        code, out = run(r.dir, ITEM_STATE, '--inbox')
+        self.assertEqual(code, 0, out)
+        self.assertFalse(os.path.exists(fired))
 
 
 if __name__ == '__main__':

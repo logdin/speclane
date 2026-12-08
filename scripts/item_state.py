@@ -126,7 +126,7 @@ def _value(v):
     v = v.strip()
     q = re.match(r'(["\'])((?:\\.|(?!\1).)*)\1', v)
     if q:
-        return q.group(2)
+        return re.sub(r'\\(.)', r'\1', q.group(2)) if q.group(1) == '"' else q.group(2)
     v = re.sub(r'\s+#.*$', '', v).strip()
     return None if v in ('', 'null', '~') else v
 
@@ -342,8 +342,9 @@ STATE_ORDER = {'waiting-on-human': 0, 'blocked': 1, 'active': 2, 'error': 3, 'dr
 
 
 def rank(st):
-    """How far an item has got: done beats everything, otherwise its phase's place in the library."""
-    if st.get('state') == 'done':
+    """How far an item has got: done or dropped beats everything (both are final), otherwise its
+    phase's place in the library."""
+    if st.get('state') in ('done', 'dropped'):
         return len(ORDER) + 1
     return ORDER.index(st['phase']) if st.get('phase') in ORDER else -1
 
@@ -400,7 +401,7 @@ def scan(root, only=None):
     for b in refs.split():
         if b in wts:
             if os.path.isdir(wts[b]):           # a worktree whose folder is gone is skipped
-                copies += scan_tree(wts[b], b, only)
+                copies += scan_tree_safe(wts[b], b, only)
                 seen_root = seen_root or os.path.realpath(wts[b]) == os.path.realpath(root)
             continue
         code, ls = git(root, 'ls-tree', '-d', '--name-only', b, '--', f'{work_dir}/items' + (f'/{only}' if only else ''))
@@ -408,14 +409,23 @@ def scan(root, only=None):
             continue
         tmp = tempfile.mkdtemp(prefix='speclane-inbox-')
         try:
-            if git(root, 'worktree', 'add', '--detach', '--quiet', tmp, b)[0] == 0:
-                copies += scan_tree(tmp, b, only)
+            # No hooks: a read must not run the repo's post-checkout hook (husky, git-lfs ...).
+            if git(root, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', '--quiet', tmp, b)[0] == 0:
+                copies += scan_tree_safe(tmp, b, only)
         finally:
             git(root, 'worktree', 'remove', '--force', tmp)
             shutil.rmtree(tmp, ignore_errors=True)
     if not seen_root:                           # a detached HEAD is in no branch list
         copies += scan_tree(root, cur, only)
     return cur, copies
+
+
+def scan_tree_safe(path, branch, only):
+    """scan_tree for another branch: a config error there becomes one error row, not a failed scan."""
+    try:
+        return scan_tree(path, branch, only)
+    except Error as e:
+        return [dict(item=f'({branch})', state='error', errors=[str(e)], phase=None, branch=branch, worktree=path)]
 
 
 def pick(cur, copies):
@@ -438,7 +448,7 @@ def elsewhere(root, out):
     """For one item: the copy on another branch that has got further than this one, if any."""
     cur, copies = scan(root, only=out['item'])
     rows = pick(cur, copies + [dict(out, branch=cur, worktree=root)])
-    win = rows[0] if rows else None
+    win = next((r for r in rows if r['item'] == out['item']), None)   # other rows are branch errors
     if win and not win['current'] and rank(win) > rank(out):
         return dict(branch=win['branch'], worktree=win['worktree'], phase=win.get('phase'), state=win.get('state'))
     return None
