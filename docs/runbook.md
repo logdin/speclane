@@ -24,7 +24,7 @@ For plan-driven, multi-spec work. The main session plans; workers implement one 
 
 ### Driving an item with `/speclane:next`
 
-`/speclane:next {item}` works out where an item is and does the next thing: it runs `/speclane:execute` or `/speclane:finalize` itself, or tells you the one step that's yours (run `/speclane:init`, approve the drafts, answer a question). `/speclane:next` alone is the inbox: every item on every local branch, waiting on you first. Items read from another worktree include that worktree's uncommitted approvals.
+`/speclane:next {item}` works out where an item is and does the next thing: it runs `/speclane:execute` itself, or tells you the one step that's yours (run `/speclane:init`, approve the drafts, run `/speclane:finalize`, answer a question). Finalize stays yours to start because its Sonnet pin applies only then. `/speclane:next` alone is the inbox: every item on every local branch, waiting on you first. Items read from another worktree include that worktree's uncommitted approvals.
 
 - The phase comes from `scripts/item_state.py`, never from memory. Items without a `type` (all items today) follow the legacy flow: spec → approve → execute → finalize. A finalized legacy item counts as done once `reports/validation-*.md` exists.
 - `/speclane:next {item} --redo {phase}` deletes a recorded phase's result and every later one, so it runs again. Derived phases (`spec`, `approve`, `execute`) keep no record; a blocked spec unblocks as in "State" below.
