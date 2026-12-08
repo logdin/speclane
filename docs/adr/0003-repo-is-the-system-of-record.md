@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-07)
 - **Date:** 2026-12-07
-- **Amended by:** [ADR-0005](0005-board-is-a-view-and-an-answer-source.md) (proposed), decision 4
+- **Amended by:** [ADR-0005](0005-board-is-a-view-and-an-answer-source.md), decision 4
 - **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD G3, N1](../work-item-flows/prd.md#goals), [Design §4.1, §6.3](../work-item-flows/design.md#41-reconcile-an-item)
 
 ## Context
@@ -27,7 +27,7 @@ A docs-first process used on another project keeps phase checkboxes on a GitHub 
    - You edit only two things by hand: spec approval, as today, and `state: dropped`.
 3. **Trackers are intake sources.** `/speclane:new <issue>` reads a GitHub issue to fill the type, title and ask. The issue doesn't hold speclane state.
 4. **A view outside the repo is a one-way copy, and opt-in.** If a project later wants phase shown on a Projects board or in Vercel Board, a skill writes it on each change and never reads it back.
-   - *Proposed amendment:* [ADR-0005 decision 5](0005-board-is-a-view-and-an-answer-source.md#decision) would let `/speclane:next` import answers to open questions from a board.
+   - *Amendment:* [ADR-0005 decision 5](0005-board-is-a-view-and-an-answer-source.md#decision) lets `/speclane:next` import answers to open questions from a board.
 
 ## Options considered
 
