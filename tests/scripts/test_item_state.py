@@ -308,7 +308,7 @@ class StatusViewKeys(unittest.TestCase):
     def test_title_set_before_early_returns(self):
         r = Item(self, [], [])
         r.no_specs()
-        open(r.p(r.item, 'README.md'), 'w').write('---\nstate: dropped\n---\n# Gone\n')
+        open(r.p(r.item, 'README.md'), 'w').write('---\n# a frontmatter comment\nstate: dropped\n---\n# Gone\n')
         self.assertEqual(r.state()[1]['title'], 'Gone')
 
 

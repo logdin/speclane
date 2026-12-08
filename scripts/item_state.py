@@ -220,7 +220,8 @@ def load_item(root, item_abs):
     questions = read(os.path.join(item_abs, 'questions.md')) or ''   # format provisional: phase 3 (/speclane:next) defines it
     rdir = os.path.join(item_abs, 'reports')
     validated = os.path.isdir(rdir) and any(re.match(r'validation-.*\.md$', f) for f in os.listdir(rdir))
-    title = re.search(r'^#\s+(.+?)\s*$', readme, re.M)
+    body = re.sub(r'^\ufeff?---[ \t]*\n.*?\n---[ \t]*(\n|$)', '', readme, count=1, flags=re.S)   # not a frontmatter comment
+    title = re.search(r'^#\s+(.+?)\s*$', body, re.M)
     return dict(fm=fm, records=records, validated=validated, title=title.group(1) if title else None,
                 open_questions=re.findall(r'^\s*- \[ \] (Q\d+)\b', questions, re.M))
 

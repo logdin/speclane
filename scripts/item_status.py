@@ -27,8 +27,8 @@ SHORT = {'intake': 'intake', 'diagnose': 'diag', 'investigate': 'invest', 'decid
          'verify-deployed': 'verify', 'report': 'report'}
 CURRENT = {'waiting-on-human': '▶ you', 'active': '▶ run', 'blocked': '✗ blocked', 'error': '! error'}
 GLYPH = {None: '', 'pass': '✓', 'waived': '~', 'pending': '·', 'dropped': '-', 'unknown': '?'}
-LEGEND = ('✓ passed · ~ waived · ▶ you: waiting on you · ▶ run: ready to run · ✗ blocked · ! error · '
-          '· pending · - dropped · ? unknown (error)')
+LEGEND = ('Legend: ✓ passed, ~ waived, ▶ you = waiting on you, ▶ run = ready to run, ✗ blocked, ! error, '
+          '· pending, - dropped, ? unknown (error)')
 # CSS classes come only from these fixed names, never from repo text.
 STATE_CLASS = {s: s for s in ('waiting-on-human', 'active', 'blocked', 'error', 'dropped', 'done')}
 CELL_CLASS = {k: k for k in ('pass', 'waived', 'pending', 'dropped', 'unknown', 'current')}
@@ -260,6 +260,9 @@ def main(argv):
             return 1
         else:
             one = os.path.basename(os.path.normpath(a))
+            if one in ('', '.', '..', os.sep):
+                print(__doc__.strip(), file=sys.stderr)
+                return 1
     path = path or os.path.join(tempfile.gettempdir(), 'speclane-status.html')
     try:
         root = st.repo_root()
