@@ -110,6 +110,9 @@ def redo(root, item_abs, phase):
     if st.PHASES[phase]['kind'] != 'record':
         raise st.Error(f'{phase} keeps no record, so there is nothing to redo. A blocked spec unblocks as the runbook says: '
                        f'fix the cause, then set status: approved, rounds: 0 and clear blocked_reason in its frontmatter')
+    if typ == 'legacy' and phase == 'finalize':
+        raise st.Error('a legacy item keeps no finalize record: its reports/validation-*.md counts instead. '
+                       'To finalize again, run /speclane:finalize directly (it writes a new report)')
     gone = [os.path.join(item_abs, 'phases', f'{p}.md') for p in flow[flow.index(phase):]]
     gone = [p for p in gone if os.path.isfile(p)]
     if not gone:

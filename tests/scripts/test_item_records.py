@@ -108,6 +108,12 @@ class Records(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('status: approved, rounds: 0', out['errors'][0])
 
+    def test_redo_finalize_refused_for_legacy(self):
+        r = Item(self, [S('SPEC-001', 'A', status='done')], ONE)
+        code, out = self.rec(r, 'redo', r.item, 'finalize')
+        self.assertEqual(code, 1)
+        self.assertIn('validation-*.md counts instead', out['errors'][0])
+
 
 class Inbox(unittest.TestCase):
     def setUp(self):
