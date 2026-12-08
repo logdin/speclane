@@ -453,8 +453,8 @@ The prototype's 12 scenarios (`test_flowproto.py`) and 4 harness scenarios (`bug
 | Q12 | Will a lane A worker commit a test that fails, when its acceptance requires the failure? The worker contract says to commit "only after its checks pass" (`skills/execute/SKILL.md:240`). | — | Closed (2026-12-07, live run in a scratch project). Yes. The lane A worker, on the session model, committed only `tests/test_average.py`, with no `failedAt`, no deviations and no change to `stats.py`. The grader passed SPEC-001 at lane A's HEAD, citing `AssertionError: 2.0 != 3`. Lane B's Sonnet worker then fixed `stats.py` without touching the test. One run, with a spec that says outright the test must fail. The spec drafter must write that wording (§4.5). |
 | Q13 | Should `question.answered` events carry the answer text, or only a link (ADR-0005)? | — | Open. Text makes Slack digests readable; a link keeps sensitive answers inside the repo. Leaning: text, with a per-project `board.redactAnswers` switch. |
 | Q14 | Do several clones of one repo shipping the same events need ordering beyond `at` (ADR-0005)? | — | Open. Leaning: no. Ids deduplicate, and consumers sort by `at`, then `id`. |
-| Q15 | Which ADRs are ask-tier, so that specs under them still need your approval, and how does an ADR say so (ADR-0006)? | — | Open. |
-| Q16 | Can a doc set be accepted partially, for example the PRD and ADRs but not the plan, and which phases may the lead then run (ADR-0006)? | — | Open. |
+| Q15 | Which ADRs are ask-tier, and how does an ADR say so? Who classifies them (a fixed topic list, the ADR author, or you at acceptance), and can a change in tier reopen specs already approved by the lead (ADR-0006)? | — | Open. Until settled, only an ADR whose header says `- **Tier:** ask` is ask-tier. |
+| Q16 | Can a doc set be accepted partially, for example the PRD and ADRs but not the plan, and which phases may the lead then run on what `accepted_files` covers (ADR-0006)? | — | Open. |
 ||||||| d4ce8cb
 
 ### Options decided inside this spec
