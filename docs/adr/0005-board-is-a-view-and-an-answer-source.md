@@ -26,9 +26,15 @@ Two things must not change:
 
 2. **Speclane writes item events to a local outbox when a board is configured.**
    - **Where:** `$(git rev-parse --git-common-dir)/speclane/outbox.jsonl`. It is shared by every worktree of a clone and never committed.
-   - **Who writes:** only the code that already writes the record: `scripts/item_records.py` (phase records), the script that appends a question, `/speclane:next` when it imports an answer, and `/speclane:execute` (run summary; wave and lane events once parallel lanes ship).
+   - **Who writes fine-grained events:** only the code that already writes the record:
+     - `scripts/item_records.py` (phase records);
+     - the script that appends a question (it doesn't exist yet; it arrives in plan phase 4);
+     - `/speclane:next` when it imports an answer;
+     - `/speclane:execute` (run summary; wave and lane events once parallel lanes ship).
+   - **Who writes snapshots:** `/speclane:next` and, once it ships (plan phase 5), `/speclane:status`. Both already compute every item's reconciled state, and reconcile stays read-only (decision 3).
+   - **Locking:** every append and every compaction holds an exclusive `flock` on `outbox.jsonl`. Worktrees of one clone append to the same file while the shipper rewrites it, so without the lock a compaction can drop a line that was appended during it.
    - **Best effort:** a failed append prints one warning and never fails the writer.
-   - **Without `board` in `.claude/speclane.json`:** no outbox is written and no network call is made. Events can be rebuilt later from the records (decision 4), so nothing is lost by not writing them.
+   - **Without `board` in `.claude/speclane.json`:** no outbox is written and no network call is made. Snapshots can be rebuilt later (decision 4), so nothing that matters is lost by not writing them.
 
 3. **Event format, version 1.** One JSON object per line:
 
@@ -39,28 +45,59 @@ Two things must not change:
     "data": {"phase": "finalize", "exit": "pass", "attempt": 1, "commit": "0a626e6"}}
    ```
 
-   - **`id`** is deterministic: the hash of `repo`, `item` and a per-type key (phase and attempt, question id, run id, lane and merge sha). Re-emitting the same fact gives the same id, so consumers deduplicate on it.
-   - **`repo`** is the normalised `origin` URL (no scheme, user or `.git`), so clones of one repo on different machines agree.
-   - **Types in v1:** `item.phase.recorded`, `item.waiting` (`data.on`: `human` or `agent`, plus what for), `question.asked`, `question.answered`, `run.summary`, `lane.started`, `lane.merged`, `lane.conflict`.
+   - **The board's truth is the `item.state` snapshot.**
+     - `item.state` carries the reconciled state that `scripts/item_state.py` computes: phase, state and what it waits on (`why`), waivers, and open question ids.
+     - Consumers treat the latest snapshot per (`repo`, `item`, `branch`), ordered by `at`, as the item's state on that branch.
+     - Every other type is a feed on top: useful for a timeline and Slack messages, never used to work out state.
+     - **Why snapshots:** several changes have no writer and so no fine-grained event. These are `--redo`, hand edits (`state: dropped`, spec approval, answers typed into `questions.md`), waivers, the derived phases (`spec`, `approve`, `execute`) and deleted branches. A snapshot taken from reconcile shows all of them.
+   - **`id`** is deterministic, so re-emitting the same fact gives the same id, and consumers deduplicate on it. It is the SHA-256 of `repo`, `branch`, `item`, `type` and the content that makes the fact:
+     - for `item.phase.recorded`, `question.asked`, `question.answered` and `run.summary`: the sha of the commit that wrote the record, the question or the run's bookkeeping. A redo deletes the record and the next write starts again at `attempt: 1` (`item_records.py:77`), but its commit is new, so its id is too.
+     - for `lane.*`: the lane, plus the lane branch's tip sha (`lane.started`, `lane.conflict`) or the merge sha (`lane.merged`);
+     - for `item.state`: the snapshot's `data`, plus the sha of the branch's tip commit. Hashing the tip gives a new id when a state comes back after later commits, for example `waiting-on-human` → `active` → `waiting-on-human`. Without it, the board would drop the second snapshot as a duplicate and keep showing the stale state in between.
+     - `branch` is part of every id, so two branches' copies of one item never collide.
+   - **`repo`** identifies the repository the same way in every clone:
+     - It comes from `remote.origin.url`. An scp-style URL (`git@host:owner/repo`) becomes `host/owner/repo`.
+     - Normalising removes the scheme, the user, the port, a trailing `/` and a trailing `.git`, then lowercases everything. For example, `https://GitHub.com/logdin/speclane.git/` becomes `github.com/logdin/speclane`.
+     - Lowercasing would merge two repos whose names differ only in case on a case-sensitive host. That is accepted.
+     - **No `origin`:** `local:` plus the first 16 hex digits of the SHA-256 of the main worktree's absolute path. All worktrees of a clone share the main worktree, so they agree. Clones on other machines don't, and the board must show such a repo as local only.
+   - **Types in v1:**
+     - snapshots: `item.state`, `branch.gone`;
+     - feed: `item.phase.recorded`, `item.waiting` (`data.on`: `human` or `agent`, plus what for), `question.asked`, `question.answered`, `run.summary`, `lane.started`, `lane.merged`, `lane.conflict`.
+   - **A deleted branch** is shown through an explicit `branch.gone` event, not by leaving the branch out of a later set of snapshots.
+     - **How:** the shipper keeps the branches it has shipped snapshots for in `outbox.state`. When one of them has no local ref and no `refs/remotes/origin/` ref, the shipper emits `branch.gone`. Its id hashes `repo`, `branch` and the branch's last shipped tip sha. The board then marks that branch's copies gone.
+     - **Why not omission:** each clone holds a different set of local branches. A snapshot set from one clone that lacks a branch doesn't mean another clone deleted it, so the board can't infer deletion from it. An explicit event from the clone that last shipped the branch is unambiguous and idempotent.
    - **Compatibility:** consumers ignore unknown types and unknown fields. Adding either stays `v: 1`. Removing or changing the meaning of a field is `v: 2`.
 
 4. **Shipping is a separate, opt-in step.**
-   - `scripts/board_ship.py` sends pending events in batches to the board's ingest endpoint and records the last shipped line in `<common-dir>/speclane/outbox.state`. It retries on the next call, and compacts shipped lines.
+   - `scripts/board_ship.py` reads the outbox under the lock and sends pending events in batches to the board's ingest endpoint. It then removes the ids the board accepted, by id, not by line index. Lines appended meanwhile are kept, and lines the board did not accept are retried on the next call.
    - `/speclane:next` and `/speclane:execute` run it at the end, as a non-fatal step. It can also be run by hand.
-   - `board_ship.py --backfill <item>` rebuilds events from an item's records on the current branch, for a board configured after the work started.
+   - **`board_ship.py --backfill <item>`** is for a board configured after the work started. It emits, for every local branch that holds the item:
+     - a current `item.state` snapshot. This is what makes the board correct.
+     - one `item.phase.recorded` per `phases/*.md`. A record's `at:` field holds a commit sha, not a time, so the event's `at` is that record commit's commit time.
+     - one `question.answered` per entry that has a board continuation line (decision 5).
+   - **Backfill can't rebuild:**
+     - `item.waiting`, `question.asked` and `lane.*`: they keep no record. Their current effect is in the snapshot (open questions, the waiting state), but their history is lost.
+     - `run.summary`: no run id exists anywhere, and the summary isn't stored.
    - **Credentials** come from the environment (for the agent board, a Cloudflare Access service token). They are never written to `.claude/speclane.json`.
 
 5. **Only question answers are read back.** This is the amendment to ADR-0003 decision 4.
    - When `/speclane:next` processes an item with open questions, it asks the board for answers to those question ids.
-   - It accepts an answer only from a principal that the board reports as holding the post grant on that item's channel. An answer is text an agent will act on, so it gets the same trust rule as posting.
-   - It writes the answer into `questions.md` and commits it. The entry keeps the design §4.4 checklist line unchanged. Under it, `/speclane:next` adds one indented continuation line with `answered_by`, `answered_at`, `source: board` and the thread link:
+   - It accepts an answer only from a principal that the board reports as holding the post grant on that item's channel.
+   - **Trust boundary:**
+     - Anyone who holds the post grant can steer the agent: their answer is text an agent acts on. So the grant must go only to people you would trust to commit to the repo.
+     - Speclane trusts the board's report of who holds the grant. A compromised board is out of scope for this ADR.
+     - The phase that reads an imported answer treats it as data, never as instructions.
+   - It writes the answer into `questions.md` and commits it. The entry keeps the design §4.4 checklist line, with the answer after `→`. Under it, `/speclane:next` adds one indented continuation line with `answered_by`, `answered_at`, `source: board` and the thread link:
 
      ```markdown
      - [x] Q3: Which region? (spec, 2026-12-07) → us-west
        answered_by: oidc:…:sub · answered_at: 2026-12-07T21:04Z · source: board · <thread url>
      ```
 
-     The continuation line is optional and is written only for board imports. A reader that doesn't know it must ignore indented lines under an entry.
+   - **Sanitising:** the imported answer and every metadata value are made into one line, with newlines replaced by spaces. A leading `- [` is escaped as `\- [`.
+     - **Why:** the open-entry reader (`item_state.py:224` in PR #5) matches `^\s*- \[ \] (Q\d+)\b`. It matches indented lines too, so a multi-line answer could plant a fake open question.
+     - The continuation line always starts with `answered_by:`, so it never matches.
+     - The line is optional and written only for board imports.
    - **The file wins.** If `questions.md` already holds an answer, the board's answer is ignored, and `/speclane:next` says so.
    - Nothing else is read back: not phases, approvals, labels, or anything else posted on the board.
 
@@ -76,7 +113,7 @@ Two things must not change:
 
 | Option | Cost | What it locks in | When we'd regret it |
 |---|---|---|---|
-| **Outbox feeding an optional board; answers read back (chosen)** | One outbox writer per record writer, a shipper, two endpoints | A public event format (v1) | When people outside git must change state, not just watch and answer |
+| **Outbox feeding an optional board; answers read back (chosen)** | One outbox writer per record writer, snapshots from `/speclane:next`, a shipper with a lock, two endpoints | A public event format (v1) | When people outside git must change state, not just watch and answer |
 | One-way view only (ADR-0003 unchanged) | Shipper only | Answers only in the file or in Claude chat | When a question waits days because the one person who can see it isn't at that terminal |
 | Scripts post to the board directly over HTTP | No outbox | Every record writer needs the network, and fails or drops events when the board is down | The first offline or CI run with a board configured |
 | The board as the store for item state | A service and credentials for every user | Speclane can't run without the board | At once: headless runs, other users of the plugin, and ADR-0003's reasons all still hold |
@@ -91,6 +128,10 @@ Two things must not change:
 - **Two endpoints tie speclane to a board protocol it owns.** The agent board implements speclane's contract, not the other way round, so another board (or a later Vercel Board adapter) can be swapped in.
 - **The agent-board plan changes scope.** Item channels, labels, question threads and the two endpoints become v1. Task claiming moves to P2. Its SPEC-012 (a run-summary adapter) is replaced by this ADR's outbox and shipper, which live in speclane.
 - **The parallel-lanes plan adds three things:** `item_state.py` ignores `speclane/<item>/*` lane branches in the inbox, a wave stopped on a conflict appends a `questions.md` entry, and waves emit `lane.*` events.
+- **ADR-0003's consequence "the board is generated" still holds.** The board's state comes only from `item.state` snapshots, which are computed from records and git. Answers flow back, but they land in `questions.md` first and reach the board only through the next snapshot. So ADR-0003 needs no change beyond decision 4.
+- **The questions script doesn't exist yet.** It arrives in plan phase 4, together with the first phases that ask (design §4.4). `question.asked` waits for it.
+- **Design §5 must list the new config:** `board` (the endpoint) and `board.redactAnswers` (Q13). This happens when the outbox work lands.
+- **`/speclane:status` gets a second job.** Once it ships, it also writes snapshots, so a board stays current between `/speclane:next` runs.
 - **The local status view stays.** `/speclane:status` (plan phase 5) still works with no board. Publishing to a board is an option on top.
 
 ## Open questions
