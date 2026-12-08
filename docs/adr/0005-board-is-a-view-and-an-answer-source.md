@@ -3,7 +3,7 @@
 - **Status:** Proposed (2026-12-07)
 - **Date:** 2026-12-07
 - **Amends:** [ADR-0003](0003-repo-is-the-system-of-record.md), decision 4 ("never reads it back")
-- **Related:** Design [§4.4 Questions](../work-item-flows/design.md#44-questions), [§6.2 Board](../work-item-flows/design.md#62-board-plan-phase-5), [§6.3 Inbox](../work-item-flows/design.md#63-inbox-across-branches), [§9 Q8](../work-item-flows/design.md#9-open-questions); the agent-board plan (separate repository); the parallel-lanes plan (`.claude/work/plans/parallel-lanes.md`)
+- **Related:** Design [§4.4 Questions](../work-item-flows/design.md#44-questions), [§6.2 Board](../work-item-flows/design.md#62-board-plan-phase-5), [§6.3 Inbox](../work-item-flows/design.md#63-inbox-across-branches), [§9 Q8](../work-item-flows/design.md#9-open-questions); the agent-board plan (separate repository); the parallel-lanes plan (branch `claude/vigorous-raman-628493`, not yet on main)
 
 ## Context
 
@@ -53,7 +53,14 @@ Two things must not change:
 5. **Only question answers are read back.** This is the amendment to ADR-0003 decision 4.
    - When `/speclane:next` processes an item with open questions, it asks the board for answers to those question ids.
    - It accepts an answer only from a principal that the board reports as holding the post grant on that item's channel. An answer is text an agent will act on, so it gets the same trust rule as posting.
-   - It writes the answer into `questions.md` (adding `answered_by`, `answered_at`, `source: board`, and the thread link) and commits it. The entry keeps the design §4.4 format.
+   - It writes the answer into `questions.md` and commits it. The entry keeps the design §4.4 checklist line unchanged. Under it, `/speclane:next` adds one indented continuation line with `answered_by`, `answered_at`, `source: board` and the thread link:
+
+     ```markdown
+     - [x] Q3: Which region? (spec, 2026-12-07) → us-west
+       answered_by: oidc:…:sub · answered_at: 2026-12-07T21:04Z · source: board · <thread url>
+     ```
+
+     The continuation line is optional and is written only for board imports. A reader that doesn't know it must ignore indented lines under an entry.
    - **The file wins.** If `questions.md` already holds an answer, the board's answer is ignored, and `/speclane:next` says so.
    - Nothing else is read back: not phases, approvals, labels, or anything else posted on the board.
 
