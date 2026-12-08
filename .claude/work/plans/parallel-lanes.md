@@ -174,9 +174,9 @@ lane compare  <item>                -> { ok, changed: [{ path, lane | null }] }
 | SPEC-005 | Workspace-aware prompts in `execute.js` and `agents/converge.md`; §5 worktree rules (cd/absolute paths, gc flags, lock retry) | P0 | — |
 | SPEC-006 | `execute.js` wave mode: `parallel()` over a wave up to the cap, `lane`/`specId` identity checks; harness call-order recording | P0 | SPEC-005 |
 | SPEC-007 | Skill §4 wave loop, Decision 7 merge/check/stop, §6/§8 merge gating, §7 summary with kept workspaces and recovery commands | P0 | SPEC-004, SPEC-006 |
+| SPEC-008 | Docs: runbook, README, `plugin.json` description, config page warnings, CHANGELOG `## Unreleased` | P1 | SPEC-007 |
 
 Line references in this plan were taken from the branch at `ed64974`. origin/main adds `specs`/`laneTable` output to the state script (`skills/execute/SKILL.md` around §2) and `flows` to the schema; `/speclane:init` should re-read those files from main.
-| SPEC-008 | Docs: runbook, README, `plugin.json` description, config page warnings, CHANGELOG `## Unreleased` | P1 | SPEC-007 |
 
 Acceptance highlights (detailed per spec at `/speclane:init`):
 - SPEC-001: `maxParallelLanes: 0` or `1.5` fails schema validation; with none of the new keys set, `--dry-run` output is byte-identical to today's (new keys are omitted, not defaulted).
