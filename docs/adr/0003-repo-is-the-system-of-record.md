@@ -4,6 +4,7 @@
 - **Erratum (2026-12-07):** "The board" under Consequences, and in ADR-0001/0002, is the local **status view** (`/speclane:status`, design §6.2); "board" now means ADR-0005's agent board. The inbox and status view read other branches in worktrees, not with `git show`, and uncommitted work in a branch's own worktree counts (design §6.3, O7). The decision itself is unchanged.
 - **Date:** 2026-12-07
 - **Amended by:** [ADR-0005](0005-board-is-a-view-and-an-answer-source.md), decision 4
+- **Amended by:** [ADR-0006](0006-lead-owns-delivery-after-doc-set-acceptance.md), decision 2: under a per-type opt-in, the lead approves specs too
 - **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD G3, N1](../work-item-flows/prd.md#goals), [Design §4.1, §6.3](../work-item-flows/design.md#41-reconcile-an-item)
 
 ## Context
