@@ -385,7 +385,7 @@ Items and their exit records live on whichever branch the work happens on. That 
 
 - **Reading:** the inbox lists `refs/heads/*` and reconciles each branch's items in a checkout of that branch:
   - A branch held by a worktree is read in that worktree, so its uncommitted changes (approvals, answers) count.
-  - Any other branch that has `{workDir}/items/` is checked out in a temporary detached worktree, with hooks disabled (`core.hooksPath=/dev/null`). The inbox reads it and removes it again. Git's worktree metadata is the only write.
+  - Any other branch that has `{workDir}/items/` is read in a temporary detached worktree. Only `.claude/` and `{workDir}/` are written to disk: every other path is marked skip-worktree, so no smudge filter (git-lfs) runs on it, and `GIT_LFS_SKIP_SMUDGE=1` covers the rest. Hooks are disabled (`core.hooksPath=/dev/null`), and no repository config changes. The inbox reads it and removes it again. Git's worktree metadata is the only write. A copy read this way reports no worktree: to act on it, switch to its branch.
   - A branch whose config fails to load is one error row, not a failed inbox.
 - **One item on several branches:** the copy with the furthest phase wins, and the board shows its branch.
 - **Spec statuses on other branches:** reconciled from that branch's own `Spec:` trailers, because each checkout runs execute's state script (read-only).
@@ -397,7 +397,7 @@ Items and their exit records live on whichever branch the work happens on. That 
 
 | Option | Cost | What it locks in | When we'd regret it |
 |---|---|---|---|
-| **Read every local branch through git (chosen)** | One temporary worktree checkout per branch that no worktree holds, on every call | Uncommitted state counts only for branches held by a worktree; other branches are read as committed | In big repos, where a full checkout per branch makes `next` slow (plan risk: cache by branch tip) |
+| **Read every local branch through git (chosen)** | One temporary worktree per branch that no worktree holds, on every call, writing only `.claude/` and `{workDir}/` (its index still lists the whole tree) | Uncommitted state counts only for branches held by a worktree; other branches are read as committed | In big repos, where building an index per branch makes `next` slow (plan risk: cache by branch tip) |
 | The current checkout only | None | The inbox misses work on other branches | At once, with worktree sessions |
 | Keep items on the default branch only | Item commits go to `main` outside PRs | A second write path to `main` | With branch protection |
 

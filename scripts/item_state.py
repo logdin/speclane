@@ -5,7 +5,8 @@ Read-only: it writes nothing in a working tree, the index, refs or commits, and 
 checks. The only commands it runs are git and execute's state script without --write (extracted
 at runtime from skills/execute/SKILL.md, so the spec rules live in one place). --inbox, and the
 other-branch check for one item, read a branch that no worktree holds through a temporary
-detached worktree, created and removed again (git's worktree metadata is the only write).
+detached worktree with only .claude/ and {workDir}/ on disk, no hooks and no LFS smudge, created and
+removed again (git's worktree metadata is the only write). Such copies report `worktree: null`.
 
 Design: docs/work-item-flows/design.md §3-§4 and ADR-0001..0003.
 - A flow is an ordered subset of LIBRARY, chosen by the item's `type` (README frontmatter).
@@ -349,8 +350,9 @@ def rank(st):
     return ORDER.index(st['phase']) if st.get('phase') in ORDER else -1
 
 
-def git(cwd, *a):
-    r = subprocess.run(['git', *a], cwd=cwd, capture_output=True, text=True)
+def git(cwd, *a, stdin=None, env=None):
+    r = subprocess.run(['git', *a], cwd=cwd, capture_output=True, text=True, input=stdin,
+                       env=dict(os.environ, **env) if env else None)
     return r.returncode, r.stdout
 
 
@@ -397,27 +399,49 @@ def scan(root, only=None):
     wts = worktrees(root)
     work_dir = load_config(root)['workDir']
     copies, seen_root = [], False
-    _, refs = git(root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads')
-    for b in refs.split():
+    # Full ref names: with a tag of the same name, %(refname:short) would say heads/<b>.
+    _, refs = git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads')
+    for ref in refs.splitlines():
+        b = ref[len('refs/heads/'):]
         if b in wts:
             if os.path.isdir(wts[b]):           # a worktree whose folder is gone is skipped
                 copies += scan_tree_safe(wts[b], b, only)
                 seen_root = seen_root or os.path.realpath(wts[b]) == os.path.realpath(root)
             continue
-        code, ls = git(root, 'ls-tree', '-d', '--name-only', b, '--', f'{work_dir}/items' + (f'/{only}' if only else ''))
+        code, ls = git(root, 'ls-tree', '-d', '--name-only', ref, '--', f'{work_dir}/items' + (f'/{only}' if only else ''))
         if code or not ls.strip():
             continue
         tmp = tempfile.mkdtemp(prefix='speclane-inbox-')
         try:
-            # No hooks: a read must not run the repo's post-checkout hook (husky, git-lfs ...).
-            if git(root, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', '--quiet', tmp, b)[0] == 0:
-                copies += scan_tree_safe(tmp, b, only)
+            if checkout_for_reading(root, tmp, ref, work_dir):
+                # The temporary folder is gone once the scan ends: no worktree to name for this copy.
+                copies += [dict(c, worktree=None) for c in scan_tree_safe(tmp, b, only)]
         finally:
             git(root, 'worktree', 'remove', '--force', tmp)
             shutil.rmtree(tmp, ignore_errors=True)
     if not seen_root:                           # a detached HEAD is in no branch list
         copies += scan_tree(root, cur, only)
     return cur, copies
+
+
+def checkout_for_reading(root, tmp, ref, work_dir):
+    """A detached worktree of `ref` at `tmp` with only `.claude/` and `{workDir}/` on disk.
+
+    No hooks run (core.hooksPath), and no file outside those folders is written, so no smudge
+    filter (git-lfs ...) runs on the rest of the tree; GIT_LFS_SKIP_SMUDGE covers LFS files inside
+    them. The index is full, with every other path marked skip-worktree, so `git status` in the
+    copy reports nothing for files that were never written. No repository config is changed
+    (unlike `git sparse-checkout`, which turns on extensions.worktreeConfig)."""
+    if git(root, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', '--no-checkout', '--quiet', tmp, ref)[0]:
+        return False
+    if git(tmp, 'read-tree', 'HEAD')[0]:
+        return False
+    _, files = git(tmp, 'ls-files', '-z')
+    keep = ('.claude/', work_dir.rstrip('/') + '/')
+    skip = [f for f in files.split('\0') if f and not f.startswith(keep)]
+    if skip and git(tmp, 'update-index', '--skip-worktree', '-z', '--stdin', stdin='\0'.join(skip) + '\0')[0]:
+        return False
+    return git(tmp, 'checkout-index', '--all', '--force', env={'GIT_LFS_SKIP_SMUDGE': '1'})[0] == 0
 
 
 def scan_tree_safe(path, branch, only):
@@ -450,7 +474,8 @@ def elsewhere(root, out):
     rows = pick(cur, copies + [dict(out, branch=cur, worktree=root)])
     win = next((r for r in rows if r['item'] == out['item']), None)   # other rows are branch errors
     if win and not win['current'] and rank(win) > rank(out):
-        return dict(branch=win['branch'], worktree=win['worktree'], phase=win.get('phase'), state=win.get('state'))
+        # worktree is None when no worktree holds that branch: switch to it to act on the item.
+        return dict(branch=win['branch'], worktree=win.get('worktree'), phase=win.get('phase'), state=win.get('state'))
     return None
 
 

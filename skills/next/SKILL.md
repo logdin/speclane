@@ -84,7 +84,7 @@ Exit 1 or `state: error`: print `errors` and stop.
 
 | Output | Do |
 |--------|----|
-| `elsewhere` is set | Stop. Say the item has got further on branch `elsewhere.branch` (`elsewhere.phase`, `elsewhere.state`), worktree `elsewhere.worktree`: run `/speclane:next {item}` there. Acting here would fork its records. |
+| `elsewhere` is set | Stop. Say the item has got further on branch `elsewhere.branch` (`elsewhere.phase`, `elsewhere.state`). If `elsewhere.worktree` is set, a worktree holds that branch: run `/speclane:next {item}` in it. If it is null, no worktree holds it: switch to `elsewhere.branch` (or add a worktree for it), then run `/speclane:next {item}`. Acting here would fork its records. |
 | `state: done` | Say it's done. Remind: merge with `git merge --no-ff` (never squash or rebase: the `Spec:` trailers are the record). Stop. |
 | `state: dropped` | Print `why`. Stop. |
 | `state: waiting-on-human` | Print `why` as the one thing to do (for example "run `/speclane:init {item}`", "set status: approved in each draft spec: SPEC-001", "answer Q1 in questions.md"). Stop. |
