@@ -46,7 +46,7 @@ An item folder can exist before init runs: you made it by hand, or (later) `/spe
 - **Specs already there** (`specs/` holds any `.md`): stop. Say the item already has specs: edit them, or remove `specs/` to draft them again. Change nothing.
 - **Source**, the first that exists: `docs/design.md` or `context/PLAN.md` in the item → plan-file mode on that file. Otherwise feature-name mode, using the `ask` in `phases/intake.md`, else the README's title and text.
 - **Slug**: the folder name. Never make a new folder.
-- **Keep**: the README frontmatter (the block between the first two `---` lines) byte for byte, and `phases/`, `questions.md`, `docs/` and `reports/` untouched. A README without frontmatter (a half-made legacy item) is accepted the same way.
+- **Keep**: the README frontmatter (the block between the first two `---` lines) byte for byte, and `phases/`, `questions.md` and `docs/` untouched. Existing files in `reports/` stay as they are; step 5 adds `reports/handoff-check.md`. A README without frontmatter (a half-made legacy item) is accepted the same way.
 - **README body**: add the template's sections below the frontmatter with `Edit`, never by rewriting the file with `Write`. Keep the existing title. Move any existing text into `## Overview`. `Issue:` comes from the frontmatter's `issue` when it's set. `Plan:` names the source file (`docs/design.md`, or `context/PLAN.md`), or "none" in feature-name mode; don't copy `docs/design.md` into `context/`.
 
 Everything else (steps 3–6) runs as for a new item.

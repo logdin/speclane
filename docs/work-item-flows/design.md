@@ -153,6 +153,7 @@ The library has one canonical order (ADR-0002). A flow is a subset of it, in thi
   - `pass`: every configured gate command ran and exited 0.
   - `fail`: a gate command exited non-zero. It counts toward the retry limit like any agent phase.
   - `unverified`: no gate commands are configured, so nothing ran. Retrying can't change that, so it burns no attempt (like execute's `untestable`). The record's script adds a question to `questions.md`. Answering it `→ accept` makes the next `/speclane:next` record `exit: pass` with `manual: "true"`. You can also configure commands and finalize again, or waive finalize.
+  - `item_records.py finalize` enforces this against `.claude/speclane.json`: it refuses `unverified` when gate commands are configured, and `pass` or `fail` when none are. A later `pass` or `fail` ticks an open finalize question as `→ superseded by finalize <verdict>`, in the same commit, so a stale question can't hold the item.
   - Reviewer findings and the cross-model verifier stay advisory. The validation report's Verdict line names them (`Verdict: pass (advisory: 2 critical review findings, verifier FAIL on …)`), so they are seen at merge.
   - Legacy items, and types whose flow has no finalize, get no record. Their validation report counts, as before (N2).
 - **Derived phases can go back, by design.** A new draft spec reopens `spec` or `approve`. Unblocking a spec reopens `execute`. They mirror spec statuses, and that is correct (prototype: `test_new_draft_spec_reopens_approve`).

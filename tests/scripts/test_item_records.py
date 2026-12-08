@@ -147,6 +147,14 @@ class Finalize(unittest.TestCase):
         r.commit_all('feature item')
         self.assertEqual(run(r.dir, RECORDS, 'human', r.item)[1]['recorded'], 'intake')
         self.assertEqual(r.state()[1]['phase'], 'finalize')
+        self.gate(True)
+
+    def gate(self, on):
+        """Configure gate commands (on) or none (off), committed, as finalize's verdict rule reads them."""
+        os.makedirs(self.r.p('.claude'), exist_ok=True)
+        cmds = {'test': 'true', 'analyze': None} if on else {'test': None, 'analyze': None}
+        open(self.r.p('.claude', 'speclane.json'), 'w').write(json.dumps({'commands': cmds}))
+        self.r.commit_all('gate on' if on else 'gate off')
 
     def report(self, name='validation-d.md'):
         os.makedirs(self.r.p(self.r.item, 'reports'), exist_ok=True)
@@ -188,6 +196,7 @@ class Finalize(unittest.TestCase):
 
     def test_unverified_asks_once_and_burns_no_attempt(self):
         r, rep = self.r, self.report()
+        self.gate(False)
         code, out = self.fin('--verdict', 'unverified', '--report', rep)
         self.assertEqual((code, out['exit'], out['attempt']), (0, 'unverified', 0), out)
         self.assertIn(f'{r.item}/questions.md', sh(r.dir, 'git', 'show', '--name-only', '--format=', 'HEAD').split())
@@ -195,13 +204,16 @@ class Finalize(unittest.TestCase):
         self.assertEqual((st['phase'], st['state'], st['why']), ('finalize', 'waiting-on-human', 'answer Q1 in questions.md'))
         self.fin('--verdict', 'unverified', '--report', rep)       # still open: no second question
         self.assertEqual(open(r.p(r.item, 'questions.md')).read().count('(finalize, '), 1)
+        self.gate(True)
         self.assertEqual(self.fin('--verdict', 'fail', '--report', rep)[1]['attempt'], 1)
-        self.assertEqual(r.state()[1]['state'], 'waiting-on-human')  # one real failure: not blocked; Q1 still open
+        self.assertEqual(r.state()[1]['state'], 'active')            # one real failure: not blocked; Q1 superseded
 
     def test_fail_then_unverified_keeps_the_fail_count(self):
         rep = self.report()
         self.fin('--verdict', 'fail', '--report', rep)
+        self.gate(False)
         self.assertEqual(self.fin('--verdict', 'unverified', '--report', rep)[1]['attempt'], 1)
+        self.gate(True)
         self.assertEqual(self.fin('--verdict', 'fail', '--report', rep)[1]['attempt'], 2)
         self.assertEqual(self.r.state()[1]['state'], 'blocked')
 
@@ -212,6 +224,7 @@ class Finalize(unittest.TestCase):
 
     def test_accept_records_a_manual_pass(self):
         r = self.r
+        self.gate(False)
         self.fin('--verdict', 'unverified', '--report', self.report())
         self.answer('accept, docs only')
         code, out = run(r.dir, RECORDS, 'human', r.item)
@@ -224,10 +237,36 @@ class Finalize(unittest.TestCase):
 
     def test_other_answers_record_nothing(self):
         r = self.r
+        self.gate(False)
         self.fin('--verdict', 'unverified', '--report', self.report())
         self.answer('I will add commands')
         self.assertIsNone(run(r.dir, RECORDS, 'human', r.item)[1]['recorded'])
         self.assertEqual(r.state()[1]['phase'], 'finalize')
+
+    def test_verdict_must_match_the_configured_gate(self):
+        rep = self.report()
+        code, out = self.fin('--verdict', 'unverified', '--report', rep)       # gate commands configured
+        self.assertEqual(code, 1)
+        self.assertIn('configures some', out['errors'][0])
+        self.gate(False)
+        for v in ('pass', 'fail'):
+            code, out = self.fin('--verdict', v, '--report', rep)
+            self.assertEqual(code, 1)
+            self.assertIn('configures none', out['errors'][0])
+        self.assertFalse(os.path.exists(self.r.p(self.r.item, 'phases', 'finalize.md')))
+
+    def test_a_later_pass_closes_the_stale_question(self):
+        r, rep = self.r, self.report()
+        self.gate(False)
+        self.fin('--verdict', 'unverified', '--report', rep)
+        self.gate(True)                                              # commands configured since
+        code, out = self.fin('--verdict', 'pass', '--report', rep)
+        self.assertEqual(code, 0, out)
+        q = open(r.p(r.item, 'questions.md')).read()
+        self.assertRegex(q, r'^- \[x\] Q1: .*\(finalize, [^)]*\) → superseded by finalize pass$')
+        self.assertIn(f'{r.item}/questions.md', sh(r.dir, 'git', 'show', '--name-only', '--format=', 'HEAD').split())
+        self.assertEqual(r.state()[1]['state'], 'done')              # not held by the old question
+        self.assertTrue(r.clean())
 
     def test_refusals(self):
         rep = self.report()
@@ -254,10 +293,17 @@ class Finalize(unittest.TestCase):
         hook = r.p('.git', 'hooks', 'pre-commit')
         open(hook, 'w').write('#!/bin/sh\nexit 1\n')
         os.chmod(hook, 0o755)
-        code, out = self.fin('--verdict', 'pass', '--report', rep)
+        ver = self.report('verify-d.md')
+        sh(r.dir, 'git', 'add', '--', f'{r.item}/{ver}')                  # one you had staged yourself
+        code, out = self.fin('--verdict', 'pass', '--report', rep, '--with', ver)
         self.assertEqual(code, 1)
+        self.assertIn('exit 1', out['errors'][0])
+        self.assertIn('hook', out['errors'][0])                      # says why, even when the hook printed nothing
         self.assertFalse(os.path.exists(r.p(r.item, 'phases', 'finalize.md')))
-        self.assertNotIn('phases/finalize.md', sh(r.dir, 'git', 'status', '--porcelain'))
+        status = sh(r.dir, 'git', 'status', '--porcelain')
+        self.assertNotIn('phases/finalize.md', status)
+        self.assertIn(f'?? {r.item}/{rep}', status)                  # the report it staged is unstaged again
+        self.assertIn(f'A  {r.item}/{ver}', status)                  # yours stays staged
         self.assertEqual(r.state()[1]['phase'], 'finalize')
 
     def test_legacy_and_chore_get_no_record(self):

@@ -38,7 +38,8 @@ import item_state as st  # noqa: E402
 def git(root, *a):
     r = subprocess.run(['git', *a], cwd=root, capture_output=True, text=True)
     if r.returncode:
-        raise st.Error(f'git {a[0]} failed: {r.stderr.strip()[:300]}')
+        why = (r.stderr.strip() or r.stdout.strip() or 'no output (a hook may have rejected it)')[:300]
+        raise st.Error(f'git {a[0]} failed (exit {r.returncode}): {why}')
     return r.stdout
 
 
@@ -72,6 +73,7 @@ def commit_writes(root, writes, extra, msg):
     commit never leaves a record on disk that item_state.py would count."""
     old = {p: st.read(p) for p in writes}
     rel = [os.path.relpath(p, root) for p in [*writes, *extra]]
+    staged_before = set(git(root, 'diff', '--cached', '--name-only', '--', *rel).split('\n')) if rel else set()
     try:
         for p, text in writes.items():
             os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -87,8 +89,9 @@ def commit_writes(root, writes, extra, msg):
             else:
                 with open(p, 'w') as f:
                     f.write(text)
-        subprocess.run(['git', 'reset', '-q', '--', *[os.path.relpath(p, root) for p in writes]],
-                       cwd=root, capture_output=True)   # only what this script wrote; your staged files stay staged
+        undo = [f for f in rel if f not in staged_before]    # what this call staged; files you had staged stay staged
+        if undo:
+            subprocess.run(['git', 'reset', '-q', '--', *undo], cwd=root, capture_output=True)
         raise
     return git(root, 'rev-parse', '--short', 'HEAD').strip()
 
@@ -174,7 +177,8 @@ def finalize_target(root, item_abs):
                        f'/speclane:next {s["item"]} --redo finalize, and finalize again')
     far = st.elsewhere(root, s)
     if far:
-        raise st.Error(f'{s["item"]} has got further on branch {far["branch"]} ({far["worktree"]}): finalize it there')
+        where = f'its worktree {far["worktree"]}' if far.get('worktree') else f'branch {far["branch"]} (switch to it)'
+        raise st.Error(f'{s["item"]} has got further on branch {far["branch"]}: finalize it in {where}')
     return s
 
 
@@ -184,6 +188,18 @@ def item_file(item_abs, rel):
     if not p.startswith(base + os.sep) or not os.path.isfile(p):
         raise st.Error(f'{rel}: not a file inside the item folder')
     return os.path.join(item_abs, os.path.relpath(p, base))
+
+
+def gate_commands(root):
+    """The configured gate commands (commands.gate, else analyze and test), as finalize's gate runs them."""
+    raw = st.read(os.path.join(root, '.claude', 'speclane.json'))
+    try:
+        cmds = (json.loads(raw) if raw else {}).get('commands') or {}
+    except (ValueError, AttributeError):
+        raise st.Error('.claude/speclane.json is not valid JSON')
+    gate = cmds.get('gate')
+    listed = gate if isinstance(gate, list) else [cmds.get('analyze'), cmds.get('test')]
+    return [c for c in listed if c not in (None, '', {})]
 
 
 def finalize(root, item_abs, verdict=None, report=None, with_=(), why=None, advisory=None, check=False):
@@ -199,14 +215,26 @@ def finalize(root, item_abs, verdict=None, report=None, with_=(), why=None, advi
         return dict(recorded=None, why=f'{typ} item: no finalize record; its reports stay as finalize leaves them')
     if check:
         return dict(ok=True, item=s['item'], type=typ)
+    # The verdict rule (design §3.2) is enforced here, not only in the skill's prose.
+    gated = bool(gate_commands(root))
+    if verdict == 'unverified' and gated:
+        raise st.Error('verdict unverified means no gate commands ran, but .claude/speclane.json configures some: '
+                       'run them, then record pass or fail')
+    if verdict in ('pass', 'fail') and not gated:
+        raise st.Error(f'verdict {verdict} needs gate commands, and .claude/speclane.json configures none: '
+                       'record unverified')
     outputs = dict(verdict=verdict, report=report)
     if advisory:
         outputs['advisory'] = advisory
     also = {}
+    qp = os.path.join(item_abs, 'questions.md')
+    text = st.read(qp) or ''
+    q = finalize_q(text)
+    if verdict != 'unverified' and q and q[1]:
+        # The open "no gate commands" question no longer applies: close it in the same commit.
+        also[qp] = re.sub(rf'^(\s*)- \[ \] {q[0]}:(.*)$', rf'\1- [x] {q[0]}:\2 → superseded by finalize {verdict}',
+                          text, count=1, flags=re.M)
     if verdict == 'unverified':
-        qp = os.path.join(item_abs, 'questions.md')
-        text = st.read(qp) or ''
-        q = finalize_q(text)
         if not (q and q[1]):                    # one open finalize question at a time
             n = max([int(x) for x in re.findall(r'^\s*- \[[ xX]\] Q(\d+):', text, re.M)] or [0]) + 1
             today = datetime.date.today().isoformat()

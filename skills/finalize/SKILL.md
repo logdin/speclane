@@ -239,7 +239,7 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" finalize "{workDir}/i
   [--with reports/verify-{date}.md] [--why "{the failing gate commands, for fail}"] [--advisory "{the advisory part of the Verdict line}"]
 ```
 
-Pass `--with` only when step 4 wrote the verify report. The script commits `phases/finalize.md` with those reports in one commit (`chore(items): {item} finalize {verdict}`), and nothing else: step 3's auto-fix edits stay uncommitted. For `unverified` it also adds a question to `questions.md`. Print `commit` and `exit`, or the error. On an error the reports are left uncommitted; say so.
+Pass `--with` only when step 4 wrote the verify report. The script commits `phases/finalize.md` with those reports in one commit (`chore(items): {item} finalize {verdict}`), and nothing else: step 3's auto-fix edits stay uncommitted. For `unverified` it also adds a question to `questions.md`; a `pass` or `fail` closes an open finalize question as superseded. The script checks the verdict against the config: it refuses `unverified` when gate commands are configured, and `pass`/`fail` when none are. Print `commit` and `exit`, or the error. On an error the reports are left uncommitted; say so.
 
 ## 8. Report completion
 
