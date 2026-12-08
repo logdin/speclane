@@ -11,12 +11,20 @@ Usage (from the repo root, or any directory inside it):
       record a recorded phase's result. `attempt` counts up after a `fail` record.
   python3 -I scripts/item_records.py human <item-dir>
       if the item's current phase is a recorded human phase you have already done, record it.
-      Today that is `intake`: done when the README sets `type`.
+      Today that is `intake` (done when the README sets `type`) and an `unverified` finalize whose
+      question you answered `→ accept` (recorded as exit: pass, manual: "true").
+  python3 -I scripts/item_records.py finalize <item-dir> --check
+  python3 -I scripts/item_records.py finalize <item-dir> --verdict pass|fail|unverified --report PATH [--with PATH ...] [--why TEXT] [--advisory TEXT]
+      /speclane:finalize's record, committed together with its reports (PATHs relative to the item folder).
+      --check only says whether a record can be written. Legacy items, and types whose flow has no finalize,
+      get no record (`recorded: null`). `unverified` (no gate commands ran) burns no attempt and asks a
+      question in questions.md; answering it `→ accept` lets `human` record a manual pass.
   python3 -I scripts/item_records.py redo <item-dir> <phase>
       delete that phase's record and every later record of the item's flow, in one commit.
       Refused for derived phases (spec, approve, execute): they keep no record.
 Prints JSON. Exit 0 on success (including "nothing to do"), 1 on an error.
 """
+import datetime
 import json
 import os
 import re
@@ -30,7 +38,8 @@ import item_state as st  # noqa: E402
 def git(root, *a):
     r = subprocess.run(['git', *a], cwd=root, capture_output=True, text=True)
     if r.returncode:
-        raise st.Error(f'git {a[0]} failed: {r.stderr.strip()[:300]}')
+        why = (r.stderr.strip() or r.stdout.strip() or 'no output (a hook may have rejected it)')[:300]
+        raise st.Error(f'git {a[0]} failed (exit {r.returncode}): {why}')
     return r.stdout
 
 
@@ -58,8 +67,55 @@ def commit(root, paths, msg):
     return git(root, 'rev-parse', '--short', 'HEAD').strip()
 
 
-def write(root, item_abs, phase, ok=True, by='agent', why=None, outputs=None):
+def commit_writes(root, writes, extra, msg):
+    """Write {path: text}, then commit them with `extra` (files already on disk) in one commit.
+    If anything fails, the written files get their old contents back and are unstaged, so a failed
+    commit never leaves a record on disk that item_state.py would count."""
+    old = {p: st.read(p) for p in writes}
+    rel = [os.path.relpath(p, root) for p in [*writes, *extra]]
+    staged_before = set(git(root, 'diff', '--cached', '--name-only', '--', *rel).split('\n')) if rel else set()
+    try:
+        for p, text in writes.items():
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, 'w') as f:
+                f.write(text)
+        git(root, 'add', '--', *rel)
+        git(root, 'commit', '-q', '--only', '-m', msg, '--', *rel)
+    except BaseException:
+        for p, text in old.items():
+            if text is None:
+                if os.path.exists(p):
+                    os.remove(p)
+            else:
+                with open(p, 'w') as f:
+                    f.write(text)
+        undo = [f for f in rel if f not in staged_before]    # what this call staged; files you had staged stay staged
+        if undo:
+            subprocess.run(['git', 'reset', '-q', '--', *undo], cwd=root, capture_output=True)
+        raise
+    return git(root, 'rev-parse', '--short', 'HEAD').strip()
+
+
+EXITS = ('pass', 'fail', 'unverified')
+
+
+def fails_so_far(prev):
+    """Failed attempts recorded before this one. A fail record's `attempt` is its fail count; an
+    `unverified` record carries the count forward unchanged (it is not a failed attempt)."""
+    n = str(prev.get('attempt') or '')
+    if prev.get('exit') == 'fail':
+        return int(n) if n.isdigit() else 1
+    if prev.get('exit') == 'unverified':
+        return int(n) if n.isdigit() else 0
+    return 0
+
+
+def write(root, item_abs, phase, exit_='pass', by='agent', why=None, outputs=None, extra=(), also=None):
+    """Write and commit one record. `extra`: files (on disk) committed with it. `also`: {path: text}
+    written and committed with it, e.g. questions.md."""
     outputs = outputs or {}
+    if exit_ not in EXITS:
+        raise st.Error(f'exit must be one of {", ".join(EXITS)}')
     typ = item_type(item_abs)
     if phase not in st.PHASES:
         raise st.Error(f'unknown phase {phase!r}')
@@ -68,31 +124,143 @@ def write(root, item_abs, phase, ok=True, by='agent', why=None, outputs=None):
     if phase not in st.FLOWS[typ]:
         raise st.Error(f'{phase} is not a phase of the {typ} flow')
     missing = [k for k in st.PHASES[phase]['keys'] if k not in outputs]
-    if ok and missing:
-        raise st.Error(f'{phase}: a pass record needs {", ".join(missing)}')
+    if exit_ != 'fail' and missing:
+        raise st.Error(f'{phase}: a {exit_} record needs {", ".join(missing)}')
     path = os.path.join(item_abs, 'phases', f'{phase}.md')
     prev = st.parse_fm(st.read(path)) if os.path.isfile(path) else {}
     if prev.get('exit') == 'pass':
         raise st.Error(f'{phase} already passed: records are written once (use redo to run it again)')
-    attempt = (int(prev['attempt']) + 1 if str(prev.get('attempt') or '').isdigit() else 2) if prev.get('exit') == 'fail' else 1
+    n = fails_so_far(prev)
+    attempt = n if exit_ == 'unverified' else n + 1
     head = git(root, 'rev-parse', '--short', 'HEAD').strip()
-    lines = ['---', f'phase: {phase}', f'exit: {"pass" if ok else "fail"}', f'at: {head}',
+    lines = ['---', f'phase: {phase}', f'exit: {exit_}', f'at: {head}',
              f'checked_by: {quote(by)}', f'attempt: {attempt}']
     if why:
         lines.append(f'why: {quote(why)}')
     lines += [f'{k}: {quote(v)}' for k, v in outputs.items() if re.match(r'^[a-z_]+$', k)]
     for k in (k for k in outputs if not re.match(r'^[a-z_]+$', k)):
         print(f'warning: output key {k!r} dropped: keys are lower_snake_case', file=sys.stderr)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'w') as f:
-        f.write('\n'.join(lines + ['---', '']))
-    sha = commit(root, [path], f'chore(items): {os.path.basename(item_abs)} {phase} {"pass" if ok else "fail"}')
-    return dict(recorded=phase, exit='pass' if ok else 'fail', attempt=attempt, commit=sha)
+    sha = commit_writes(root, {path: '\n'.join(lines + ['---', '']), **(also or {})}, extra,
+                        f'chore(items): {os.path.basename(item_abs)} {phase} {exit_}')
+    return dict(recorded=phase, exit=exit_, attempt=attempt, commit=sha)
+
+
+# ----------------------------------------------------------------------------- finalize
+UNVERIFIED_Q = ('finalize ran no gate commands. Answer `→ accept` to record it as a manual pass, '
+                'or configure commands (gate, or analyze/test) and run /speclane:finalize again, or waive finalize')
+
+
+def finalize_q(text):
+    """The latest finalize question in questions.md: (id, open, answer) or None."""
+    last = None
+    for m in re.finditer(r'^\s*- \[( |x|X)\] (Q\d+):.*\(finalize, [^)]*\)[ \t]*(?:(?:→|->)[ \t]*(.*))?$', text or '', re.M):
+        last = (m.group(2), m.group(1) == ' ', (m.group(3) or '').strip())
+    return last
+
+
+def finalize_target(root, item_abs):
+    """Why no finalize record can be written now (an error), None when legacy-style (no record), or
+    the reconciled state when a record can be written."""
+    typ = item_type(item_abs)
+    if typ == 'legacy' or 'finalize' not in st.FLOWS.get(typ, []):
+        return None
+    prev = st.parse_fm(st.read(os.path.join(item_abs, 'phases', 'finalize.md')))
+    if prev.get('exit') == 'pass':
+        raise st.Error(f'finalize already passed: records are written once '
+                       f'(/speclane:next {os.path.basename(item_abs)} --redo finalize to run it again)')
+    s = st.reconcile(root, item_abs, st.load_config(root))
+    if s.get('phase') != 'finalize':
+        raise st.Error(f'{s["item"]} is at {s.get("phase") or s.get("state")}, not finalize: '
+                       f'no finalize record now ({s.get("why") or "run /speclane:next " + s["item"]})')
+    if s.get('state') == 'blocked':
+        raise st.Error(f'{s["item"]} is blocked ({s.get("why")}): fix the cause, then '
+                       f'/speclane:next {s["item"]} --redo finalize, and finalize again')
+    far = st.elsewhere(root, s)
+    if far:
+        where = f'its worktree {far["worktree"]}' if far.get('worktree') else f'branch {far["branch"]} (switch to it)'
+        raise st.Error(f'{s["item"]} has got further on branch {far["branch"]}: finalize it in {where}')
+    return s
+
+
+def item_file(item_abs, rel):
+    p = os.path.realpath(os.path.join(item_abs, rel))
+    base = os.path.realpath(item_abs)
+    if not p.startswith(base + os.sep) or not os.path.isfile(p):
+        raise st.Error(f'{rel}: not a file inside the item folder')
+    return os.path.join(item_abs, os.path.relpath(p, base))
+
+
+def gate_commands(root):
+    """The configured gate commands (commands.gate, else analyze and test), as finalize's gate runs them."""
+    raw = st.read(os.path.join(root, '.claude', 'speclane.json'))
+    try:
+        cmds = (json.loads(raw) if raw else {}).get('commands') or {}
+    except (ValueError, AttributeError):
+        raise st.Error('.claude/speclane.json is not valid JSON')
+    gate = cmds.get('gate')
+    listed = gate if isinstance(gate, list) else [cmds.get('analyze'), cmds.get('test')]
+    return [c for c in listed if c not in (None, '', {})]
+
+
+def finalize(root, item_abs, verdict=None, report=None, with_=(), why=None, advisory=None, check=False):
+    typ = item_type(item_abs)
+    if not check:
+        if verdict not in EXITS:
+            raise st.Error(f'--verdict must be one of {", ".join(EXITS)}')
+        if not report:
+            raise st.Error('--report is required')
+        files = [item_file(item_abs, f) for f in (report, *with_)]
+    s = finalize_target(root, item_abs)
+    if s is None:
+        return dict(recorded=None, why=f'{typ} item: no finalize record; its reports stay as finalize leaves them')
+    if check:
+        return dict(ok=True, item=s['item'], type=typ)
+    # The verdict rule (design §3.2) is enforced here, not only in the skill's prose.
+    gated = bool(gate_commands(root))
+    if verdict == 'unverified' and gated:
+        raise st.Error('verdict unverified means no gate commands ran, but .claude/speclane.json configures some: '
+                       'run them, then record pass or fail')
+    if verdict in ('pass', 'fail') and not gated:
+        raise st.Error(f'verdict {verdict} needs gate commands, and .claude/speclane.json configures none: '
+                       'record unverified')
+    outputs = dict(verdict=verdict, report=report)
+    if advisory:
+        outputs['advisory'] = advisory
+    also = {}
+    qp = os.path.join(item_abs, 'questions.md')
+    text = st.read(qp) or ''
+    q = finalize_q(text)
+    if verdict != 'unverified' and q and q[1]:
+        # The open "no gate commands" question no longer applies: close it in the same commit.
+        also[qp] = re.sub(rf'^(\s*)- \[ \] {q[0]}:(.*)$', rf'\1- [x] {q[0]}:\2 → superseded by finalize {verdict}',
+                          text, count=1, flags=re.M)
+    if verdict == 'unverified':
+        if not (q and q[1]):                    # one open finalize question at a time
+            n = max([int(x) for x in re.findall(r'^\s*- \[[ xX]\] Q(\d+):', text, re.M)] or [0]) + 1
+            today = datetime.date.today().isoformat()
+            also[qp] = (text if not text or text.endswith('\n') else text + '\n') + f'- [ ] Q{n}: {UNVERIFIED_Q} (finalize, {today})\n'
+    return write(root, item_abs, 'finalize', verdict, by='agent:finalize', why=why, outputs=outputs, extra=files, also=also)
+
+
+def accept_unverified(root, item_abs, s):
+    """An unverified finalize whose question you answered `→ accept`: record a manual pass."""
+    prev = st.parse_fm(st.read(os.path.join(item_abs, 'phases', 'finalize.md')))
+    q = finalize_q(st.read(os.path.join(item_abs, 'questions.md')))
+    if prev.get('exit') != 'unverified' or not q or q[1] or not re.match(r'(?i)accept\b', q[2]):
+        return None
+    if st.elsewhere(root, s):
+        return None
+    return write(root, item_abs, 'finalize', 'pass', by='human', outputs=dict(
+        verdict='unverified', report=prev.get('report') or '', manual='true', question=q[0]),
+        extra=[os.path.join(item_abs, 'questions.md')])   # your answer goes in with the record
 
 
 def human(root, item_abs):
     cfg = st.load_config(root)
     s = st.reconcile(root, item_abs, cfg)
+    if s.get('phase') == 'finalize' and item_type(item_abs) != 'legacy':
+        rec = accept_unverified(root, item_abs, s)
+        return rec or dict(recorded=None, phase='finalize', state=s.get('state'))
     if s.get('state') != 'waiting-on-human' or s.get('phase') != 'intake':
         return dict(recorded=None, phase=s.get('phase'), state=s.get('state'))
     far = st.elsewhere(root, s)
@@ -135,7 +303,7 @@ def redo(root, item_abs, phase):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[0] not in ('write', 'human', 'redo'):
+    if len(argv) < 2 or argv[0] not in ('write', 'human', 'redo', 'finalize'):
         print(__doc__.strip(), file=sys.stderr)
         return 1
     try:
@@ -143,6 +311,21 @@ def main(argv):
         item_abs = resolve(root, argv[1])
         if argv[0] == 'human':
             res = human(root, item_abs)
+        elif argv[0] == 'finalize':
+            kw, with_, rest = {}, [], argv[2:]
+            while rest:
+                a = rest.pop(0)
+                if a == '--check':
+                    kw['check'] = True
+                elif a in ('--verdict', '--report', '--with', '--why', '--advisory') and rest:
+                    v = rest.pop(0)
+                    if a == '--with':
+                        with_.append(v)
+                    else:
+                        kw[a[2:]] = v
+                else:
+                    raise st.Error(f'unexpected argument {a!r}')
+            res = finalize(root, item_abs, with_=with_, **kw)
         elif argv[0] == 'redo':
             if len(argv) != 3:
                 raise st.Error('usage: redo <item-dir> <phase>')
@@ -150,11 +333,11 @@ def main(argv):
         else:
             if len(argv) < 3:
                 raise st.Error('usage: write <item-dir> <phase> [--fail] [--by WHO] [--why TEXT] [key=value ...]')
-            ok, by, why, outputs, rest = True, 'agent', None, {}, argv[3:]
+            ex, by, why, outputs, rest = 'pass', 'agent', None, {}, argv[3:]
             while rest:
                 a = rest.pop(0)
                 if a == '--fail':
-                    ok = False
+                    ex = 'fail'
                 elif a in ('--by', '--why') and rest:
                     v = rest.pop(0)
                     by, why = (v, why) if a == '--by' else (by, v)
@@ -163,7 +346,7 @@ def main(argv):
                     outputs[k] = v
                 else:
                     raise st.Error(f'unexpected argument {a!r}')
-            res = write(root, item_abs, argv[2], ok, by, why, outputs)
+            res = write(root, item_abs, argv[2], ex, by, why, outputs)
         print(json.dumps(res, indent=1))
         return 0
     except st.Error as e:

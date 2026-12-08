@@ -70,7 +70,7 @@ Repeat this loop. Each pass handles one phase.
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" human "{workDir}/items/{item}"
 ```
 
-It writes a record only when the current phase is a recorded human phase whose check passes (today: `intake`, done when the README sets `type`). Mention it in one line if `recorded` is set.
+It writes a record only when the current phase is a recorded human phase whose check passes. Today that is `intake` (done when the README sets `type`), and an `unverified` finalize whose question you answered `→ accept` (a manual pass). Mention it in one line if `recorded` is set.
 
 **b. Work out the state.**
 
@@ -90,7 +90,7 @@ Exit 1 or `state: error`: print `errors` and stop.
 | `state: waiting-on-human` | Print `why` as the one thing to do (for example "run `/speclane:init {item}`", "set status: approved in each draft spec: SPEC-001", "answer Q1 in questions.md"). Stop. |
 | `state: blocked` | Print `why`. A blocked spec: fix the cause, then set `status: approved`, `rounds: 0` and clear `blocked_reason`. A recorded phase that failed twice: fix the cause, then `/speclane:next {item} --redo {phase}`. Stop. |
 | `state: active`, `phase: execute` | Invoke the Skill tool: skill `speclane:execute`, args `{item}`. Let it run to its own summary. |
-| `state: active`, `phase: finalize` | **Don't invoke it.** Say: run `/speclane:finalize {item}` yourself, then `/speclane:next {item}`. Finalize is pinned to Sonnet (`model: sonnet`), and that pin applies only when you start it: invoked from this skill it ran on the session model (live check, 2026-12-07). Stop. |
+| `state: active`, `phase: finalize` | **Don't invoke it.** Say: run `/speclane:finalize {item}` yourself, then `/speclane:next {item}`. For a typed item, finalize commits its report with the `finalize` record; a verdict of `unverified` (no gate commands) asks you a question in `questions.md` instead of failing. Finalize is pinned to Sonnet (`model: sonnet`), and that pin applies only when you start it: invoked from this skill it ran on the session model (live check, 2026-12-07). Stop. |
 | `state: active`, any other phase | Not built yet. Say which plan phase brings it: `diagnose` and the bug/chore `spec` drafter in plan phase 4, `decide` and `review` in phase 6, `deploy` and `verify-deployed` in phase 7, `investigate` and `report` later. Waive it if it doesn't apply (`flows.<type>.waive` in `.claude/speclane.json`, or `waivers:` in the item README, with a reason). Stop. |
 
 **d. After a phase ran**, run b again. Go round the loop once more only if `run` is `until-waiting` and the state is `active` with a different phase. Otherwise stop.

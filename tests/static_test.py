@@ -101,6 +101,17 @@ class Static(unittest.TestCase):
         tools = re.search(r'(?ms)^allowed-tools:\n((?:  - .*\n?)*)', fm).group(1)
         self.assertEqual(re.findall(r'- (\S+)', tools), ['Read', 'Bash'])
         self.assertIn('scripts/item_status.py', open(os.path.join(ROOT, 'skills/status/SKILL.md')).read())
+    def test_finalize_records_and_init_accepts_an_existing_item(self):
+        # Plan phase 3b. Tripwires only: the live check is the real test of these skills.
+        fin = open(os.path.join(ROOT, 'skills/finalize/SKILL.md')).read()
+        self.assertIn('item_records.py" finalize "{workDir}/items/{item}" --check', fin)
+        self.assertIn('--verdict {pass|fail|unverified}', fin)
+        self.assertRegex(fin, r'(?m)^\*\*Verdict\*\*: ')
+        self.assertIn('**advisory**', fin)
+        init = open(os.path.join(ROOT, 'skills/init/SKILL.md')).read()
+        self.assertIn('### Existing item', init)
+        self.assertIn('byte for byte', init)
+        self.assertIn('never by rewriting the file with `Write`', init)
 
     def test_json_files_parse(self):
         for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'schema/speclane.schema.json'):

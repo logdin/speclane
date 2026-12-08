@@ -35,8 +35,21 @@ Output is **drafts only**. Nothing here implements code, and nothing here sets `
 
 | Input | Mode |
 |-------|------|
+| A name with a folder `{workDir}/items/{name}/` that has a `README.md` | **Existing item** (see below): fill that folder, keep what's in it |
 | Path ending `.md`, starts with `@` or `{workDir}/plans/` | Plan file: extract structure, don't re-ask decided items |
 | Anything else | Feature name: explore the codebase first; may ask questions |
+
+### Existing item
+
+An item folder can exist before init runs: you made it by hand, or (later) `/speclane:new` did, and `/speclane:next` sent you here to write its specs (design §6.4).
+
+- **Specs already there** (`specs/` holds any `.md`): stop. Say the item already has specs: edit them, or remove `specs/` to draft them again. Change nothing.
+- **Source**, the first that exists: `docs/design.md` or `context/PLAN.md` in the item → plan-file mode on that file. Otherwise feature-name mode, using the `ask` in `phases/intake.md`, else the README's title and text.
+- **Slug**: the folder name. Never make a new folder.
+- **Keep**: the README frontmatter (the block between the first two `---` lines) byte for byte, and `phases/`, `questions.md` and `docs/` untouched. Existing files in `reports/` stay as they are; step 5 adds `reports/handoff-check.md`. A README without frontmatter (a half-made legacy item) is accepted the same way.
+- **README body**: add the template's sections below the frontmatter with `Edit`, never by rewriting the file with `Write`. Keep the existing title. Move any existing text into `## Overview`. `Issue:` comes from the frontmatter's `issue` when it's set. `Plan:` names the source file (`docs/design.md`, or `context/PLAN.md`), or "none" in feature-name mode; don't copy `docs/design.md` into `context/`.
+
+Everything else (steps 3–6) runs as for a new item.
 
 ## 1. Detect Mode & Load Context
 
@@ -206,5 +219,5 @@ Hand-off check: {N blockers, M warnings, P notes; see reports/handoff-check.md}
 ### Next Steps
 1. Review the specs (and `reports/handoff-check.md`). Edit anything you'd change. This is the cheapest place to change course.
 2. **Approve** by setting `status: approved` in each spec you accept (or ask Claude to). Only approved specs run.
-3. `/speclane:execute {slug} --dry-run` to see the run order, then `/speclane:execute {slug}`.
+3. `/speclane:execute {slug} --dry-run` to see the run order, then `/speclane:execute {slug}`. For an item whose README sets `type`, run `/speclane:next {slug}` instead: it runs execute and tracks the item's later phases.
 ```
