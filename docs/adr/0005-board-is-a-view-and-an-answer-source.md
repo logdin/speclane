@@ -1,6 +1,6 @@
 # ADR-0005: An optional board is fed from a local event outbox; only question answers come back
 
-- **Status:** Proposed (2026-12-07)
+- **Status:** Accepted (2026-12-08)
 - **Date:** 2026-12-07
 - **Amends:** [ADR-0003](0003-repo-is-the-system-of-record.md), decision 4 ("never reads it back")
 - **Related:** Design [§4.4 Questions](../work-item-flows/design.md#44-questions), [§6.2 Board](../work-item-flows/design.md#62-board-plan-phase-5), [§6.3 Inbox](../work-item-flows/design.md#63-inbox-across-branches), [§9 Q8](../work-item-flows/design.md#9-open-questions); the agent-board plan (separate repository); the parallel-lanes plan (branch `claude/vigorous-raman-628493`, not yet on main)

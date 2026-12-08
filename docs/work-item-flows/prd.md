@@ -72,7 +72,7 @@ speclane also gives no view of where an item stands. You find out that you are t
 | R6 | A `bug` item is fixed test-first: SPEC-001 commits a regression test that the grader confirms fails at HEAD, and SPEC-002 makes the grader confirm it passes (ADR-0004). | G5 |
 | R7 | Each phase's record carries required frontmatter keys, which a script checks before the exit check runs. | G5 |
 | R8 | An agent can ask a question in the item's `questions.md`. The item then waits on you, and your answer resumes it. | G3 |
-| R9 | A board shows every item, with one column per phase. It highlights items waiting on you and shows waived phases with their reasons. | G3 |
+| R9 | A status view shows every item, with one column per phase. It highlights items waiting on you and shows waived phases with their reasons. | G3 |
 | R10 | The `execute-lanes` run display groups agents by lane, with a log line for each spec status change. | G3 |
 | R11 | The `chore` flow makes no grader-model call and no hand-off check. Its acceptance is the project's gate commands, checked by the converge agent on Sonnet. | G2 |
 | R12 | `/speclane:new` takes a GitHub issue number or a plain request. A label map in config sets the type for issues. | G1 |

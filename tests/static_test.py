@@ -38,8 +38,12 @@ class Static(unittest.TestCase):
             self.assertNotRegex(fm, r'mcp__', s)
             names[s] = re.search(r'(?m)^name: (.*)$', fm).group(1)
         self.assertEqual(names, {s: s for s in names})
-        self.assertEqual(sorted(names), ['execute', 'finalize', 'init', 'plan', 'review-plan'])
+        self.assertEqual(sorted(names), ['execute', 'finalize', 'init', 'next', 'plan', 'review-plan', 'status'])
         self.assertRegex(frontmatter(os.path.join(ROOT, 'skills/init/SKILL.md')), r'(?m)^disable-model-invocation: true$')
+        # /speclane:next invokes these through the Skill tool, so the model must be allowed to.
+        for s in ('execute', 'finalize'):
+            self.assertNotRegex(frontmatter(os.path.join(ROOT, 'skills', s, 'SKILL.md')), r'(?m)^disable-model-invocation: true$', s)
+        self.assertRegex(frontmatter(os.path.join(ROOT, 'skills/next/SKILL.md')), r'(?m)^  - Skill$')
 
     def test_agents_pinned(self):
         for a in ('converge', 'handoff-check'):
@@ -80,6 +84,34 @@ class Static(unittest.TestCase):
         self.assertIn('def sync_readme(item, status)', md)
         self.assertEqual(md.count('def sync_readme'), 2)
         self.assertIn('--no-ff', open(os.path.join(ROOT, 'docs/runbook.md')).read())
+
+    def test_skill_script_references_exist(self):
+        # Skills run plugin scripts through ${CLAUDE_PLUGIN_ROOT}/scripts/<name>; each must ship.
+        missing = []
+        for p in SHIPPED:
+            if p.endswith('.md'):
+                for name in re.findall(r'\$\{CLAUDE_PLUGIN_ROOT\}/scripts/([\w.-]+)', open(p).read()):
+                    if not os.path.isfile(os.path.join(ROOT, 'scripts', name)):
+                        missing.append(f'{os.path.relpath(p, ROOT)}: scripts/{name}')
+        self.assertEqual(missing, [])
+
+    def test_status_skill_is_read_only(self):
+        # Plan phase 5: the status view writes nothing in the repo, so its skill may not edit files.
+        fm = frontmatter(os.path.join(ROOT, 'skills/status/SKILL.md'))
+        tools = re.search(r'(?ms)^allowed-tools:\n((?:  - .*\n?)*)', fm).group(1)
+        self.assertEqual(re.findall(r'- (\S+)', tools), ['Read', 'Bash'])
+        self.assertIn('scripts/item_status.py', open(os.path.join(ROOT, 'skills/status/SKILL.md')).read())
+    def test_finalize_records_and_init_accepts_an_existing_item(self):
+        # Plan phase 3b. Tripwires only: the live check is the real test of these skills.
+        fin = open(os.path.join(ROOT, 'skills/finalize/SKILL.md')).read()
+        self.assertIn('item_records.py" finalize "{workDir}/items/{item}" --check', fin)
+        self.assertIn('--verdict {pass|fail|unverified}', fin)
+        self.assertRegex(fin, r'(?m)^\*\*Verdict\*\*: ')
+        self.assertIn('**advisory**', fin)
+        init = open(os.path.join(ROOT, 'skills/init/SKILL.md')).read()
+        self.assertIn('### Existing item', init)
+        self.assertIn('byte for byte', init)
+        self.assertIn('never by rewriting the file with `Write`', init)
 
     def test_json_files_parse(self):
         for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'schema/speclane.schema.json'):

@@ -294,5 +294,23 @@ class ReviewFixes(unittest.TestCase):
             self.assertIn(msg, out['errors'][0], cfg)
 
 
+class StatusViewKeys(unittest.TestCase):
+    """Plan phase 5: the status view needs titles and lanes, which reconcile now passes through."""
+
+    def test_title_lanes_and_spec_details(self):
+        r = Item(self, [S('SPEC-001', 'A', status='done'), S('SPEC-002', 'B', status='blocked', deps=['SPEC-001'], reason='flaky')], TWO)
+        out = r.state()[1]
+        self.assertEqual(out['title'], 'FX')
+        self.assertEqual(out['lanes']['B'], dict(specs=['SPEC-002'], worker='sonnet', deps=['A']))
+        self.assertEqual({k: out['specs']['SPEC-002'][k] for k in ('title', 'deps', 'blocked_reason')},
+                         dict(title='SPEC-002 title', deps=['SPEC-001'], blocked_reason='flaky'))
+
+    def test_title_set_before_early_returns(self):
+        r = Item(self, [], [])
+        r.no_specs()
+        open(r.p(r.item, 'README.md'), 'w').write('---\n# a frontmatter comment\nstate: dropped\n---\n# Gone\n')
+        self.assertEqual(r.state()[1]['title'], 'Gone')
+
+
 if __name__ == '__main__':
     unittest.main()

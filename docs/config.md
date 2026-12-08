@@ -16,7 +16,7 @@ Workflow scripts can't read files, so the skills read the config and pass what's
 | `/speclane:finalize` skill | `workDir`, `commands`, `contextFiles`, `mcpTools` | Read at the start (fix/format, gate, reviewer prompts, verifier brief) |
 | `/speclane:init` | `workDir`, `contextFiles`, `commands`, `reviewers.routes`, `derivedFiles` | Read at the start; routes each spec's `agents.review` |
 | `/speclane:plan`, `/speclane:review-plan` | `workDir`, `contextFiles`, `planReviewers`, `reviewers` | Read at the start |
-| `scripts/item_state.py` (work-item flows; no command uses it yet) | `workDir`, `flows` | Read by the script itself |
+| `scripts/item_state.py`, `scripts/item_records.py` (work-item flows; used by `/speclane:next`) | `workDir`, `flows` | Read by the scripts themselves |
 
 The scripts look for the file at `git rev-parse --show-toplevel`. Run the skills from the repo root (the normal case).
 

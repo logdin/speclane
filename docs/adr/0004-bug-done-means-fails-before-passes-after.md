@@ -1,6 +1,7 @@
 # ADR-0004: A bug is fixed test-first: one spec commits a failing test, the next makes it pass
 
 - **Status:** Accepted, provisional (2026-12-07). Revisit after the first five real bug items (see "Revisit when").
+- **Erratum (2026-12-07):** "`--no-ff` or squash" under Consequences is wrong: squash would erase the `Spec:` trailers, which are the record (runbook, "Merging spec branches"). Bug items merge with `--no-ff` only, like every item. The decision itself is unchanged.
 - **Date:** 2026-12-07
 - **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD R6](../work-item-flows/prd.md#functional), [Design §3.3, §4.3](../work-item-flows/design.md#43-converge-modes-and-where-commands-run)
 

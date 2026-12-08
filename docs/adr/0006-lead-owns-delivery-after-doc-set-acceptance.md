@@ -1,6 +1,6 @@
 # ADR-0006: After a work item's doc set is accepted, the lead owns spec and approve
 
-- **Status:** Proposed (2026-12-07)
+- **Status:** Accepted (2026-12-08)
 - **Date:** 2026-12-07
 - **Amends:**
   - [ADR-0002](0002-built-in-phases-configurable-flows.md) decision 3 (actor overrides): the new per-type `flows.<type>.lead` setting changes the actors of `review`, `spec` and `approve`;
