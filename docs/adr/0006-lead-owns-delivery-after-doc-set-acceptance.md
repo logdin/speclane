@@ -3,8 +3,8 @@
 - **Status:** Proposed (2026-12-07)
 - **Date:** 2026-12-07
 - **Amends:**
-  - [ADR-0002](0002-built-in-phases-configurable-flows.md) decision 3 (actor overrides): the new `flows.lead` setting changes the actors of `review`, `spec` and `approve`;
-  - [ADR-0003](0003-repo-is-the-system-of-record.md) decision 2 (you approve specs by hand): under `flows.lead`, the lead approves specs too, and the spec says who did;
+  - [ADR-0002](0002-built-in-phases-configurable-flows.md) decision 3 (actor overrides): the new per-type `flows.<type>.lead` setting changes the actors of `review`, `spec` and `approve`;
+  - [ADR-0003](0003-repo-is-the-system-of-record.md) decision 2 (you approve specs by hand): under `flows.<type>.lead`, the lead approves specs too, and the spec says who did;
   - [Design §3.2](../work-item-flows/design.md#32-phase-library): the `decide` record's output keys, and the actors of phases 5, 6 and 7 for opted-in items.
 - **Related:** [ADR-0004](0004-bug-done-means-fails-before-passes-after.md), [ADR-0005](0005-board-is-a-view-and-an-answer-source.md) decision 5, [Design §3.6 Feature doc set](../work-item-flows/design.md#36-feature-doc-set-and-ids), [§4.2 `/speclane:next`](../work-item-flows/design.md#42-speclanenext), [§4.5 Spec phase for bug and chore](../work-item-flows/design.md#45-the-spec-phase-for-bug-and-chore); PR logdin/speclane#5 (`/speclane:next`), PR logdin/speclane#7 (finalize record, init on an existing item)
 
@@ -40,14 +40,14 @@ Today "you accepted the doc set" exists only in conversation. Nothing in the rep
    Today the record carries one key, `files` (`scripts/item_state.py:43` on PR #7's branch). `accepted_files` may list fewer files than `files`; Q16 covers partial acceptance. Only you write `accepted_by: human`. The lead never writes it.
 
 2. **This ADR applies only to opted-in items with a passing human decide record.**
-   - **Opt-in:** a project sets `flows.lead: true` in `.claude/speclane.json`. The default is off, so no project's defaults change.
+   - **Opt-in, per type:** a project sets `flows.<type>.lead: true` in `.claude/speclane.json`, for example `"flows": {"feature": {"lead": true}}`. This is a per-type setting, as ADR-0002 decision 3 allows. A top-level `flows.lead` would be read as a type named `lead`. The default is off, so no project's defaults change.
    - **The record:** the item has a passing `decide` record with `accepted_by: human`. Without one, nothing below applies, whatever the project setting.
 
-   | Type | Has `decide` | Under `flows.lead: true` |
+   | Type | Has `decide` | Under `flows.<type>.lead: true` |
    |---|---|---|
    | `feature` | yes | Lead-owned review, spec and approve, once a passing decide record has `accepted_by: human` |
-   | `refactor` | yes | The same as `feature` |
-   | `bug` | no | Unchanged: you approve the agent-drafted specs (design §4.5), or `approve: auto` if the project opts in (ADR-0002, Q7) |
+   | `refactor` | yes | Lead-owned spec only. Approval stays yours: a refactor's decide needs only the ADR and has no plan (design §3.3), so its specs trace to no plan phase. Its flow has no `review` phase |
+   | `bug` | no | Unchanged: you approve the agent-drafted specs (design §4.5), or `approve: auto` if Q7 settles it as a per-project opt-in (ADR-0002 decision 5) |
    | `chore` | no | Unchanged: the same as `bug` |
    | `spike` | no | Unchanged: no specs |
    | legacy (no `type`) | no | Unchanged: you run `/speclane:init` and approve |
@@ -60,24 +60,24 @@ Today "you accepted the doc set" exists only in conversation. Nothing in the rep
    | 6 | `spec` | you run `/speclane:init` | the lead or a worker, through the guarded path in decision 4 |
    | 7 | `approve` | you | the lead, after `speclane:handoff-check` passes, for specs that trace to a phase of the accepted plan. You approve specs under an ask-tier ADR (Q15) |
 
-   - **Every approval says who gave it.** Spec frontmatter gains `approved_by: human | lead`. A spec you approve by hand without the key counts as `human`.
+   - **For `refactor`, only row 6 applies.** Its flow has no `review` phase, and its approvals stay yours (decision 2).
+   - **Every approval says who gave it.** Spec frontmatter gains `approved_by: human | lead`. A spec you approve by hand without the key counts as `human`. Only the approval writer in decision 4 sets `approved_by: lead`.
    - **`/speclane:plan` stays user-only.** The plan is part of the doc set you accept.
 
-4. **The init guard is enforced in code.**
-   - `/speclane:init` keeps `disable-model-invocation: true` and stays user-invocable.
-   - **The lead's path:**
-     - `/speclane:next` reads init's instructions from `${CLAUDE_PLUGIN_ROOT}/skills/init/SKILL.md` and follows them.
-     - It runs init's item script (the script in `skills/init/SKILL.md` that writes the item folder and its specs, extended in PR #7) with `--lead`.
-   - **With `--lead`, the script refuses** unless both hold:
-     - `.claude/speclane.json` sets `flows.lead: true`;
-     - the target item has a passing `decide` record with `accepted_by: human`.
+4. **Guards live in the scripts that write.** `/speclane:init` keeps `disable-model-invocation: true` and stays user-invocable. Init has no script that writes the item: it writes the README and specs with Write and Edit, and its only script is the lane check (`skills/init/SKILL.md:131`). So the guards go into `scripts/item_records.py`, which already writes every record:
+   - **`item_records.py lead-check <item>`** exits 0 only if both hold:
+     - `.claude/speclane.json` sets `flows.<type>.lead: true` for the item's type;
+     - the item has a passing `decide` record with `accepted_by: human`.
 
-     It exits non-zero and names the missing piece.
-   - **Why not drop the frontmatter flag and check inside the skill:**
+     Otherwise it exits non-zero and names the missing piece. In lead mode, `/speclane:next` must run it, and stop on failure, before it reads `${CLAUDE_PLUGIN_ROOT}/skills/init/SKILL.md` and follows init's instructions.
+   - **`item_records.py approve --lead <item> <spec>...`** is the only writer of `approved_by: lead`. It runs the same check, and refuses for a type whose approvals stay yours (`refactor`, decision 2). It also refuses a spec under an ask-tier ADR. Then it sets `status: approved` and `approved_by: lead`, and commits.
+   - **This is a guard against mistakes, not enforcement.**
+     - A model that reads `SKILL.md` can always write files itself, as it can today.
+     - `accepted_by: human` is a convention, backed by the commit log: the record's commit shows who wrote it and when.
+     - The guards stop the lead from taking the documented path by accident. Review of the commit log and `decisions.md` catches the rest.
+   - **Why the frontmatter flag stays:**
      - A frontmatter flag can't depend on project config.
-     - Init's script can't see whether you or the model invoked the skill.
-     - Making the skill model-invocable would also let the model init legacy items and plan files, which have no record to check, in every project.
-     - The `--lead` path limits the model to what this ADR allows, and a test can cover it.
+     - Making the skill model-invocable would let the model init legacy items and plan files, which have no record to check, in every project.
 
 5. **The lead decides by tier. The rule is mechanical, and a tie goes to the higher tier.**
 
@@ -108,20 +108,26 @@ Today "you accepted the doc set" exists only in conversation. Nothing in the rep
 | Option | Cost | What it locks in | When we'd regret it |
 |---|---|---|---|
 | Keep the user-only gates (design §3.2 today) | None | You run `/speclane:init` and approve specs on every item | When accepted features wait hours on steps that add no judgement |
-| **Opt-in lead ownership of spec and approve after a recorded acceptance (chosen)** | Two decide keys, `approved_by`, the guarded `--lead` init path, `decisions.md`, `--until finalize` | Your control sits at the recorded doc-set acceptance and the merge, per project | When small lead decisions drift from what you meant, and `decisions.md` isn't read |
+| **Opt-in lead ownership of spec and approve (spec only for `refactor`) after a recorded acceptance (chosen)** | Two decide keys, `approved_by`, `lead-check` and `approve --lead` in `item_records.py`, `decisions.md`, `--until finalize` | Your control sits at the recorded doc-set acceptance and the merge, per project | When small lead decisions drift from what you meant, and `decisions.md` isn't read |
 | Fully autonomous, including merge | Branch protection or an auto-merge policy | No human step after the doc set | The first bad merge on a continuously deployed service |
 
 **The deciding reason:** your judgement goes in at the doc set and at the merge. The steps between them only add waiting. Recording the acceptance makes the hand-over checkable rather than conversational. The grader and the hand-off check, not your typing, are what keep specs honest.
 
 ## Consequences
 
-- **`item_state.py` and `item_records.py` change.** The `decide` keys gain `accepted_by` and `accepted_files`. `/speclane:next` must refuse to write `accepted_by: human` on its own: you run the record write, or confirm it in chat.
-- **Init's item script gains `--lead` and a test for each refusal.** The skill's frontmatter doesn't change.
+- **`item_state.py` and `item_records.py` change.**
+  - The `decide` keys gain `accepted_by` and `accepted_files`.
+  - `/speclane:next` never writes `accepted_by: human`. You write the decide record yourself, with `item_records.py write <item> decide accepted_by=human accepted_files=…`.
+  - `accepted_by` differs from the record's existing `checked_by` field (`--by`, default `agent`). `checked_by` says who ran the exit check, and any caller can set it. `accepted_by` is the one acceptance marker the guards read.
+- **`approve --lead` writes spec frontmatter.** ADR-0003's Context calls spec frontmatter a cache that only `/speclane:execute` writes, apart from your hand approval (ADR-0003 decision 2). `approve --lead` makes that same hand edit for the lead, through a script, as `/speclane:next` already requires for item files.
+- **`/speclane:next` changes, and depends on plan phase 6.** Today its `spec` row only tells you to run `/speclane:init`. It gains the lead-mode path: `lead-check`, then init's instructions, then `approve --lead`. `decide` and `review` aren't built until plan phase 6, so this ADR can't take effect before then.
+- **`item_records.py` gains `lead-check` and `approve --lead`, each with a test for every refusal.** Init's frontmatter doesn't change.
+- **The config check changes.** `item_state.py` accepts only `waive` and `run` under `flows.<type>` (`scripts/item_state.py:166-173`), so `lead` is a pre-flight error until it is added. The error text at `:168` ("waive and/or run") changes too.
 - **Small lead decisions can drift.** `decisions.md` and each PR's "Decisions made" list are the control. An entry with no ADR is a review flag.
 - **Ask-tier ADRs need a marker.** Until Q15 settles one, an ADR is ask-tier only if its header says `- **Tier:** ask`. Phase 7 and `--until` both read that marker.
 - **Design §3.2 and §5 change once this ADR is accepted:**
   - the `decide` keys and the opted-in actors of rows 5–7;
-  - `flows.lead` in the config;
+  - `flows.<type>.lead` in the config;
   - the `/speclane:next` rows that hand these steps to you.
 
 ## Open questions

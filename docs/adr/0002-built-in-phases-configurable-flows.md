@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-12-07)
 - **Date:** 2026-12-07
+- **Amended by:** [ADR-0006](0006-lead-owns-delivery-after-doc-set-acceptance.md) (proposed), decision 3: a per-type `lead` setting
 - **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD R3, N2](../work-item-flows/prd.md#requirements), [Design §3.2, §5](../work-item-flows/design.md#32-phase-library)
 
 ## Context

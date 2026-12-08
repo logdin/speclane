@@ -3,6 +3,7 @@
 - **Status:** Accepted (2026-12-07)
 - **Date:** 2026-12-07
 - **Amended by:** [ADR-0005](0005-board-is-a-view-and-an-answer-source.md) (proposed), decision 4
+- **Amended by:** [ADR-0006](0006-lead-owns-delivery-after-doc-set-acceptance.md) (proposed), decision 2: under a per-type opt-in, the lead approves specs too
 - **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD G3, N1](../work-item-flows/prd.md#goals), [Design §4.1, §6.3](../work-item-flows/design.md#41-reconcile-an-item)
 
 ## Context
