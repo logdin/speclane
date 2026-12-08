@@ -104,7 +104,7 @@ Per work-item type settings for work-item flows ([design](work-item-flows/design
 
 | Setting | Value | Effect |
 |---|---|---|
-| `waive` | phase → reason | The phase counts as passed for every item of the type. A waiver without a reason, or for a phase the type's flow doesn't have, is an error. Items can add their own waivers in their README frontmatter. |
+| `waive` | phase → reason | The phase counts as passed for every item of the type. A waiver without a text reason, or for a phase the type's flow doesn't have, is an error. Items can add their own waivers in their README frontmatter; they add to these, and can't remove one. Waivers name whole phases for now. |
 | `run` | `one-phase` or `until-waiting` | How much one `/speclane:next` call does. Default: `until-waiting` for `chore`, `one-phase` for the rest. |
 
 ```json

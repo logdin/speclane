@@ -30,7 +30,7 @@ EXECUTE_SKILL = os.path.join(PLUGIN_ROOT, 'skills', 'execute', 'SKILL.md')
 
 # (phase, kind, actor, output keys a record must carry), in canonical order (ADR-0002).
 LIBRARY = [
-    ('intake',          'record',  'human', ['type', 'ask']),
+    ('intake',          'record',  'human', ['type', 'ask', 'source']),
     ('diagnose',        'record',  'agent', ['observed', 'expected', 'root_cause', 'confidence', 'test_plan']),
     ('investigate',     'record',  'agent', ['question', 'answer', 'facts']),
     ('decide',          'record',  'human', ['files']),
@@ -58,7 +58,7 @@ SPEC_SHAPE = {'bug': 2, 'chore': 1}   # bug: test-first, SPEC-001 + SPEC-002 (AD
 # The spec phase is yours where specs come from /speclane:init (disable-model-invocation: only you can start it);
 # for bug and chore, /speclane:next drafts them (design §3.2, §4.5).
 SPEC_BY_HUMAN = {'feature', 'refactor', 'legacy'}
-MAX_ATTEMPTS = 2                       # failed attempts of a recorded phase before the item is blocked
+MAX_ATTEMPTS = 2                       # failed attempts of a recorded agent phase before the item is blocked (design §3.1)
 RUN_DEFAULT = {'chore': 'until-waiting'}
 HUMAN_HINT = {
     'intake': 'confirm the type',
@@ -67,7 +67,8 @@ HUMAN_HINT = {
     'approve': 'set status: approved in each draft spec: {ids}',
     'deploy': 'deploy, then record sha, env and how',
 }
-LATER = ('approved', 'committed', 'done')
+# Past approval: blocked and skipped specs were approved before execute moved them (runbook State).
+LATER = ('approved', 'committed', 'done', 'blocked', 'skipped')
 
 
 class Error(Exception):
@@ -76,26 +77,43 @@ class Error(Exception):
 
 # ----------------------------------------------------------------------------- frontmatter
 def parse_fm(text):
-    """`key: value` lines, plus one level of `key:` + indented `sub: value`. Quoted values keep '#'."""
-    m = re.match(r'^---[ \t]*\n(.*?)\n---[ \t]*(\n|$)', text or '', re.S)
+    """A YAML subset: `key: value`, and one level of `key:` + indented `sub: value`.
+
+    Quoted values keep '#'; `{}` is an empty map; quotes around keys are dropped. A block scalar
+    (`key: |` or `key: >`) is skipped with its indented lines, so text inside it can never set a key.
+    Anything else nested is ignored rather than guessed at.
+    """
+    m = re.match(r'^\ufeff?---[ \t]*\n(.*?)\n---[ \t]*(\n|$)', text or '', re.S)
     if not m:
         return {}
-    out, cur = {}, None
+    out, cur, skip = {}, None, False
     for line in m.group(1).splitlines():
         if not line.strip() or line.lstrip().startswith('#'):
             continue
-        if line[:1] in (' ', '\t') and cur is not None:
-            k, _, v = line.strip().partition(':')
-            out[cur][k.strip()] = _value(v)
+        indented = line[:1] in (' ', '\t')
+        if indented and skip:
+            continue
+        skip = False
+        if indented:
+            if cur is not None:
+                k, _, v = line.strip().partition(':')
+                out[cur][_key(k)] = _value(v)
             continue
         k, _, v = line.partition(':')
-        if v.strip() == '' or re.match(r'^\s+#', v):
-            out[k.strip()] = {}
-            cur = k.strip()
+        k, v = _key(k), v.strip()
+        if v in ('|', '>', '|-', '>-', '|+', '>+') or re.match(r'^[|>][-+]?\s+#', v):
+            out[k], cur, skip = None, None, True
+        elif v == '' or v.startswith('#'):
+            out[k], cur = {}, k
+        elif re.match(r'^\{\s*\}(\s+#.*)?$', v):
+            out[k], cur = {}, None
         else:
-            out[k.strip()] = _value(v)
-            cur = None
+            out[k], cur = _value(v), None
     return out
+
+
+def _key(k):
+    return k.strip().strip('"\'')
 
 
 def _value(v):
@@ -129,8 +147,18 @@ def load_config(root):
         cfg = json.loads(raw) if raw else {}
     except ValueError as e:
         raise Error(f'.claude/speclane.json is not valid JSON: {e}')
-    flows = cfg.get('flows') or {}
+    if not isinstance(cfg, dict):
+        raise Error('.claude/speclane.json: must be a JSON object')
+    work_dir = cfg.get('workDir', '.claude/work')
+    if not isinstance(work_dir, str) or not work_dir:
+        raise Error('workDir: must be a non-empty string')
+    flows = cfg.get('flows')
+    flows = {} if flows is None else flows
+    if not isinstance(flows, dict):
+        raise Error('flows: must map type -> settings')
     for typ, f in flows.items():
+        if not isinstance(f, dict):
+            raise Error(f'flows.{typ}: must be an object with waive and/or run')
         if typ not in FLOWS or typ == 'legacy':
             raise Error(f'flows.{typ}: unknown type (one of {", ".join(t for t in FLOWS if t != "legacy")})')
         for k in f:
@@ -139,7 +167,7 @@ def load_config(root):
         if f.get('run') not in (None, 'one-phase', 'until-waiting'):
             raise Error(f'flows.{typ}.run: must be one-phase or until-waiting')
         check_waivers(f.get('waive') or {}, typ, f'flows.{typ}.waive')
-    return dict(workDir=cfg.get('workDir', '.claude/work'), flows=flows)
+    return dict(workDir=work_dir, flows=flows)
 
 
 def check_waivers(w, typ, where):
@@ -148,8 +176,8 @@ def check_waivers(w, typ, where):
     for ph, reason in w.items():
         if ph not in FLOWS[typ]:
             raise Error(f'{where}: {ph} is not a phase of the {typ} flow')
-        if not reason or not str(reason).strip():
-            raise Error(f'{where}.{ph}: a waiver needs a reason')
+        if not isinstance(reason, str) or not reason.strip():
+            raise Error(f'{where}.{ph}: a waiver needs a reason (text)')
 
 
 # ----------------------------------------------------------------------------- spec state (execute's state script)
@@ -183,15 +211,32 @@ def load_item(root, item_abs):
         if f.endswith('.md'):
             r = parse_fm(read(os.path.join(pdir, f)))
             records[r.get('phase') or f[:-3]] = r
-    questions = read(os.path.join(item_abs, 'questions.md')) or ''
-    return dict(fm=fm, records=records, open_questions=re.findall(r'^\s*- \[ \] (Q\d+)\b', questions, re.M))
+    questions = read(os.path.join(item_abs, 'questions.md')) or ''   # format provisional: phase 3 (/speclane:next) defines it
+    rdir = os.path.join(item_abs, 'reports')
+    validated = os.path.isdir(rdir) and any(re.match(r'validation-.*\.md$', f) for f in os.listdir(rdir))
+    return dict(fm=fm, records=records, validated=validated,
+                open_questions=re.findall(r'^\s*- \[ \] (Q\d+)\b', questions, re.M))
 
 
-def derived_pass(phase, typ, specs):
+def spec_shape_problem(typ, specs, lanes):
+    """None when the specs have the type's shape; otherwise what is wrong (design §3.2, ADR-0004)."""
+    need = SPEC_SHAPE.get(typ)
+    if not specs:
+        return 'no specs yet'
+    if need is not None and len(specs) != need:
+        return f'{typ} items need {need} spec(s), found {len(specs)}'
+    if typ == 'bug':
+        a, b = sorted(specs)
+        la, lb = specs[a]['lane'], specs[b]['lane']
+        if la == lb or la not in (lanes.get(lb) or {}).get('deps', []):
+            return f'bug items are test-first: {a} (the failing test) and {b} (the fix) in two lanes, {b}\'s lane depending on {a}\'s'
+    return None
+
+
+def derived_pass(phase, typ, specs, lanes=None):
     sts = [s['status'] for s in specs.values()]
     if phase == 'spec':
-        need = SPEC_SHAPE.get(typ)
-        return bool(specs) and (need is None or len(specs) == need)
+        return spec_shape_problem(typ, specs, lanes or {}) is None
     if not specs:
         return False
     if phase == 'approve':
@@ -222,13 +267,14 @@ def reconcile(root, item_abs, cfg):
         out.update(state='dropped', why=fm.get('dropped_reason') or '')
         return out
 
-    specs = {}
+    specs, lanes = {}, {}
     if os.path.isdir(os.path.join(item_abs, 'specs')):
         code, st = spec_state(root, item_abs)
         if code == 1:
             out.update(state='error', errors=st.get('errors', []), why='spec pre-flight failed')
             return out
         specs = st.get('specs') or {}
+        lanes = st.get('laneTable') or {}
         out['dirty'] = st.get('dirty', [])
     out['specs'] = {k: dict(status=v['status'], lane=v['lane'], converge=v.get('converge')) for k, v in specs.items()}
 
@@ -237,14 +283,17 @@ def reconcile(root, item_abs, cfg):
             continue
         p = PHASES[ph]
         if p['kind'] == 'derived':
-            if derived_pass(ph, typ, specs):
+            if derived_pass(ph, typ, specs, lanes):
                 continue
         else:
             rec = it['records'].get(ph) or {}
             if rec.get('exit') == 'pass':
                 continue
+            # Legacy items predate records: today's /speclane:finalize leaves reports/validation-<date>.md.
+            if ph == 'finalize' and typ == 'legacy' and it['validated']:
+                continue
             attempt = int(rec['attempt']) if str(rec.get('attempt') or '').isdigit() else 1
-            if rec.get('exit') == 'fail' and attempt >= MAX_ATTEMPTS:
+            if rec.get('exit') == 'fail' and p['actor'] == 'agent' and attempt >= MAX_ATTEMPTS:
                 out.update(phase=ph, state='blocked', why=f'{ph} failed {attempt} times: {rec.get("why") or "see its record"}')
                 return finish(out, specs, it)
         out['phase'] = ph
@@ -254,8 +303,8 @@ def reconcile(root, item_abs, cfg):
             out.update(state='waiting-on-human', why=HUMAN_HINT.get(ph, '').format(slug=slug, ids=drafts or '-'))
         else:
             out['state'] = 'active'
-        if ph == 'spec' and specs and SPEC_SHAPE.get(typ) and len(specs) != SPEC_SHAPE[typ]:
-            out['why'] = f'{typ} items need {SPEC_SHAPE[typ]} spec(s), found {len(specs)}'
+        if ph == 'spec' and specs:
+            out['why'] = spec_shape_problem(typ, specs, lanes) or out['why']
         return finish(out, specs, it)
     out.update(state='done')
     return finish(out, specs, it)
