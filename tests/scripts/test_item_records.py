@@ -179,6 +179,11 @@ class Finalize(unittest.TestCase):
         out = self.r.state()[1]
         self.assertEqual(out['state'], 'blocked')
         self.assertIn('npm test exited 1', out['why'])
+        code, out = self.fin('--check')                             # the block holds until redo
+        self.assertEqual(code, 1)
+        self.assertIn('--redo finalize', out['errors'][0])
+        self.assertEqual(run(self.r.dir, RECORDS, 'redo', self.r.item, 'finalize')[1]['removed'], ['finalize'])
+        self.assertEqual(self.fin('--check')[1]['ok'], True)
 
     def test_unverified_asks_once_and_burns_no_attempt(self):
         r, rep = self.r, self.report()
@@ -251,7 +256,7 @@ class Finalize(unittest.TestCase):
         code, out = self.fin('--verdict', 'pass', '--report', rep)
         self.assertEqual(code, 1)
         self.assertFalse(os.path.exists(r.p(r.item, 'phases', 'finalize.md')))
-        self.assertNotIn(f'A  {r.item}', sh(r.dir, 'git', 'status', '--porcelain'))
+        self.assertNotIn('phases/finalize.md', sh(r.dir, 'git', 'status', '--porcelain'))
         self.assertEqual(r.state()[1]['phase'], 'finalize')
 
     def test_legacy_and_chore_get_no_record(self):

@@ -71,12 +71,14 @@ def commit_writes(root, writes, extra, msg):
     If anything fails, the written files get their old contents back and are unstaged, so a failed
     commit never leaves a record on disk that item_state.py would count."""
     old = {p: st.read(p) for p in writes}
+    rel = [os.path.relpath(p, root) for p in [*writes, *extra]]
     try:
         for p, text in writes.items():
             os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, 'w') as f:
                 f.write(text)
-        return commit(root, [*writes, *extra], msg)
+        git(root, 'add', '--', *rel)
+        git(root, 'commit', '-q', '--only', '-m', msg, '--', *rel)
     except BaseException:
         for p, text in old.items():
             if text is None:
@@ -85,9 +87,10 @@ def commit_writes(root, writes, extra, msg):
             else:
                 with open(p, 'w') as f:
                     f.write(text)
-        subprocess.run(['git', 'reset', '-q', '--', *[os.path.relpath(p, root) for p in [*writes, *extra]]],
-                       cwd=root, capture_output=True)
+        subprocess.run(['git', 'reset', '-q', '--', *[os.path.relpath(p, root) for p in writes]],
+                       cwd=root, capture_output=True)   # only what this script wrote; your staged files stay staged
         raise
+    return git(root, 'rev-parse', '--short', 'HEAD').strip()
 
 
 EXITS = ('pass', 'fail', 'unverified')
@@ -166,6 +169,9 @@ def finalize_target(root, item_abs):
     if s.get('phase') != 'finalize':
         raise st.Error(f'{s["item"]} is at {s.get("phase") or s.get("state")}, not finalize: '
                        f'no finalize record now ({s.get("why") or "run /speclane:next " + s["item"]})')
+    if s.get('state') == 'blocked':
+        raise st.Error(f'{s["item"]} is blocked ({s.get("why")}): fix the cause, then '
+                       f'/speclane:next {s["item"]} --redo finalize, and finalize again')
     far = st.elsewhere(root, s)
     if far:
         raise st.Error(f'{s["item"]} has got further on branch {far["branch"]} ({far["worktree"]}): finalize it there')
