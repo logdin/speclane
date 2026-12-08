@@ -11,6 +11,7 @@ speclane today has one path, built for features that need several specs. This pr
 | [ADR-0002](../adr/0002-built-in-phases-configurable-flows.md) | How much of a flow can a project configure? |
 | [ADR-0003](../adr/0003-repo-is-the-system-of-record.md) | Where does work-item state live: the repo, GitHub, or a hosted board? |
 | [ADR-0004](../adr/0004-bug-done-means-fails-before-passes-after.md) | What proves a bug is fixed? |
+| [ADR-0006](../adr/0006-lead-owns-delivery-after-doc-set-acceptance.md) | After you accept a doc set, who runs spec, approve and finalize? (Proposed) |
 | [PRD](prd.md) | What problem, for whom, and what counts as done? |
 | [Design spec](design.md) | Phase library, flows, reconcile, `/speclane:next`, board, config, open questions |
 | [Plan](plan.md) | In what order it ships, what blocks each phase, how to roll it back |
