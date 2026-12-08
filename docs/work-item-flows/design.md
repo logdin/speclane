@@ -158,7 +158,7 @@ The library has one canonical order (ADR-0002). A flow is a subset of it, in thi
 | Type | Phases | What differs |
 |---|---|---|
 | `feature` | intake · decide · review · spec · approve · execute · finalize · deploy · verify-deployed | Today's path, with the doc set and the deploy checks added |
-| `bug` | intake · diagnose · spec · approve · execute · finalize · deploy · verify-deployed | Diagnose first. The agent drafts two specs in two lanes: SPEC-001 commits a failing regression test, and SPEC-002 (lane B, depends on A) makes it pass (ADR-0004). Then it runs the hand-off check. `hotfix: true` waives finalize's reviewers but keeps the high-risk verify. The item merges with `--no-ff` or squash, never rebase, so SPEC-001's failing commit stays off `main`'s first-parent history (ADR-0004). |
+| `bug` | intake · diagnose · spec · approve · execute · finalize · deploy · verify-deployed | Diagnose first. The agent drafts two specs in two lanes: SPEC-001 commits a failing regression test, and SPEC-002 (lane B, depends on A) makes it pass (ADR-0004). Then it runs the hand-off check. `hotfix: true` waives finalize's reviewers but keeps the high-risk verify. The item merges with `--no-ff` only, as every speclane item does: never squash (it would erase the `Spec:` trailers) or rebase (it would put SPEC-001's failing commit on `main`'s first-parent history). See the ADR-0004 erratum. |
 | `refactor` | intake · decide · spec · approve · execute · finalize | Converge mode `behaviour-unchanged`. Decide needs only the ADR; the other docs are waived by default. |
 | `chore` | intake · spec · approve · execute | The agent drafts one spec, with no hand-off check. Sonnet worker. Converge mode `gate`. No grader-model call (R11). Runs until it waits on you (O2). |
 | `spike` | intake · investigate · report | No commits under `Spec:`. The report can seed a `feature` with `/speclane:plan --from`. |
@@ -219,7 +219,7 @@ An item whose README has no `type` uses the internal **`legacy`** profile. It is
 - Its flow is: spec · approve · execute · finalize.
 - Earlier phases count as implicitly waived.
 - `spec`, `approve` and `execute` are derived phases, so a legacy item reconciles from its spec files alone, and nothing is written (prototype: `test_legacy_item_reads_without_writing`).
-- `/speclane:next` adds `type: feature` and the implied waivers only when you advance the item with it.
+- `/speclane:next` drives a legacy item through the legacy flow as it is, and never converts it to another type (plan review of phase 3, 2026-12-07: converting would only add waiver boilerplate to items that already have their specs).
 - `/speclane:execute` and `/speclane:finalize` keep working on legacy items unchanged (N2).
 
 ## 4. Mechanics
@@ -295,11 +295,16 @@ Workflow scripts can't run commands, and the converge agent is read-only (§2.1)
 
 ### 4.4 Questions
 
-`questions.md` is a list of entries, each with: id, phase, who asked, the question, an answer, and the date answered.
+`questions.md` is a markdown checklist, one entry per question:
 
-- **An agent asks** through a script that appends an entry. The item becomes `waiting-on-human`.
-- **You answer** in the file, or in chat and the skill writes it.
-- **The next `/speclane:next`** passes the answers to the phase that asked.
+```markdown
+- [ ] Q1: Which time zone does the date filter use? (diagnose, 2026-12-07)
+- [x] Q2: Keep the old endpoint? (spec, 2026-12-07) → Yes, until 0.3.
+```
+
+- **Open** means `- [ ] Q<n>:`. `item_state.py` reads exactly this form; any open entry puts the item in the inbox as `waiting-on-human`.
+- **You answer** by writing the answer after `→` and ticking the box (`- [x]`). The item leaves the waiting-on-you list.
+- **An agent asks** through a script that appends an entry, and **the next `/speclane:next`** passes the answers to the phase that asked. Both arrive in plan phase 4 with the first phases that ask (diagnose and the spec drafter).
 
 ### 4.5 The spec phase for bug and chore
 

@@ -74,7 +74,9 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 - An existing v5 item runs through `/speclane:execute` and `/speclane:finalize` unchanged, and its files stay byte-identical after a reconcile (N2).
 - Reconcile prints the right phase for one fixture item per type.
 
-## Phase 3: `/speclane:next`, the inbox and questions (M) — 0.2.0, with phase 2
+## Phase 3: `/speclane:next`, the inbox and questions (L) — 0.2.0, with phase 2
+
+Split in plan review (2026-12-07): **3a** is `/speclane:next`, `scripts/item_records.py`, the inbox across worktrees and branches, the `questions.md` format and redo; its live check uses a legacy item. **3b** is `/speclane:init` accepting an existing item folder and `/speclane:finalize` committing its reports with a `phases/finalize.md` record; its live check uses a hand-made `feature` item. Both ship as 0.2.0.
 
 - New skill `skills/next/SKILL.md` (design §4.2):
   - with an item, it runs the phase, checks its output keys, runs its exit check once, and writes and commits the record through a script (N6);
