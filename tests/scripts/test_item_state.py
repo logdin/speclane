@@ -824,6 +824,67 @@ class HandApprovalRun(unittest.TestCase):
         self.assert_error(r)
 
 
+class AskTierOpen(unittest.TestCase):
+    """adr-0006-followups SPEC-003: lead.ask_tier_open leaves out accepted ask-tier ADRs unchanged since the decide commit."""
+
+    ADR = '# ADR-0009: x\n\n- **Status:** Accepted\n- **Tier:** ask\n\n## Context\n'
+
+    def write_adr(self, r, *where):
+        where = where or ('docs', 'adr')
+        os.makedirs(r.p(*where), exist_ok=True)
+        open(r.p(*where, '0009-x.md'), 'w').write(self.ADR)
+        return r.p(*where, '0009-x.md')
+
+    def item(self, commit=True, cfg=LEAD_CFG, specs=None, accepted='docs/plan.md, ADR-0009', in_item=False):
+        kw = dict(files=accepted, accepted=accepted, commit=False, cfg=cfg)
+        r = approvable_item(self, specs=specs, **kw) if specs else lead_item(self, **kw)
+        self.adr_path = self.write_adr(r, *((r.item, 'docs', 'adr') if in_item else ()))
+        if commit:
+            r.commit_all('lead item with an accepted ask-tier ADR')
+        return r
+
+    def lead(self, r):
+        return r.state()[1]['lead']
+
+    def test_accepted_unchanged_is_settled(self):
+        lead = self.lead(self.item())
+        self.assertTrue(lead['on'], lead)
+        self.assertEqual(lead['ask_tier'], ['ADR-0009'])
+        self.assertEqual(lead['ask_tier_open'], [])
+        lead = self.lead(self.item(cfg=None))
+        self.assertFalse(lead['on'])
+        self.assertEqual(lead['ask_tier_open'], [])
+        lead = self.lead(self.item(commit=False))                     # decide record not committed
+        self.assertEqual(lead['ask_tier_open'], ['ADR-0009'])
+
+    def test_changed_since_the_decide_commit(self):
+        r = self.item()
+        open(self.adr_path, 'a').write('more\n')
+        self.assertEqual(self.lead(r)['ask_tier_open'], ['ADR-0009'])   # uncommitted
+        r.commit_all('edit the ADR')
+        self.assertEqual(self.lead(r)['ask_tier_open'], ['ADR-0009'])   # committed
+
+    def test_cited_but_not_accepted(self):
+        specs = [S('SPEC-001', 'A', status='draft'), S('SPEC-002', 'A', status='draft', deps=['SPEC-001'], extra='Under ADR-0009.\n')]
+        r = self.item(specs=specs, accepted='docs/plan.md')
+        write_handoff(r, clean=('SPEC-001', 'SPEC-002'))
+        lead = self.lead(r)
+        self.assertTrue(lead['on'], lead)
+        self.assertEqual(lead['ask_tier'], ['ADR-0009'])
+        self.assertEqual(lead['ask_tier_open'], ['ADR-0009'])
+
+    def test_accepted_by_path_cited_by_id(self):
+        specs = [S('SPEC-001', 'A', status='draft'), S('SPEC-002', 'A', status='draft', deps=['SPEC-001'], extra='Under ADR-0009.\n')]
+        r = self.item(specs=specs, accepted='docs/plan.md, docs/adr/0009-x.md', in_item=True)
+        write_handoff(r, clean=('SPEC-001', 'SPEC-002'))
+        out = r.state()[1]
+        self.assertTrue(out['lead']['on'], out['lead'])
+        self.assertIn('ADR-0009', out['lead']['ask_tier'])
+        self.assertEqual(out['lead']['ask_tier_open'], [])
+        self.assertEqual((out['phase'], out['state']), ('approve', 'waiting-on-human'), out)   # still yours to approve
+        self.assertIn('cites ask-tier ADR-0009', out['why'])
+
+
 class StatusViewKeys(unittest.TestCase):
     """Plan phase 5: the status view needs titles and lanes, which reconcile now passes through."""
 

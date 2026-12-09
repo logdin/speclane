@@ -442,19 +442,45 @@ LEAD_RULES = {
 }
 
 
+def decide_sha(root, item_abs):
+    """The commit that last touched {item}/phases/decide.md, or None."""
+    code, sha = git(root, 'log', '-1', '--format=%H', '--', f'{_rel(root, item_abs)}/phases/decide.md')
+    return sha.strip() if code == 0 and sha.strip() else None
+
+
+def settled_adr(root, path, accepted_paths, sha):
+    """An ask-tier ADR you accepted (its path is an accepted_files entry's) that is unchanged since the decide commit.
+
+    `git diff --quiet <sha> -- <rel>` compares with the working tree, so committed and uncommitted edits both count."""
+    if not sha or not path:
+        return False
+    norm = os.path.normpath
+    if norm(path) not in {norm(p) for p in accepted_paths}:
+        return False
+    rel = _rel(root, path)
+    if git(root, 'cat-file', '-e', f'{sha}:{rel}')[0] != 0:
+        return False
+    return git(root, 'diff', '--quiet', sha, '--', rel)[0] == 0
+
+
 def lead_configured(cfg, typ):
     return bool(TYPES.get(typ, {}).get('leadable')) and (cfg.get('flows') or {}).get(typ, {}).get('lead') is True
 
 
 def lead_status(root, item_abs, cfg, typ, records):
-    """{'on', 'why', 'leadable', 'accepted', 'ask_tier'}. Never raises: any failure is on: false with a why."""
+    """{'on', 'why', 'leadable', 'accepted', 'ask_tier', 'ask_tier_open'}. Never raises: any failure is on: false with a why.
+
+    `ask_tier_open` is `ask_tier` without the settled ADRs (accepted and unchanged since the decide commit)."""
     leadable = list(TYPES.get(typ, {}).get('leadable') or [])
-    out = dict(on=False, why='', leadable=leadable, accepted=[], ask_tier=[])
+    out = dict(on=False, why='', leadable=leadable, accepted=[], ask_tier=[], ask_tier_open=[])
     try:
         rec = (records or {}).get('decide') or {}
         acc = resolve_entries(root, item_abs, rec.get('accepted_files'))
         out['accepted'] = [e['entry'] for e in acc[0]]
-        out['ask_tier'] = [e['entry'] for e in acc[0] if is_adr(e) and is_ask_tier(e['path'])]
+        ask = [e for e in acc[0] if is_adr(e) and is_ask_tier(e['path'])]
+        out['ask_tier'] = [e['entry'] for e in ask]
+        sha, paths = decide_sha(root, item_abs), [e['path'] for e in acc[0]]
+        out['ask_tier_open'] = [e['entry'] for e in ask if not settled_adr(root, e['path'], paths, sha)]
         if not leadable:
             out['why'] = f'{typ} has no leadable phases'
             return out
@@ -780,9 +806,15 @@ def reconcile(root, item_abs, cfg):
         files = spec_files(item_abs)
         acc, _ = resolve_entries(root, item_abs, ', '.join(lead['accepted']))
         plan = accepted_plan(acc)
+        sha, paths = decide_sha(root, item_abs), [e['path'] for e in acc]
+        lead.setdefault('ask_tier_open', [])
         for sid in sorted(specs):
             if sid in files:
-                lead['ask_tier'] += [a for a in cited_ask_tier(root, item_abs, sid, files[sid], plan) if a not in lead['ask_tier']]
+                cited = cited_ask_tier(root, item_abs, sid, files[sid], plan)
+                lead['ask_tier'] += [a for a in cited if a not in lead['ask_tier']]
+                for e in resolve_entries(root, item_abs, ', '.join(cited))[0]:
+                    if e['entry'] not in lead['ask_tier_open'] and not settled_adr(root, e['path'], paths, sha):
+                        lead['ask_tier_open'].append(e['entry'])
         changed = changed_hand_approvals(root, item_abs, specs)
         if changed:
             guard['error'] = '; '.join(f'{k} changed after you approved it: revert the edit, or set it to draft and approve it again'
