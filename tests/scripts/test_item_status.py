@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_scripts import ROOT, S, sh
+from test_scripts import ROOT, S, defer, sh
 from test_item_state import DIAG, ONE, TWO, Item, lead_item
 
 STATUS = os.path.join(ROOT, 'scripts', 'item_status.py')
@@ -154,6 +154,16 @@ class ItemMode(Base):
         page = open(self.html).read()
         self.assertIn('<td class="spec done">done</td>', page)
         self.assertIn('<td class="spec blocked">blocked</td>', page)
+
+    def test_deferred_spec_has_its_class_and_reason(self):
+        r = Item(self, [S('SPEC-001', 'A', status='done'), S('SPEC-002', 'B')], TWO)
+        defer(r, 'SPEC-002', reason='"outbox not built"')
+        code, text, _ = run(r.dir, '--html', self.html, 'fx')
+        self.assertEqual(code, 0, text)
+        self.assertIn('| B | sonnet | A | SPEC-002 | SPEC-002 title | deferred | deferred: outbox not built |', text)
+        page = open(self.html).read()
+        self.assertIn('<td class="spec deferred">deferred</td><td>deferred: outbox not built</td>', page)
+        self.assertIn('.spec.deferred{', page)
 
     def test_unknown_item_is_an_error(self):
         r = Item(self, [], [])

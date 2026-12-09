@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import unittest
 
-from test_scripts import ROOT, Repo, S, sh
+from test_scripts import ROOT, Repo, S, defer, sh
 
 ITEM_STATE = os.path.join(ROOT, 'scripts', 'item_state.py')
 
@@ -730,6 +730,62 @@ class StatusViewKeys(unittest.TestCase):
         r.no_specs()
         open(r.p(r.item, 'README.md'), 'w').write('---\n# a frontmatter comment\nstate: dropped\n---\n# Gone\n')
         self.assertEqual(r.state()[1]['title'], 'Gone')
+
+
+class Deferred(unittest.TestCase):
+    """adr-0006 SPEC-013: deferred specs in the checks, the walk and the inbox."""
+
+    def test_checks(self):
+        from importlib import util
+        spec = util.spec_from_file_location('item_state_mod', ITEM_STATE)
+        m = util.module_from_spec(spec); spec.loader.exec_module(m)
+        st = lambda *xs: {f'SPEC-{i:03d}': dict(status=x) for i, x in enumerate(xs, 1)}
+        self.assertTrue(m.CHECKS['all-approved']('legacy', st('approved', 'deferred'), {}))
+        self.assertFalse(m.CHECKS['all-approved']('legacy', st('draft', 'deferred'), {}))
+        self.assertTrue(m.CHECKS['all-done']('legacy', st('done', 'deferred'), {}))
+        self.assertFalse(m.CHECKS['all-done']('legacy', st('deferred', 'deferred'), {}))
+        self.assertFalse(m.CHECKS['all-done']('legacy', st('done', 'approved'), {}))
+        self.assertFalse(m.CHECKS['all-done']('legacy', {}, {}))
+        self.assertTrue(m.CHECKS['all-done']('legacy', st('done'), {}))
+
+    def test_flows_json_unchanged(self):
+        code = subprocess.run(['git', 'diff', '--quiet', 'main', '--', 'flows.json'], cwd=ROOT).returncode
+        if code == 128:
+            self.skipTest('no main branch here')
+        self.assertEqual(code, 0)
+
+    def test_every_spec_deferred_waits_on_you(self):
+        r = Item(self, [S('SPEC-001', 'A'), S('SPEC-002', 'A')], [('A', ['SPEC-001', 'SPEC-002'], 'default', [])])
+        defer(r, 'SPEC-001'); defer(r, 'SPEC-002')
+        code, out = r.state()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out['phase'], out['state']), ('execute', 'waiting-on-human'))
+        self.assertIn('every spec is deferred: undefer one or drop the item', out['why'])
+
+    def test_held_only_behind_deferred_waits_on_you(self):
+        r = Item(self, [S('SPEC-001', 'A', status='done'), S('SPEC-002', 'B'), S('SPEC-003', 'C', deps=['SPEC-002'])],
+                 [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', []), ('C', ['SPEC-003'], 'default', ['B'])])
+        defer(r, 'SPEC-002', reason='"outbox not built"')
+        code, out = r.state()
+        self.assertEqual((out['phase'], out['state']), ('execute', 'waiting-on-human'), out)
+        self.assertEqual(out['why'], 'SPEC-003 waits on deferred SPEC-002 (outbox not built): defer SPEC-003 too, or undefer SPEC-002')
+        self.assertEqual(out['specs']['SPEC-002']['deferred_reason'], 'outbox not built')
+
+    def test_another_runnable_spec_keeps_execute_active(self):
+        r = Item(self, [S('SPEC-001', 'A'), S('SPEC-002', 'B'), S('SPEC-003', 'C', deps=['SPEC-002'])],
+                 [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', []), ('C', ['SPEC-003'], 'default', ['B'])])
+        defer(r, 'SPEC-002')
+        code, out = r.state()
+        self.assertEqual((out['phase'], out['state']), ('execute', 'active'), out)
+
+    def test_only_deferred_left_goes_to_finalize_and_inbox(self):
+        r = Item(self, [S('SPEC-001', 'A', status='done'), S('SPEC-002', 'B')], TWO)
+        defer(r, 'SPEC-002')
+        code, out = r.state()
+        self.assertEqual((out['phase'], out['state']), ('finalize', 'active'), out)
+        code, inbox = r.state('--inbox')
+        row = next(i for i in inbox['items'] if i['item'] == 'fx')
+        self.assertEqual((row['phase'], row['state']), ('finalize', 'active'))
 
 
 class FlowsFile(unittest.TestCase):

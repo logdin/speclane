@@ -53,9 +53,12 @@ class Error(Exception):
 # Exit checks of derived phases: (type, specs, lanes) -> passed.
 CHECKS = {
     'spec-shape':   lambda typ, specs, lanes: spec_shape_problem(typ, specs, lanes) is None,
-    'all-approved': lambda typ, specs, lanes: bool(specs) and all(s['status'] in LATER for s in specs.values()),
-    # Today: every spec is done. A planned `deferred` spec status will extend this check in place (ADR-0007).
-    'all-done':     lambda typ, specs, lanes: bool(specs) and all(s['status'] == 'done' for s in specs.values()),
+    # A deferred spec is parked on purpose (plan Decision 18): past approval, and finished for execute.
+    'all-approved': lambda typ, specs, lanes: bool(specs) and all(s['status'] in LATER + ('deferred',) for s in specs.values()),
+    # Every spec done or deferred (ADR-0007 decision 3, extended in place), and at least one done: an item
+    # with nothing built never reaches finalize.
+    'all-done':     lambda typ, specs, lanes: (all(s['status'] in ('done', 'deferred') for s in specs.values())
+                                               and any(s['status'] == 'done' for s in specs.values())),
 }
 # specShape.rule: (type, specs, lanes) -> None, or what is wrong. Runs once the spec count is right.
 SHAPE_RULES = {'test-first-lanes': lambda typ, specs, lanes: test_first_lanes(typ, specs, lanes)}
@@ -732,7 +735,7 @@ def reconcile(root, item_abs, cfg):
         out.update(state='dropped', why=fm.get('dropped_reason') or '')
         return out
 
-    specs, lanes = {}, {}
+    specs, lanes, held_by = {}, {}, {}
     if os.path.isdir(os.path.join(item_abs, 'specs')):
         code, st = spec_state(root, item_abs)
         if code == 1:
@@ -740,9 +743,11 @@ def reconcile(root, item_abs, cfg):
             return out
         specs = st.get('specs') or {}
         lanes = st.get('laneTable') or {}
+        held_by = st.get('heldBy') or {}
         out['dirty'] = st.get('dirty', [])
     out['specs'] = {k: dict(status=v['status'], lane=v['lane'], converge=v.get('converge'), title=v.get('title') or '',
-                            deps=v.get('deps') or [], blocked_reason=v.get('blocked_reason')) for k, v in specs.items()}
+                            deps=v.get('deps') or [], blocked_reason=v.get('blocked_reason'),
+                            deferred_reason=v.get('deferred_reason')) for k, v in specs.items()}
     out['lanes'] = lanes
     guard = {}
     if lead['on']:
@@ -777,7 +782,7 @@ def reconcile(root, item_abs, cfg):
             attempt = int(rec['attempt']) if str(rec.get('attempt') or '').isdigit() else 1
             if rec.get('exit') == 'fail' and p['actor'] == 'agent' and attempt >= MAX_ATTEMPTS:
                 out.update(phase=ph, state='blocked', why=f'{ph} failed {attempt} times: {rec.get("why") or "see its record"}')
-                return finish(out, specs, it, guard)
+                return finish(out, specs, it, guard, held_by)
         out['phase'] = ph
         actor = (TYPES[typ].get('actors') or {}).get(ph, p['actor'])
         if lead['on'] and ph in lead['leadable'] and actor == 'human':
@@ -804,9 +809,33 @@ def reconcile(root, item_abs, cfg):
             out.update(state='waiting-on-human',
                        why=f'{", ".join(revoked)} approved by the lead without a current acceptance: '
                            'approve by hand (remove approved_by) or restore the decide record')
-        return finish(out, specs, it, guard)
+        return finish(out, specs, it, guard, held_by)
     out.update(state='done')
-    return finish(out, specs, it, guard)
+    return finish(out, specs, it, guard, held_by)
+
+
+def deferred_hold(out, specs, held_by):
+    """At the execute phase: why the item waits on you when deferred specs leave nothing runnable, else None.
+    Every spec deferred, or every unfinished spec deferred or held behind a deferred one. While another spec
+    can still run, execute stays active (it runs that spec)."""
+    if not specs or PHASES.get(out.get('phase') or '', {}).get('check') != 'all-done':
+        return None
+    if all(s['status'] == 'deferred' for s in specs.values()):
+        return 'every spec is deferred: undefer one or drop the item'
+    behind = {}
+    for d, ids in held_by.items():
+        if (specs.get(d) or {}).get('status') == 'deferred':
+            for k in ids:
+                behind.setdefault(k, []).append(d)
+    unfinished = [k for k, s in specs.items() if s['status'] not in ('done', 'deferred')]
+    if not behind or not unfinished or any(k not in behind for k in unfinished):
+        return None
+    parts = []
+    for k in sorted(behind):
+        ds = sorted(behind[k])
+        named = ', '.join(f'{d} ({specs[d].get("deferred_reason") or "no reason"})' for d in ds)
+        parts.append(f'{k} waits on deferred {named}: defer {k} too, or undefer {", ".join(ds)}')
+    return '; '.join(parts)
 
 
 def lead_row(root, item_abs, out, lead, specs, check):
@@ -827,9 +856,9 @@ def lead_row(root, item_abs, out, lead, specs, check):
         out['why'] = f'lead: run approve --lead {", ".join(sorted(reasons))}'
 
 
-def finish(out, specs, it, guard=None):
+def finish(out, specs, it, guard=None, held_by=None):
     """States that override the walk: a spec changed after your approval, a blocked spec, open questions,
-    untestable criteria."""
+    deferred specs nothing can get past, untestable criteria."""
     if out['state'] == 'done':
         return out
     if (guard or {}).get('error'):
@@ -845,6 +874,11 @@ def finish(out, specs, it, guard=None):
         return out
     if it['open_questions']:
         out.update(state='waiting-on-human', why=f'answer {", ".join(it["open_questions"])} in questions.md')
+        return out
+    deferred_wait = deferred_hold(out, specs, held_by or {})
+    if deferred_wait:
+        out.pop('actor', None)
+        out.update(state='waiting-on-human', why=deferred_wait)
         return out
     untestable = [k for k, s in specs.items() if s['status'] == 'committed' and str(s.get('converge') or '').startswith('untestable')]
     if untestable:
