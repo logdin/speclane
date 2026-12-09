@@ -1,11 +1,11 @@
 # Implementation Plan: ADR-0006 lead ownership after doc-set acceptance
 
 > **Goal**: Build ADR-0006: a recorded doc-set acceptance lets a lead session own `spec` and `approve` on opted-in item types, behind script guards, with every lead decision logged.
-> **Status**: Revision 6. You dropped `reopen --lead` (2026-12-08), so the lead edits drafts only. Revision 5 added the `deferred` spec status you approved (Decision 18, lane D). Revisions 2 and 3 were approved on 2026-12-08: revision 2 approved with `--until finalize` kept; revision 3 adds your decision that the lead can update specs (Decisions 13, 17); revision 4 closes the holes an independent review of revision 3 found (see "Review of revision 3"). Build gated on the parallel-lanes merge.
+> **Status**: Revision 7: rebased onto `main` after parallel lanes (logdin/speclane#12) and ADR-0007's `flows.json` (logdin/speclane#13). Every reference to the old `item_state.py` constants now points at `flows.json`, its loader or the check and rule registries. Revision 6: you dropped `reopen --lead` (2026-12-08), so the lead edits drafts only. Revision 5 added the `deferred` spec status you approved (Decision 18, lane D). Revisions 2 and 3 were approved on 2026-12-08: revision 2 approved with `--until finalize` kept; revision 3 adds your decision that the lead can update specs (Decisions 13, 17); revision 4 closes the holes an independent review of revision 3 found (see "Review of revision 3"). The parallel-lanes prerequisite is met; the build starts when you approve and merge this plan.
 > **Created**: 2026-12-08
-> **Base**: `origin/main` at `46d9704` (release 0.2.0). Line references below are at that commit (checked by the reviewers).
-> **Hard prerequisite**: the parallel-lanes work item (branch `claude/vigorous-raman-628493`) is merged to `main` before `/speclane:init` runs on this plan. See Execution Order and Risks.
-> **Inputs**: [ADR-0006](../../../docs/adr/0006-lead-owns-delivery-after-doc-set-acceptance.md) (Accepted 2026-12-08) · [ADR-0002](../../../docs/adr/0002-built-in-phases-configurable-flows.md) decision 3 · [ADR-0003](../../../docs/adr/0003-repo-is-the-system-of-record.md) decision 2 · [ADR-0005](../../../docs/adr/0005-board-is-a-view-and-an-answer-source.md) decision 5 · [design](../../../docs/work-item-flows/design.md) §3.2, §3.4, §3.5, §4.2, §5
+> **Base**: `origin/main` at `5e36e5a` (parallel lanes `39149a8` and ADR-0007 merged). Line references below are at that commit. Revisions 1-6 were written against `46d9704`.
+> **Prerequisites (met)**: parallel lanes merged to `main` (logdin/speclane#12, `39149a8`); ADR-0007's `flows.json` merged (logdin/speclane#13, `5e36e5a`).
+> **Inputs**: [ADR-0006](../../../docs/adr/0006-lead-owns-delivery-after-doc-set-acceptance.md) (Accepted 2026-12-08) · [ADR-0002](../../../docs/adr/0002-built-in-phases-configurable-flows.md) decision 3 · [ADR-0003](../../../docs/adr/0003-repo-is-the-system-of-record.md) decision 2 · [ADR-0005](../../../docs/adr/0005-board-is-a-view-and-an-answer-source.md) decision 5 · [ADR-0007](../../../docs/adr/0007-flows-file.md) decisions 3, 6, 7 · [design](../../../docs/work-item-flows/design.md) §3.2, §3.4, §3.5, §4.2, §5
 > **Review**: [`.claude/work/reviews/adr-0006-lead-ownership-review.md`](../reviews/adr-0006-lead-ownership-review.md); resolution at the end of this plan.
 
 ---
@@ -14,10 +14,12 @@
 
 ### Current State
 
-- **Acceptance lives in conversation.** The `decide` record carries one key, `files` (`scripts/item_state.py:43`). Nothing in the repo says you accepted a doc set, so nothing can check it.
-- **`spec` is always yours for `feature`, `refactor` and legacy.** `SPEC_BY_HUMAN` (`scripts/item_state.py:67`) makes the phase `waiting-on-human` with the hint "run /speclane:init" (`:73`, `:311-314`). `/speclane:init` sets `disable-model-invocation: true` (`skills/init/SKILL.md:5`).
-- **`approve` is always yours.** Its actor is `human` (`scripts/item_state.py:46`). No spec records who approved it.
-- **Config refuses anything but `waive` and `run`** under `flows.<type>` (`scripts/item_state.py:166-175`; error texts at `:168` and `:173`). The schema matches (`schema/speclane.schema.json:219-241`, "Only waive and run for now").
+- **The library and flows are data.** Since ADR-0007, `flows.json` at the plugin root holds every phase row and type entry. `item_state.py` loads it with `load_flows` (`scripts/item_state.py:70`, loaded at `:167`) and exposes `PHASES`, `ORDER`, `FLOWS`, `TYPES` and `INTERNAL` (`:172-177`). Behaviour lives in three name registries: `CHECKS` (`:51-56`), `SHAPE_RULES` (`:58`) and `TYPE_RULES` (`:60`). `LATER`, the spec statuses past approval, stays in Python (`:40`).
+- **Acceptance lives in conversation.** The `decide` row's `keys` are `["files"]` (`flows.json`, phase `decide`). Nothing in the repo says you accepted a doc set, so nothing can check it.
+- **`spec` is yours for `feature`, `refactor` and legacy.** Each of those type entries has `"actors": {"spec": "human"}` in `flows.json`. Reconcile applies it at `scripts/item_state.py:408` and shows the spec row's `hint`, "run /speclane:init {slug}" (`:411`). `/speclane:init` sets `disable-model-invocation: true` (`skills/init/SKILL.md:5`).
+- **`approve` is always yours.** The `approve` row's actor is `human` in `flows.json`. No spec records who approved it.
+- **`leadable` is in the data, unread.** `flows.json` gives `feature` `"leadable": ["review", "spec", "approve"]` and `refactor` `"leadable": ["spec"]`. The loader checks that these name phases of the type's flow; no code reads them yet (ADR-0007 decision 7).
+- **Config refuses anything but `waive` and `run`** under `flows.<type>` (`load_config`, `scripts/item_state.py:246`; error texts at `:263` and `:268`). The schema matches (`schema/speclane.schema.json:43-60` `$defs.flow`, `:234-255` `flows`, "Only waive and run for now"). `tests/static_test.py` checks that the schema's `flows` properties equal the non-internal types in `flows.json` (ADR-0007 decision 5).
 - **`/speclane:next` hands every human phase back** (`skills/next/SKILL.md:90`). It may not write item files (`:19`, `:98`) and has no `Write`, `Edit` or `Agent` tool (`:6-11`). It loops only under `run: until-waiting` (`:96`).
 - **`decide` and `review` are not built** (`skills/next/SKILL.md:94`); plan phase 6 brings them. A human `decide` record can be written by hand with `item_records.py write <item> decide --by human files=…` (`scripts/item_records.py:113-145`), the path ADR-0006 names. A `review` record can be written the same way.
 - **Board answers are not imported yet.** ADR-0005 decision 5 fixes the `source: board` continuation line; no code writes it.
@@ -53,7 +55,7 @@ On a project that sets `flows.feature.lead: true` (or `flows.refactor.lead: true
 
 **Context**: ADR-0006 decision 1 adds `accepted_by: human` and `accepted_files` to `decide`, and says non-opted projects see no change.
 **Decision**: Optional output keys. `item_records.py write` refuses, with nothing written: `accepted_by` with any value but `human`; `accepted_by` without `--by human`; either key on a `--fail` record; `accepted_by` without a non-empty `accepted_files` (or the reverse); either key on any phase but `decide`; an `accepted_files` or `files` entry that doesn't resolve (Decision 3); an accepted ADR whose `Status` line isn't `Accepted` (design §3.2 row 4's exit check).
-**Rationale**: Required keys (`LIBRARY` row) would change the decide record for every project. `--by human` keeps `checked_by` and `accepted_by` coherent; it's still a convention, backed by the commit (ADR-0006 decision 4).
+**Rationale**: Required keys (adding them to the `decide` row's `keys` in `flows.json`) would change the decide record for every project. `--by human` keeps `checked_by` and `accepted_by` coherent; it's still a convention, backed by the commit (ADR-0006 decision 4).
 
 ### Decision 3: `files` / `accepted_files` format and resolution
 
@@ -70,20 +72,27 @@ On a project that sets `flows.feature.lead: true` (or `flows.refactor.lead: true
 
 **Context**: Reconcile, `lead-check` and `approve --lead` must agree. Revision 1 shared item-level qualification but left the per-spec checks unnamed, so reconcile could report `approve` active while `approve --lead` refused.
 **Decision**:
-- `lead_status(root, item_abs, cfg, typ, records) -> {on, why, accepted, ask_tier}`. Checks in order: the type's flow has `decide`; `flows.<type>.lead` is `true`; a feature's `review` is not waived (Decision 1); a `decide` record with `exit: pass`; `accepted_by: human`; full acceptance (Decision 4); every entry resolves. `ask_tier` lists the ask-tier ADRs among accepted entries and ADRs that specs cite (Decision 7). **Never raises**: any failure is `on: false` with a `why`.
+- `lead_status(root, item_abs, cfg, typ, records) -> {on, why, leadable, accepted, ask_tier}`. Checks in order:
+  - the type's `leadable` in `flows.json` is non-empty (the plugin says what may be led, ADR-0007 decision 7);
+  - the project's `flows.<type>.lead` is `true` (the project says whether it is);
+  - every rule in a new registry, `LEAD_RULES`, next to `CHECKS`, passes. ADR-0007 decision 7 keeps `accepted_by: human` a registered rule in code, not a field in `flows.json`. The registered rules are `decide-accepted-by-human` (a `decide` record with `exit: pass` and `accepted_by: human`), `full-acceptance` (Decision 4, every entry resolving), `review-recorded` (Decision 1: when `review` is leadable, it isn't waived) and `readme-pinned` (Decision 17: README `type` and `waivers` unchanged since the decide commit). Adding a rule is a plugin change with tests, as ADR-0002 requires.
+
+  `leadable` in the output is the type's list. `ask_tier` lists the ask-tier ADRs among accepted entries and ADRs that specs cite (Decision 7). **Never raises**: any failure is `on: false` with a `why`.
 - `lead_approvable(root, item_abs, lead, specs) -> {spec_id: reason | None}`, for draft specs. Checks: status `draft`; trace (Decision 8); hand-off check (Decision 9); not under an ask-tier ADR.
 - `reconcile()` adds `lead` to its output and uses both. `lead-check` prints `lead_status()`; `approve --lead` refuses on any non-`None` reason from `lead_approvable()`.
 
 ### Decision 6: What `item_state.py` reports
 
 **Decision**:
-- **Lead on, `spec`** (feature, refactor): `state: active`, `actor: lead`, `why: "lead: run lead-check, then init --lead"`.
-- **Lead on, `approve`** (feature): `active`, `actor: lead`, when every draft is approvable; otherwise `waiting-on-human`, `why` naming each spec and its reason ("approve by hand: SPEC-003 (cites ask-tier ADR-0009)").
-- **Refactor `approve`**: always `waiting-on-human` (ADR-0006 decision 2).
+- **The actor comes from data.** At `scripts/item_state.py:408` the actor is `TYPES[typ].actors[ph]`, else the phase row's actor. With `lead.on` and `ph` in `leadable`, it becomes `lead`. No type is named in code: feature and refactor differ only by their `leadable` lists.
+- **Lead on, `spec`** (in `leadable` for feature and refactor): `state: active`, `actor: lead`, `why: "lead: run lead-check, then init --lead"`.
+- **Lead on, `approve`** (in `leadable` for feature only): `active`, `actor: lead`, when every draft is approvable. Otherwise `waiting-on-human`, with `why` naming each spec and its reason ("approve by hand: SPEC-003 (cites ask-tier ADR-0009)").
+- **`approve` not leadable** (refactor): `waiting-on-human` as today, because `approve` isn't in refactor's `leadable` (ADR-0006 decision 2).
+- **`review`** is in feature's `leadable`, but the lead's resolution of review blockers (ADR-0006 row 5) waits for plan phase 6, which builds the review phase (Decision 1). Until then `review` is never lead-owned.
 - **Lead configured but off**: the human hint names why. `decide`: "write the decide record: `item_records.py write {item} decide --by human files=… accepted_by=human accepted_files=…`". `spec`: "lead mode off ({why}): run /speclane:init {slug}".
 - **Acceptance revoked:** with lead off, a spec still at `status: approved` with `approved_by: lead` holds `approve` at `waiting-on-human`: "approved by the lead without a current acceptance: approve by hand (remove approved_by) or restore the decide record". Specs past `approved` (committed, done) are not reopened.
 - **Output shape**: every item gains `lead` (`{on: false, why: "not opted in"}` when off) and `board_answers` (SPEC-010); lead-owned phases add `actor`. No other key or value changes for items with lead off and no `approved_by: lead` spec.
-**Rationale**: `/speclane:next` dispatches on `state` (`skills/next/SKILL.md:85-94`), so the lead path needs `active`. The inbox and `/speclane:status` then show it as ready to run, not as waiting on you.
+**Rationale**: `flows.json` already says which phases each type may lead, so this plan adds no new shape to it (ADR-0007 decision 7). `/speclane:next` dispatches on `state` (`skills/next/SKILL.md:85-94`), so the lead path needs `active`. The inbox and `/speclane:status` then show it as ready to run, not as waiting on you.
 
 ### Decision 7: Ask-tier detection
 
@@ -108,7 +117,7 @@ On a project that sets `flows.feature.lead: true` (or `flows.refactor.lead: true
 
 ### Decision 10: `approve --lead` is a guarded, all-or-nothing writer
 
-**Decision**: `item_records.py approve --lead <item> <spec>...` refuses (exit 1, `errors[]`, no file changed) unless: `lead_status().on`; type `feature` (refactor: "approvals stay yours for refactor"); reconcile reports `phase: approve`, `state: active`; `st.elsewhere()` is `None` (as every existing writer checks, `scripts/item_records.py:178-181`, `:251`, `:266-268`); the branch is not under `speclane/` (parallel lanes' lane branches); and `lead_approvable()` gives `None` for every named spec. A bare `approve` without `--lead` is refused ("you approve by hand").
+**Decision**: `item_records.py approve --lead <item> <spec>...` refuses (exit 1, `errors[]`, no file changed) unless: `lead_status().on`; `approve` is in the type's `leadable` (refactor: "approve isn't leadable for refactor: approvals stay yours"); reconcile reports `phase: approve`, `state: active`; `st.elsewhere()` is `None` (as every existing writer checks, `scripts/item_records.py:178-181`, `:251`, `:266-268`); the branch is not under `speclane/` (parallel lanes' lane branches); and `lead_approvable()` gives `None` for every named spec. A bare `approve` without `--lead` is refused ("you approve by hand").
 Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `status: draft` becomes `status: approved`, and `approved_by: lead` is inserted after the `status:` line; every other line is kept byte for byte. The commit holds the approved specs, `README.md`, `context/PLAN.md` and `reports/handoff-check.md` (init leaves them uncommitted today). Message: `chore(items): <slug> approve (lead) SPEC-001, SPEC-002`.
 `main()` (`scripts/item_records.py:305-311`) is restructured so a subcommand can take flags before the item; the module docstring's Usage lists every command.
 
@@ -117,7 +126,7 @@ Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `sta
 **Context**: `/speclane:next` writes item files only through scripts (`skills/next/SKILL.md:19`). ADR-0006 decision 6 asks for a dated log; decision 5 row 3 says the lead writes a Proposed ADR and "only that phase waits".
 **Decision**: `item_records.py decision <item> --tier fits|extends|ask --adr ADR-NNNN|none --text TEXT`:
 - `fits` / `extends` append one line to `{item}/decisions.md` and commit it alone: `- 2026-12-08 · extends · ADR-0006 · [review] <text>`. `extends` and `--adr none` add `[review]`.
-- `ask` requires `--adr` to name a file the lead just wrote with `Status: Proposed`. It appends the entry with `[yours]`, appends an open question to `questions.md` ("Q7: accept or reject Proposed ADR-0009 (<text>) (decision, <date>)"), and commits the three files together. `finish()` already turns the open question into `waiting-on-human` (`scripts/item_state.py:335-337`), so only that item's current phase waits.
+- `ask` requires `--adr` to name a file the lead just wrote with `Status: Proposed`. It appends the entry with `[yours]`, appends an open question to `questions.md` ("Q7: accept or reject Proposed ADR-0009 (<text>) (decision, <date>)"), and commits the three files together. `finish()` already turns the open question into `waiting-on-human` (`scripts/item_state.py:432-433`), so only that item's current phase waits.
 - `--adr` must resolve (Decision 3), except `none`. The text is made one line as ADR-0005 decision 5 sanitises answers, and a leading `- [` is escaped.
 - Refused on a `speclane/` branch and when `st.elsewhere()` is set (same reason as Decision 10).
 - `item_records.py decisions <item>` prints a `### Decisions made` list (or `- none`) for PR bodies.
@@ -157,13 +166,17 @@ Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `sta
 - The loop never pushes, opens a PR, merges, or rewrites history (ADR-0006 decision 7, ADR-0004).
 **Rationale**: When the ADR-0005 importer lands it runs inside step a/b of a pass; checking before c is what "before any phase acts on it" needs. Stop 3 reads the file marker ADR-0005 fixes, so it holds whatever code writes it.
 
-### Decision 15: Config: `lead` only for types with `decide`
+### Decision 15: Config: `lead` only for types with a `leadable` list
 
-**Decision**: `flows.feature.lead` and `flows.refactor.lead` accept `true`/`false` (default `false`). `lead` on `bug`, `chore` or `spike` is a pre-flight error ("flows.bug.lead: only feature and refactor have a decide phase"); a non-boolean is an error. Error texts at `scripts/item_state.py:168` and `:173` name `waive, run and lead`. The schema adds `$defs.flowLead`, a full copy of `flow` plus `lead: boolean` (`tests/check_examples.py`'s validator has no `allOf`), used by `feature` and `refactor`.
+**Decision**:
+- **Allowed:** `flows.<type>.lead` accepts `true` or `false` (default `false`), for any type whose `flows.json` entry has a non-empty `leadable`. Today that is `feature` and `refactor`.
+- **Errors:** `lead` on a type without `leadable` is a pre-flight error ("flows.bug.lead: bug has no leadable phases (flows.json)"), and so is a non-boolean. `load_config`'s error texts at `scripts/item_state.py:263` and `:268` name `waive, run and lead`. `flows.json` itself doesn't change (ADR-0007 decision 6: a project still can't edit it).
+- **Schema:** it adds `$defs.flowLead`, a full copy of `$defs.flow` (`schema/speclane.schema.json:43-60`) plus `lead: boolean` (`tests/check_examples.py`'s validator has no `allOf`). `flowLead` is used by the types that have `leadable`.
+- **Static test:** a new test, next to `test_schema_flows_match_flows_json`, checks that the types using `flowLead` are exactly the types with `leadable` in `flows.json`. This way the schema can't drift from the data.
 
 ### Decision 16: Inbox copies can resolve repo ADRs
 
-**Context**: For a branch no worktree holds, `checkout_for_reading()` (`scripts/item_state.py:431-448`) puts only `.claude/` and `{workDir}/` on disk, so `{root}/docs/adr/` is missing and lead state would differ by branch.
+**Context**: For a branch no worktree holds, `checkout_for_reading()` (`scripts/item_state.py:532-550`, keep list at `:545`) puts only `.claude/` and `{workDir}/` on disk, so `{root}/docs/adr/` is missing and lead state would differ by branch.
 **Decision**: The keep list gains `docs/adr/`. The docstring (`:4-9`) and the function's comment say so. `lead_status()` never raises (Decision 5), so a missing ADR still gives `on: false`, not `state: error`.
 
 ### Decision 17: The lead can update specs (your decision, 2026-12-08; tightened in revision 4)
@@ -182,7 +195,7 @@ Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `sta
 
 ### Decision 18: A `deferred` spec status, set only by you (revision 5; you approved it 2026-12-08)
 
-**Context**: Parallel lanes' finalize stopped at its done gate, because SPEC-009 is deliberately left as a draft until the outbox exists, and finalize had to be scoped by hand. Finalize's gate passes only when every spec is `done` (`skills/finalize/SKILL.md:95-100`, exit 1 at `:129`). `item_state.py` passes `execute` only when every spec is `done` (`scripts/item_state.py:253-254`). `--until finalize` would hit the same wall. This decision is independent of lead mode and applies to every item.
+**Context**: Parallel lanes' finalize stopped at its done gate, because SPEC-009 is deliberately left as a draft until the outbox exists, and finalize had to be scoped by hand. Finalize's gate passes only when every spec is `done` (`skills/finalize/SKILL.md:95-100`, exit 1 at `:129`). `item_state.py` passes `execute` through the registered `all-done` check, which today means every spec is `done` (`scripts/item_state.py:55`). `--until finalize` would hit the same wall. This decision is independent of lead mode and applies to every item.
 **Options Considered**:
 1. **A new status, `deferred`, set only by a script you run** - explicit, recorded in git, visible in every view; costs one status in execute's state script and the readers.
 2. **Let finalize take a spec list or an `--except`** - no new state, but the exception lives only in one run, so `/speclane:next` and `--until` still see the item stuck at `execute`.
@@ -190,23 +203,23 @@ Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `sta
 **Decision**: Option 1.
 - **Setting it:** `item_records.py defer <item> <SPEC-NNN> --reason TEXT` sets `status: deferred` and adds `deferred_reason: "<text>"` after the `status:` line. It updates the spec's README `## Specifications` row, and commits both files: `chore(items): <slug> defer SPEC-NNN`. The reason is required and made one line, as ADR-0005 decision 5 sanitises answers.
 - **Which specs:** only a spec at `draft` or `approved`, with no commit on any local or remote branch whose exact `Spec` trailer is `<item>/SPEC-NNN` (`git log --branches --remotes --format=%H%x09%(trailers:key=Spec,valueonly)`, the match execute uses; `--all` would include the shared `refs/stash`), no lane branch `speclane/<item>/*`, and `elsewhere` unset. A spec whose code landed can't be deferred: the code is the record.
-- **Which types:** `feature`, `refactor` and legacy items. `bug` is refused, because its two specs are the fails-before/passes-after pair (ADR-0004). `chore` is refused, because its one spec is the whole item.
+- **Which types:** any type whose `flows.json` entry has no `specShape`: today `feature`, `refactor` and legacy. A type with a fixed spec shape is refused. `bug` (`count: 2`, `test-first-lanes`) is refused because its two specs are the fails-before/passes-after pair (ADR-0004), and `chore` (`count: 1`) because its one spec is the whole item. The rule reads the data, so a new type with a shape is covered without a code change.
 - **Clearing it:** `item_records.py undefer <item> <SPEC-NNN>` sets `status: draft`, removes `deferred_reason`, updates the README row and commits. It refuses once the item has a finalize `pass` record: start a new item for the deferred work, or `--redo finalize` first.
 - **`approved_by` doesn't survive:** `defer` removes any `approved_by` line, so an undeferred draft carries no stale lead approval. A draft needs approval again (yours, or the lead's under Decision 10 when the spec traces).
 - **Only you:** like `accepted_by: human`, this is a convention backed by the commit (ADR-0006 decision 4). The state script's pre-flight checks it: a `deferred` spec is an error unless it has a `deferred_reason`, its file matches HEAD, and the last commit that changed its `status:` line (`git log -1 -G'^status:' -- <spec>`) has the subject `chore(items): <slug> defer SPEC-NNN`. A hand-written `status: deferred`, from the lead or anyone, fails pre-flight. `defer` and `undefer` require `--by human`. Init, `/speclane:next` and the lead path never run them (an exact sentence in each skill, static-tested). `approve --lead` refuses a deferred spec because it isn't `draft`. Decision 17's lead edits cover drafts only, so a deferred spec is outside them.
 - **Execute (state script):**
-  - `deferred` joins `STATUSES`.
+  - `deferred` joins `STATUSES` (`skills/execute/SKILL.md:60`).
   - A deferred spec is never sent to the workflow.
   - It holds its dependents and later lane-mates, as a draft does. The output gains `heldBy: {SPEC-NNN: [deferred or blocked ids behind it]}`, so the summary names the deferred spec: "held behind deferred SPEC-009 (outbox not built)".
-  - A trailer commit on a deferred spec leaves it `deferred` and adds a `changes` note, as a draft does today (`skills/execute/SKILL.md:142`). The reconcile branch at `:143-148` skips `deferred`, so `--write` never records its commits.
-  - `done_lane` (`:179`) counts `deferred` as finished, so a lane after a lane that ends in a deferred spec still runs its unheld specs. Dependents of the deferred spec stay held through `held()`.
-  - The §3 dirty-tree guard (`:173-174`) skips `deferred`, as it skips `draft` and `done`.
-  - Parallel lanes' unreachable-commit block, which moves statuses back to `approved`, excludes `deferred`, as it excludes draft and blocked.
-  - `deferred_reason` goes into the script's `specs` output (`:166-168`) and `item_state.reconcile`'s spec fields (`scripts/item_state.py:288-289`), so the views can show it.
+  - A trailer commit on a deferred spec leaves it `deferred` and adds a `changes` note, as a draft does today (`skills/execute/SKILL.md:157`). The reconcile branch at `:158-163` skips `deferred`, so `--write` never records its commits.
+  - `done_lane` (`:224`) counts `deferred` as finished, so a lane after a lane that ends in a deferred spec still runs its unheld specs. Dependents of the deferred spec stay held through `held()`.
+  - The §3 dirty-tree guard (`:208`) and its lane-worktree variant (`:219`) skip `deferred`, as they skip `draft` and `done`. `holding` (`:186`) gains `deferred`.
+  - The unreachable-commit block that parallel lanes added (`:168-176`) moves statuses back to `approved`. It excludes `deferred` at `:175`, as it excludes draft and blocked.
+  - `deferred_reason` goes into the script's `specs` output (`:202-204`) and `item_state.reconcile`'s spec fields (`scripts/item_state.py:384-385`), so the views can show it.
   - The §4 print line and the §7 summary say "held behind a blocked, draft or deferred spec".
 - **Item state:**
-  - `approve` passes when every spec is approved, later, or `deferred`.
-  - `execute` passes when every spec is `done` or `deferred` and at least one is `done`. Every spec deferred: `waiting-on-human`, "every spec is deferred: undefer one or drop the item".
+  - The registered `all-approved` check (`scripts/item_state.py:53`) passes when every spec is in `LATER` or `deferred`.
+  - The `all-done` check (`:55`) is extended in place, as ADR-0007 decision 3 foresees: it passes when every spec is `done` or `deferred` and at least one is `done`. Its name and `flows.json` don't change. Every spec deferred: `waiting-on-human`, "every spec is deferred: undefer one or drop the item".
   - A spec held only behind deferred specs gives `waiting-on-human`, `why` naming each deferred spec, its reason and the two ways out ("SPEC-010 waits on deferred SPEC-009 (outbox not built): defer SPEC-010 too, or undefer SPEC-009"), so the inbox shows it.
   - An item whose only unfinished specs are deferred moves on to `finalize`, so the inbox doesn't count deferred specs as waiting on you.
 - **Finalize:**
@@ -231,7 +244,7 @@ Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `sta
 
 ```
 scripts/
-├── item_state.py      lead in load_config; resolve_entries(); lead_status(); lead_approvable(); reconcile() emits lead,
+├── item_state.py      lead in load_config; LEAD_RULES registry; all-approved/all-done accept deferred; resolve_entries(); lead_status(); lead_approvable(); reconcile() emits lead,
 │                      actor, board_answers; hints; checkout_for_reading keeps docs/adr/
 └── item_records.py    write validates accepted_*; lead-check; approve --lead; handoff-record; decision; decisions; main() dispatch
 skills/
@@ -265,7 +278,8 @@ def is_ask_tier(adr_path: str) -> bool
 def accepted_plan(resolved: list[dict]) -> str | None      # the one file with '## Specification Breakdown'
 def plan_rows(plan_path: str) -> dict[str, str]            # {'SPEC-001': 'Title', ...}
 def handoff(item_abs: str) -> dict                         # {'unparsed': bool, 'clean': set, 'blockers': set, 'checked': {id: hash}}
-def lead_status(root, item_abs, cfg, typ, records) -> dict # {'on', 'why', 'accepted', 'ask_tier'}; never raises
+LEAD_RULES: dict[str, Callable]                          # 'decide-accepted-by-human', 'full-acceptance', 'review-recorded', 'readme-pinned'
+def lead_status(root, item_abs, cfg, typ, records) -> dict # {'on', 'why', 'leadable', 'accepted', 'ask_tier'}; reads TYPES[typ]['leadable']; never raises
 def lead_approvable(root, item_abs, lead, specs) -> dict   # {spec_id: reason | None}
 # reconcile() output gains: lead, board_answers ['Q3', ...]; lead-owned phases add actor: 'lead'
 
@@ -319,11 +333,11 @@ approved_by: lead
 
 ### Scope and acceptance criteria (what each spec's tests check)
 
-- **SPEC-001 Config flows lead setting** — `scripts/item_state.py` (`load_config`), `schema/speclane.schema.json`, `docs/config.md`, tests.
+- **SPEC-001 Config flows lead setting** — `scripts/item_state.py` (`load_config`), `schema/speclane.schema.json`, `docs/config.md`, tests (`test_item_state.py`, `tests/static_test.py`). Smaller since ADR-0007: which types may set `lead` comes from `leadable`, so nothing in it names a type.
   - `{"flows": {"feature": {"lead": true}}}` and `{"refactor": {"lead": false}}` load; `item_state.py` exits 0.
-  - `flows.bug.lead: true` exits 1 with `flows.bug.lead: only feature and refactor have a decide phase`; `flows.feature.lead: "yes"` exits 1 naming `must be true or false`.
+  - `flows.bug.lead: true` exits 1 with `flows.bug.lead: bug has no leadable phases (flows.json)`; `flows.feature.lead: "yes"` exits 1 naming `must be true or false`.
   - `flows.feature.foo` exits 1 with an error naming `waive, run and lead`.
-  - `tests/check_examples.check()` run on an inline config accepts `lead` under `feature`/`refactor` and rejects it under `bug`.
+  - `tests/check_examples.check()` run on an inline config accepts `lead` under `feature`/`refactor` and rejects it under `bug`. A static test checks that the schema types using `flowLead` equal the `flows.json` types with `leadable`.
   - `docs/config.md` documents `lead` in the `flows` table with the ADR-0006 link; `git grep -n "Only waive and run" schema docs` prints nothing.
   - `tests/run.sh` passes.
 - **SPEC-002 Decide acceptance keys** — `scripts/item_state.py` (`resolve_entries`, `is_ask_tier`), `scripts/item_records.py` (`write`), tests.
@@ -333,15 +347,16 @@ approved_by: lead
   - `is_ask_tier` is true for a header line `- **Tier:** ask`, false when the line sits below the first `## `.
   - A decide record with only `files` still passes.
   - `tests/run.sh` passes.
-- **SPEC-003 Lead status and spec phase** — `scripts/item_state.py` (`lead_status`, `accepted_plan`, reconcile `spec` row, hints, `checkout_for_reading` keep list), tests.
-  - Lead on: a feature item (review recorded, no specs) reports `phase: spec`, `state: active`, `actor: lead`, `lead.on: true`; a refactor item likewise.
+- **SPEC-003 Lead status and spec phase** — `scripts/item_state.py` (`LEAD_RULES`, `lead_status`, `accepted_plan`, the actor line at `:408`, hints, `checkout_for_reading` keep list), tests. Smaller since ADR-0007: lead ownership is one line on the existing data-driven actor lookup, with no per-type branch.
+  - Lead on: a feature item (review recorded, no specs) reports `phase: spec`, `state: active`, `actor: lead`, `lead.on: true`, `lead.leadable` equal to `flows.json`'s list; a refactor item likewise.
+  - `LEAD_RULES` names `decide-accepted-by-human`, `full-acceptance`, `review-recorded` and `readme-pinned`. `lead_status` runs every one, and a test with an extra registered rule shows it runs too.
   - `lead.on` is false, with a `why` naming the missing piece, for: no config; `lead: false`; feature with `review` waived in config, and in README; no decide record; `exit: fail`; no `accepted_by`; `files` entry not accepted; unresolved entry; no single accepted plan. bug/chore/spike/legacy: `lead.on: false`. `lead_status` raises for none of these.
   - Lead configured but off: `decide`'s `why` contains `accepted_by=human`; `spec`'s `why` contains `lead mode off`.
   - `--inbox` reports the same `lead.on` for an item on a branch no worktree holds as in its worktree, with an `ADR-NNNN` entry resolved from the root `docs/adr/`.
   - Existing `test_item_state.py` and `test_item_status.py` cases pass unchanged; a new `test_item_status.py` case renders an item carrying `lead`.
   - `tests/run.sh` passes.
 - **SPEC-004 Lead approvable specs** — `scripts/item_state.py` (`plan_rows`, `handoff`, `lead_approvable`, reconcile `approve` row, revocation), tests.
-  - Drafts whose id and title match the accepted plan, listed on `**Clean**:` with matching `**Checked**` hashes, citing no ask-tier ADR: feature `approve` is `active`, `actor: lead`; refactor `approve` is `waiting-on-human`.
+  - Drafts whose id and title match the accepted plan, listed on `**Clean**:` with matching `**Checked**` hashes, citing no ask-tier ADR: feature `approve` is `active`, `actor: lead`. Refactor `approve` is `waiting-on-human`, because `approve` isn't in its `leadable`.
   - Each of these makes `approve` `waiting-on-human` with the spec id and reason in `why`: id not in the plan table; title differs; report missing; `## Unparsed output`; spec in Blockers; hash differs (spec edited after the check); spec cites an ask-tier ADR.
   - Warnings-only and Notes-only specs are approvable.
   - A spec whose committed history cited ask-tier `ADR-0009` stays under it after the citation is edited out; so does one whose plan row cites it.
@@ -351,7 +366,7 @@ approved_by: lead
 - **SPEC-005 Lead-check and approve --lead commands** — `scripts/item_records.py` (`main` dispatch, docstring, `lead-check`, `approve --lead`), tests.
   - `lead-check` exits 0 with `lead_status()` on a qualifying item and 1 with the same `why` for each SPEC-003 failure case.
   - `approve --lead <item> SPEC-001 SPEC-002` sets `status: approved` and `approved_by: lead`, keeps every other frontmatter line byte for byte, and makes one commit containing only the two specs, `README.md`, `context/PLAN.md` and `reports/handoff-check.md`.
-  - Each refusal exits 1, names its reason, and changes no file: refactor; lead off; item not at `approve`/`active`; `elsewhere` set; on a `speclane/x/A` branch; any `lead_approvable` reason; unknown spec id; bare `approve` without `--lead`. One refused spec among several refuses the call.
+  - Each refusal exits 1, names its reason, and changes no file: `approve` not leadable (refactor); lead off; item not at `approve`/`active`; `elsewhere` set; on a `speclane/x/A` branch; any `lead_approvable` reason; unknown spec id; bare `approve` without `--lead`. One refused spec among several refuses the call.
   - A commit rejected by a hook leaves every spec as it was, and a retry after fixing the hook succeeds.
   - After `approve --lead`, execute's state script with `--write` keeps `approved_by: lead` (regression for parallel lanes' SPEC-003 promise).
   - `git grep -n "approved_by: lead" -- scripts` matches only `item_records.py`. `tests/run.sh` passes.
@@ -393,15 +408,15 @@ approved_by: lead
   - `README.md` lists lead mode; `CHANGELOG.md` `## Unreleased` names every new command and key.
   - `tests/run.sh` passes.
 
-- **SPEC-012 Deferred status in execute's state script** — `skills/execute/SKILL.md` (state script, States table, §4 print line, §7 summary), tests in `tests/scripts/test_scripts.py`.
+- **SPEC-012 Deferred status in execute's state script** — `skills/execute/SKILL.md` (state script `:54-273`: `STATUSES`, reconcile, the unreachable-commit block, `holding`, both dirty guards, `done_lane`; the States table; the §4 print line `:305`; the §7 summary), tests in `tests/scripts/test_scripts.py`.
   - A `deferred` spec with a `deferred_reason`, clean against HEAD, whose last `status:` change is a `chore(items): <slug> defer SPEC-NNN` commit, passes pre-flight. It is never in the workflow input. Its dependents and later lane-mates are in `held`, and `heldBy` names it.
   - Pre-flight exits 1 for a `deferred` spec without `deferred_reason`, with uncommitted changes, or whose `status:` line was last changed by any other commit (a hand edit).
   - A trailer commit on a deferred spec leaves it `deferred` with a `changes` note, and `--write` doesn't record the commits.
   - A lane after a lane ending in a deferred spec gets its unheld specs in the input, not in `wouldSkip`.
   - Uncommitted edits in a deferred spec's `## Files` don't trip the dirty-tree guard. The `specs` output carries `deferred_reason`.
   - Existing execute harness and `test_scripts.py` cases pass unchanged; `tests/run.sh` passes.
-- **SPEC-013 Deferred status in item state and views** — `scripts/item_state.py`, `scripts/item_status.py`, tests.
-  - `approve` passes with approved plus deferred specs. `execute` passes with done plus deferred specs and at least one done. All deferred gives `waiting-on-human`, "every spec is deferred".
+- **SPEC-013 Deferred status in item state and views** — `scripts/item_state.py` (`all-approved` and `all-done` in `CHECKS`, `finish()`), `scripts/item_status.py` (`SPEC_CLASS`), tests. Smaller since ADR-0007: the phase checks are two registered functions, extended in place.
+  - `all-approved` passes with approved plus deferred specs. `all-done` passes with done plus deferred specs and at least one done. `flows.json` is byte-identical before and after (static test). All deferred gives `waiting-on-human`, "every spec is deferred".
   - A spec held only behind a deferred one gives `waiting-on-human`, naming the deferred spec, its reason and both ways out.
   - An item whose unfinished specs are all deferred reports `phase: finalize`, `state: active`, so `--inbox` shows it as ready to run.
   - `item_status.py` renders `deferred` with its own class and shows `deferred_reason`.
@@ -409,7 +424,7 @@ approved_by: lead
 - **SPEC-014 Defer and undefer commands** — `scripts/item_records.py` (`defer`, `undefer`, docstring), tests.
   - `defer <item> SPEC-009 --by human --reason "outbox not built"` on a draft (and on an approved spec) sets `status: deferred`, adds `deferred_reason`, removes any `approved_by`, keeps every other frontmatter line byte for byte, updates the README row, and commits those two files only.
   - `undefer <item> SPEC-009 --by human` sets `status: draft`, removes `deferred_reason`, updates the README row, and commits.
-  - `defer` refusals (exit 1, reason named, no file changed): no `--reason` or an empty one; no `--by human`; status `committed`, `done`, `blocked`, `skipped` or already `deferred`; an exact `Spec: <item>/SPEC-009` trailer on any local or remote branch (a mention in a commit body doesn't count); a `speclane/<item>/*` branch; `elsewhere` set; a `bug` or `chore` item; unknown id.
+  - `defer` refusals (exit 1, reason named, no file changed): no `--reason` or an empty one; no `--by human`; status `committed`, `done`, `blocked`, `skipped` or already `deferred`; an exact `Spec: <item>/SPEC-009` trailer on any local or remote branch (a mention in a commit body doesn't count); a `speclane/<item>/*` branch; `elsewhere` set; a type with `specShape` in `flows.json` (`bug`, `chore`); unknown id.
   - `undefer` refuses a spec that isn't `deferred`, and refuses after a finalize `pass` record. A reason containing `\n` or U+2028 is stored on one line.
   - After `defer`, `approve --lead` refuses the spec.
   - `tests/run.sh` passes.
@@ -447,8 +462,8 @@ approved_by: lead
 ## Execution Order
 
 ```
-Prerequisite: parallel-lanes merged to main (claude/vigorous-raman-628493)
-   │  bring this branch up to main; re-check line refs; then /speclane:init
+Prerequisites met: parallel lanes (#12) and flows.json (#13) on main at 5e36e5a
+   │  you approve and merge this plan; then /speclane:init
    ▼
 Lane A: SPEC-001 → 002 → 003 → 004 → 005 → 006 → 007
    ▼
@@ -459,8 +474,8 @@ Lane C: SPEC-011
 Lane D: SPEC-012 → 013 → 014 → 015 → 016
 ```
 
-1. **Hard prerequisite: parallel lanes is merged to `main`.** It changes `skills/init/SKILL.md`, `scripts/item_state.py`, `schema/speclane.schema.json`, `docs/config.md`, `docs/runbook.md`, `README.md`, `CHANGELOG.md`, `tests/static_test.py` and `tests/check_examples.py`, all of which this plan edits. Do not run `/speclane:init` on this plan before it merges.
-2. After the merge, bring this plan's branch up to `main`, re-check every line reference here against the merged files (parallel lanes changes `scan()`, adds lane-helper heredocs to `skills/execute/SKILL.md`, and edits init), and fix the plan in its own commit.
+1. **Prerequisites met.** Parallel lanes (logdin/speclane#12) and ADR-0007's `flows.json` (logdin/speclane#13) are on `main`. Revision 7 merged `main` (`5e36e5a`) into this branch and re-checked every line reference against it.
+2. **You approve and merge this plan.** The build doesn't start before that.
 3. `/speclane:init .claude/work/plans/adr-0006-lead-ownership.md` (you run it: this item has no `type`, so it follows the `legacy` flow and ADR-0006 doesn't apply to its own delivery). You approve the specs.
 4. `/speclane:execute adr-0006-lead-ownership`, then `/speclane:finalize`. The lanes are a chain, so waves run one lane at a time.
 5. Live check (Success Criteria), then one PR, merged with `git merge --no-ff`.
@@ -471,9 +486,10 @@ Lane D: SPEC-012 → 013 → 014 → 015 → 016
 
 | Risk | Mitigation |
 |------|------------|
-| **Parallel lanes (branch `claude/vigorous-raman-628493`, executing now) edits the same files**: init `SKILL.md`, `item_state.py`, schema, `docs/config.md`, runbook, README, CHANGELOG, `tests/static_test.py`, `tests/check_examples.py` | Hard prerequisite (Execution Order 1-2): build starts only after parallel lanes merges; line references are re-checked then. This plan's PR changes only the plan and its review, so it doesn't conflict |
-| Parallel lanes' SPEC-003 changes `scan()` (skips `refs/heads/speclane/`) and execute's state script | This plan doesn't touch `scan()` or the state script; Decision 16 touches only `checkout_for_reading()`'s keep list. SPEC-005 adds a regression test that `approved_by: lead` survives `--write` |
-| `item_state.py` finds execute's state script as the first `<<'PYEOF'` heredoc (`scripts/item_state.py:193`) | No spec here adds a heredoc to `skills/execute/SKILL.md` |
+| Parallel lanes and ADR-0007 changed the files this plan edits | Both merged; revision 7 merged `main` and re-checked every line reference at `5e36e5a`. Any later change to these files before the build means another line-reference check |
+| `scan()` now skips `refs/heads/speclane/` and execute's state script has the unreachable-commit block (parallel lanes) | This plan doesn't touch `scan()`. Decision 16 touches only `checkout_for_reading()`'s keep list (`scripts/item_state.py:545`). Decision 18 adds `deferred` to the unreachable block's exclusions. SPEC-005 adds a regression test that `approved_by: lead` survives `--write` |
+| `flows.json` gains a shape for lead mode | None needed: `leadable` already exists (ADR-0007 decision 7). Specs SPEC-001 and SPEC-013 assert `flows.json` is unchanged |
+| `item_state.py` finds execute's state script as the first `<<'PYEOF'` heredoc (`scripts/item_state.py:288`) | No spec here adds a heredoc to `skills/execute/SKILL.md`; the lane helper uses `LANEEOF` |
 | Lane worktrees (after parallel lanes) append to `decisions.md` and conflict at merge | `decision` refuses on `speclane/` branches; the runbook says to run it from the session worktree |
 | The lead writes `accepted_by: human` itself | Not preventable by a script (ADR-0006 decision 4). `write` requires `--by human`; init and next forbid it in an exact sentence (static tests); the record's commit shows who and when; the runbook says to check it |
 | Lead drafting prompts for approval under `.claude/` (design N6) | Decision 12 accepts and documents it; revisit if it is the main wait in live use |
@@ -580,4 +596,20 @@ A fresh subagent reviewed only revision 5's changes (Decision 18, the deferred s
 ## Revision 6 (2026-12-08): `reopen --lead` dropped
 
 You chose to drop `reopen --lead`. The lead edits drafts only. A change to a spec that is already approved, by you or by the lead, comes to you through `decision --tier ask`. Removed: `reopen` from Decision 17, SPEC-006 (now the hand-off record command only), the init and next text, the live check, Key Interfaces, and SPEC-011's ADR notes. No spec moves backwards on the lead path, so ADR-0003 and execute's forward-only model need no amendment. The review rows above that mention `reopen` record what was found at the time.
+
+## Revision 7 (2026-12-08): on `main` after parallel lanes and `flows.json`
+
+`main` (`5e36e5a`) was merged into this branch, not rebased. Both prerequisites are on `main`: parallel lanes (logdin/speclane#12, `39149a8`) and ADR-0007's `flows.json` (logdin/speclane#13).
+
+| Area | Revision 6 (against `46d9704`) | Revision 7 (against `5e36e5a`) |
+|---|---|---|
+| Which types may be led | Hard-coded: feature, refactor; "has a decide phase" | `flows.json` `types.<t>.leadable` (feature: review, spec, approve; refactor: spec); `flows.<type>.lead` is the project opt-in (Decisions 5, 6, 15) |
+| `accepted_by: human` | A check inside `lead_status` | A registered rule, `decide-accepted-by-human`, in a new `LEAD_RULES` registry beside `CHECKS` (ADR-0007 decision 7) |
+| Who writes specs | `SPEC_BY_HUMAN` | `types.<t>.actors.spec` in `flows.json`, applied at `item_state.py:408`; lead mode overrides it for leadable phases |
+| Refactor approvals stay yours | A type check in code | `approve` isn't in refactor's `leadable` |
+| `deferred` in item state | `derived_pass` branches and `LATER` | `all-approved` and `all-done` extended in place (ADR-0007 decision 3); `flows.json` unchanged |
+| Types that can't be deferred | `bug`, `chore` by name | Any type with `specShape` |
+| Line references | `46d9704` | `5e36e5a` |
+
+**Spec table:** still 16 specs in lanes A-D. Init rules 1-5 re-checked, and rule 6 (advisory) holds because the lanes form one chain. SPEC-001, SPEC-003 and SPEC-013 got smaller, because the data they used to hard-code now lives in `flows.json`. No spec became unnecessary: `flows.json` already had `leadable` and `actors`, but nothing read `leadable`, and `load_config` still refuses `lead`. No spec edits `flows.json`.
 
