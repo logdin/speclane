@@ -2,7 +2,7 @@
 
 [![test](https://github.com/logdin/speclane/actions/workflows/test.yml/badge.svg)](https://github.com/logdin/speclane/actions/workflows/test.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A Claude Code plugin for plan-driven work, split between a planner and workers. A strong planner in your main session writes thin, reviewable specs, one per commit. A pinned cross-model agent checks that each spec stands on its own, and you approve. Workers then implement the specs in **lanes**, one lane at a time, each commit carrying a `Spec: <item>/SPEC-NNN` trailer. Finally, an independent grader on a different model (`claude-opus-4-6`) checks every spec against its acceptance criteria. Failed specs get fix rounds, with a 3-round cap.
+A Claude Code plugin for plan-driven work, split between a planner and workers. A strong planner in your main session writes thin, reviewable specs, one per commit. A pinned cross-model agent checks that each spec stands on its own, and you approve. Workers then implement the specs in **lanes**, each commit carrying a `Spec: <item>/SPEC-NNN` trailer. Lanes run serially by default; set `maxParallelLanes` to 2 or more to run independent lanes in waves, each in its own git worktree, merged and checked between waves. Finally, an independent grader on a different model (`claude-opus-4-6`) checks every spec against its acceptance criteria. Failed specs get fix rounds, with a 3-round cap.
 
 Git is the record: the `Spec:` trailers say what landed, and spec frontmatter is a cache that only the execute skill writes. Re-running is always the resume path.
 
@@ -15,7 +15,7 @@ Everything project-specific lives in one config file, `.claude/speclane.json`.
 | `/speclane:plan <feature \| --from doc.md>` | Write a structured plan to `{workDir}/plans/` (forked, Opus at `xhigh` effort). User-invoked only |
 | `/speclane:review-plan <plan.md>` | Fan reviewers out over a plan; consolidated report in `{workDir}/reviews/` |
 | `/speclane:init <plan.md \| feature>` | Draft specs + lanes in `{workDir}/items/<slug>/`, then the `speclane:handoff-check` agent. User-invoked only |
-| `/speclane:execute <slug> [SPEC-NNN] [--dry-run]` | Pre-flight, reconcile from git, run lanes serially, converge, record state, bookkeeping commit |
+| `/speclane:execute <slug> [SPEC-NNN] [--dry-run]` | Pre-flight, reconcile from git, run lanes (in order by default; in parallel waves with `maxParallelLanes` ≥ 2), converge, merge and check lane branches, record state, bookkeeping commit |
 | `/speclane:next [slug] [--redo <phase>]` | With a slug: work out the item's phase and run it (execute) or say the one step that's yours (init, approval, finalize, a question). Alone: the inbox of every item on every local branch, waiting on you first |
 | `/speclane:status [slug]` | Read-only status view: every item on every local branch by phase (waived phases struck through, waiting on you first), plus an HTML copy in `${TMPDIR}`. With a slug: its lanes and specs by status |
 | `/speclane:finalize <slug>` | (Runs on Sonnet.) Gate on `done`, reviewers per group, cross-model verify for high-risk paths, one serial analyze/test pass, validation report |

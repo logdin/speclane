@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Parallel lanes (opt-in).** New config key `maxParallelLanes` (default 1) lets `/speclane:execute` run independent lanes at the same time, in waves: each lane in its own git worktree under `worktreeDir` (default `.speclane/worktrees`) on a branch `speclane/<item>/<lane>`. Between waves the skill merges each finished lane (never rebases), runs the project's checks after every real merge commit, and records state; a lane is `done` only once it merged and its check passed. Lanes that share a `## Files` path never share a wave (lane rule 6). A merge conflict, dirty overlap, branch switch or failed check stops the run and adds a `questions.md` entry; the summary prints the recovery (`git revert -m 1` for a failed check, `lane prune <item> --force` to drop lane work). New `commands.setup` runs once in each new worktree. The default (1) keeps today's behaviour: serial lanes in the main tree, same dry-run output. Schema: the new keys (`maxParallelLanes`, `worktreeDir`, `commands.setup`) are in the current schema; a config pinned to an older schema URL rejects them (`additionalProperties: false`), so move a tagged `$schema` URL to a release that has them before adding them. Runbook: new "Parallel runs" section.
+
 ## 0.2.0 (2026-12-08)
 
 Work-item flows, phases 2 and 3, plus the status view (plan phase 5, shipped early).
