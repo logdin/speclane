@@ -717,6 +717,115 @@ class ConvergeScript(unittest.TestCase):
         self.run_it()
         self.assertEqual(self.r.digest(), d)
 
+    def test_serial_output_has_no_wave_keys(self):
+        self.assertFalse({'unmerged', 'stopped'} & set(self.run_it()[1]))
+        self.assertFalse(os.path.exists(self.r.p(self.r.item, 'questions.md')))
+
+
+# ======================================================================= parallel-lanes SPEC-007: §8 merge gating, stop questions
+class ConvergeWave(unittest.TestCase):
+    def setUp(self):
+        specs = [S('SPEC-001', 'A', status='committed'), S('SPEC-002', 'A', status='committed', deps=['SPEC-001']),
+                 S('SPEC-003', 'B', status='committed'), S('SPEC-004', 'C', status='committed', converge='pass')]
+        self.r = Repo(self, specs, [('A', ['SPEC-001', 'SPEC-002'], 'default', []), ('B', ['SPEC-003'], 'default', []),
+                                    ('C', ['SPEC-004'], 'default', [])])
+        for sid in ('SPEC-001', 'SPEC-002', 'SPEC-003', 'SPEC-004'):
+            self.r.commit_spec(sid)
+        self.today = __import__('datetime').date.today().isoformat()
+
+    def run_it(self, *opts, lanes=('A', 'B')):
+        c = {'text': 'crit', 'status': 'pass', 'ref': 'f:1', 'introducedBy': None}
+        lane_specs = {'A': ['SPEC-001', 'SPEC-002'], 'B': ['SPEC-003']}
+        ret = {'lanes': [{'lane': l, 'finished': True, 'blocked': [], 'notRun': [],
+                          'converge': {sid: {'result': 'pass', 'rounds': 0, 'criteria': [c], 'outOfScope': []} for sid in lane_specs[l]}}
+                         for l in lanes], 'skipped': []}
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+        p = os.path.join(d, 'ret.json')
+        with open(p, 'w') as f:
+            json.dump(ret, f)
+        return self.r.run(CONVERGE, self.r.item, p, *opts)
+
+    def questions(self):
+        p = self.r.p(self.r.item, 'questions.md')
+        return open(p).read() if os.path.exists(p) else ''
+
+    def test_merged_done_stopped_committed_with_reason(self):
+        r = self.r
+        code, out = self.run_it('--merged', 'A', '--stopped', 'B:conflict')
+        self.assertEqual(code, 0, out)
+        self.assertEqual([r.fm(s, 'status') for s in ('SPEC-001', 'SPEC-002')], ['done', 'done'])
+        self.assertEqual((r.fm('SPEC-003', 'status'), r.fm('SPEC-003', 'blocked_reason'), r.fm('SPEC-003', 'converge')),
+                         ('committed', '"conflict"', 'pass'))
+        self.assertIn('SPEC-003', out['unmerged'])
+        self.assertEqual(out['done'], ['SPEC-001', 'SPEC-002'])
+        self.assertEqual(out['stopped'], [{'lane': 'B', 'result': 'conflict', 'question': 'Q1'}])
+
+    def test_unlisted_lane_pass_stays_committed(self):
+        code, out = self.run_it('--merged', '')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out['done'], [])
+        self.assertEqual(sorted(out['unmerged']), ['SPEC-001', 'SPEC-002', 'SPEC-003', 'SPEC-004'])
+        self.assertEqual(self.r.fm('SPEC-001', 'status'), 'committed')
+        self.assertEqual(self.questions(), '')
+
+    def test_pending_lane_merged_before_first_wave_becomes_done(self):
+        code, out = self.run_it('--merged', 'C', lanes=())   # empty return: only the pending lane C was merged
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out['done'], ['SPEC-004'])
+        self.assertEqual(self.r.fm('SPEC-004', 'status'), 'done')
+
+    def test_question_line_numbered_once_and_not_duplicated(self):
+        q = self.r.p(self.r.item, 'questions.md')
+        open(q, 'w').write('# Questions\n\n- [x] Q3: old → yes\n  - [ ] Q5: indented open (finalize, 2026-01-01)')  # no final newline
+        self.run_it('--merged', 'A', '--stopped', 'B:conflict')
+        lines = self.questions().splitlines()
+        new = [l for l in lines if 'Lane B stopped' in l]
+        self.assertEqual(len(new), 1)
+        self.assertRegex(new[0], r'^- \[ \] Q\d+: Lane B stopped: conflict\.')
+        self.assertTrue(new[0].startswith('- [ ] Q6: '))
+        self.assertTrue(new[0].endswith(f'(execute, {self.today})'))
+        self.assertIn('then run /speclane:next fx.', new[0])
+        self.assertIn('  - [ ] Q5: indented open (finalize, 2026-01-01)', lines)
+        before = self.questions()
+        code, out = self.run_it('--merged', 'A', '--stopped', 'B:conflict')
+        self.assertEqual(self.questions(), before)
+        self.assertEqual(out['stopped'][0]['question'], None)
+
+    def test_ticked_entry_lets_a_recurring_stop_ask_again(self):
+        self.run_it('--merged', 'A', '--stopped', 'B:conflict')
+        ticked = self.questions().replace('- [ ] Q1', '- [x] Q1')
+        with open(self.r.p(self.r.item, 'questions.md'), 'w') as f:
+            f.write(ticked)
+        self.run_it('--merged', 'A', '--stopped', 'B:conflict')
+        self.assertEqual(len(re.findall(r'(?m)^- \[ \] Q2: Lane B stopped: conflict\.', self.questions())), 1)
+
+    def test_line_terminators_become_spaces(self):
+        for res in ('conflict x', 'conflict\nx', 'conflict\r\nx y\x1cz\x85w'):
+            with self.subTest(res=res):
+                open(self.r.p(self.r.item, 'questions.md'), 'w').write('')
+                code, out = self.run_it('--merged', 'A', '--stopped', 'B:' + res)
+                self.assertEqual(code, 0, out)
+                t = self.questions()
+                self.assertEqual(len(t.splitlines()), 1, repr(t))
+                self.assertRegex(t, r'^- \[ \] Q1: Lane B stopped: conflict')
+                self.assertRegex(self.r.spec_text('SPEC-003'), r'(?m)^blocked_reason: "conflict[^"\n]*"\nagents:$')
+
+    def test_bad_option_writes_nothing(self):
+        d = self.r.digest()
+        code, out = self.run_it('--stopped', 'Bconflict')
+        self.assertEqual(code, 1)
+        self.assertIn('error', out)
+        self.assertEqual(self.r.digest(), d)
+
+    def test_item_state_waits_on_the_question(self):
+        self.run_it('--merged', 'A', '--stopped', 'B:conflict')
+        qid = re.search(r'Q\d+', self.questions()).group(0)
+        r = subprocess.run(['python3', '-I', os.path.join(ROOT, 'scripts', 'item_state.py'), self.r.item],
+                           cwd=self.r.dir, capture_output=True, text=True)
+        out = json.loads(r.stdout)
+        self.assertEqual(out['state'], 'waiting-on-human', out)
+        self.assertIn(qid, out['why'])
+
 
 # ======================================================================= review findings (2026-11-17)
 TEMPLATE_FM = open(os.path.join(ROOT, 'skills', 'init', 'spec-template.md')).read().split('---\n')[1]

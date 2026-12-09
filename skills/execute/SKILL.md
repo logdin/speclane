@@ -1,6 +1,6 @@
 ---
 name: execute
-description: Execute a speclane work item's approved specs. Pre-flight and reconcile state from git, run lanes one at a time through the speclane execute workflow, record results, and converge each lane.
+description: Execute a speclane work item's approved specs. Pre-flight and reconcile state from git, run lanes through the speclane execute workflow (one at a time, or in parallel waves of lane worktrees when maxParallelLanes is 2 or more), record results, converge each lane, and merge each wave's lanes back.
 argument-hint: {work-item} [SPEC-ID] [--dry-run]
 user-invocable: true
 allowed-tools:
@@ -307,14 +307,39 @@ Print `order` (lanes in run order, specs in each), `wouldSkip`, `held` ("held be
 When the output has `waves` (only with `maxParallelLanes` ≥ 2), print them too, one line per wave (`wave 1: A, B`), in `--dry-run` as well. A wave is built greedily in lane order from lanes whose dependency lanes are in earlier waves, holds at most `maxParallelLanes` lanes, and never holds two lanes whose specs share a `## Files` path (lane rule 6). Lanes in `wouldSkip`, and unmerged lanes whose specs all passed converge (they are merged before the first wave), are not planned. The plan assumes every lane finishes; it is re-planned from real state after each wave. Without `waves` in the output, nothing here changes.
 
 - **`--dry-run`**: stop here. You've written nothing and committed nothing, so `git log -1` is unchanged.
-- If `input.lanes` is empty: say there's nothing to run, and stop.
-- Otherwise run the script again **with `--write`** to store the reconciled cache. Then:
+- If `input.lanes` is empty and there is no `unmerged` lane to merge: say there's nothing to run, and stop.
+- Otherwise run the script again **with `--write`** to store the reconciled cache. Then, **without `waves`** in the output (serial mode):
 
 ```
 Workflow({ name: 'speclane:execute-lanes', args: <input from the script output> })
 ```
 
-Pass `input` exactly as printed, `settings` included. The workflow runs one lane at a time and returns `{ lanes, skipped }` (see `${CLAUDE_PLUGIN_ROOT}/workflows/execute.js`). §5–§8 handle the worker contract, recording results, bookkeeping and converge results.
+Pass `input` exactly as printed, `settings` included. In serial mode the workflow runs one lane at a time and returns `{ lanes, skipped }` (see `${CLAUDE_PLUGIN_ROOT}/workflows/execute.js`). §5–§8 handle the worker contract, recording results, bookkeeping and converge results.
+
+#### Wave loop (`waves` in the output)
+
+Every git write between waves goes through the §9 lane helper, from the main tree. Each wave is a fresh Workflow run: never pass `resumeFromRunId`. Steps, in this order:
+
+1. **Baseline**: `lane baseline` (right after `--write`).
+2. **Pending unmerged lanes first**: for each lane in the state script's `unmerged` whose specs all have `converge: pass`, in lane order: `lane merge X`, `lane remove X` and the post-merge check, exactly as in step 6. Then record with §8 on an empty return (`{"lanes": [], "skipped": []}`) with `--merged` / `--stopped`, and make the §7 bookkeeping commit. A stop ends the run here.
+3. **Plan**: re-run the state script with `--write` and take the first entry of `waves`. No `waves` left, or an empty `input.lanes`: the run is over (print the §7 summary).
+4. **Create**: `lane create X` for each lane of the wave (one Bash call each, with a long timeout: it runs `commands.setup`). `merged: true`: run `lane remove X` and count X as merged. `ok: false` (setup failed, or the worktree couldn't be made): skip the lane, as a stop with result `setup-failed`, and print the setup `tail`.
+5. **Run**: from `input`, keep the wave's lanes; give each its `workspace` (the `path` from `create`), make every `specPath` absolute (main-tree root + `specPath`) and set `dependsOn: []` (their dependency lanes are merged and `done`). Then:
+
+```
+Workflow({ name: 'speclane:execute-lanes', args: { ...input, mode: 'wave', lanes: <the wave's lanes> } })
+```
+
+6. **Compare, then merge in input order**:
+   - `lane compare`. A changed path with `lane: null` means something edited the main tree outside every worktree: every lane of the wave stops with `ambiguous` and nothing merges. Print the paths; never discard them.
+   - For each lane whose return has `finished: true`, in input order: `lane merge X`.
+     - `ff`: `lane remove X`. No check: the tree equals what converge graded.
+     - `merge`: `lane remove X`, then run the check in the main tree on the whole project, `commands.test` then `commands.analyze` (a command using `{files}` gets `.`). The check runs **only after a real merge commit, never after a fast-forward**. If it fails, the lane stops with `check-failed`: print `git revert -m 1 <merge sha>` (the `head` from `merge`) and **do not run it**: the user decides. Merge no more lanes in this wave (the rest stay unmerged; the next run merges them first, step 2).
+     - `conflict`, `dirty-overlap` or `wrong-branch`: the lane stops with that result.
+   - A lane that didn't finish (converge failed, blocked or untestable) isn't merged and isn't a stop: §8 records it as usual and its worktree stays for the next run.
+7. **Record**: save the return, then §6 and §8 with `--merged <lanes that merged and whose check passed or wasn't needed>` (comma-separated; `''` when none) and one `--stopped X:<result>` per stopped lane. §8 sets `done` only for merged lanes and writes one `questions.md` entry per stopped lane.
+8. **Bookkeeping**: the §7 bookkeeping commit (it includes `questions.md`).
+9. **Stop or next wave**: after any stop, start **no later wave**: print the §7 summary and end the run. A stop **keeps the lane's worktree and branch** (except `check-failed`, whose merge is already in HEAD), and its specs stay `committed` with `blocked_reason` set to the result. Otherwise run `lane baseline` again and go back to step 3.
 
 ## §5 Worker contract
 
@@ -467,6 +492,22 @@ git diff --cached --quiet -- "{workDir}/items/{item}" || git commit --only -m "c
 **Deviations**: {N} recorded in reports/deviations.md
 **Interrupted lanes**: {lane} (worker died; re-run to reconcile and continue)
 
+**Stopped lanes** (wave runs; each has a question in questions.md: {Q id})
+- Lane {X}: {result}, specs {ids} stay `committed`. {recovery for the result, below}
+
+**Kept workspaces** (wave runs: every lane worktree still on disk, from `lane status`)
+- Lane {X}: `{path}` on `speclane/{item}/{X}` ({result, or "not finished"})
+  Inspect: `git -C {path} log --oneline {target}..HEAD`
+  Delete it and its commits: the §9 helper's `remove {X} --force` (prints which specs' shas it clears)
+
+Recovery by result, then tick the question and run `/speclane:next {item}` (the next run retries the merge first):
+- `conflict`: merge by hand, `git merge --no-ff speclane/{item}/{X}`, resolve, commit; or fix the lane in its worktree.
+- `dirty-overlap`: commit or discard the listed main-tree paths ({paths}).
+- `wrong-branch`: `git switch {target}`.
+- `check-failed`: the merge is in HEAD. Fix forward, or undo it with `git revert -m 1 {merge sha}` (not run by this skill).
+- `ambiguous`: the listed paths changed in the main tree outside every worktree: commit them or `git restore --source=HEAD --staged --worktree -- {paths}`.
+- `setup-failed`: fix `commands.setup` (its output tail is above).
+
 **Needs your decision** (converge `untestable`: not a pass, so the spec stays `committed`)
 - SPEC-004: untestable (1/4)
   - {each untestable criterion's text}
@@ -531,12 +572,22 @@ The workflow converges each lane with the independent `speclane:converge` agent 
 - `blocked`: `[{ specId, reason }]`
 - `notRun`: specIds
 
-Run this **after §6**, on the same saved return, and **before** the §7 bookkeeping commit:
+Run this **after §6**, on the same saved return, and **before** the §7 bookkeeping commit. A serial run passes neither option. A wave run (§4) always passes `--merged` (an empty value, `--merged ''`, when no lane merged) and one `--stopped <lane>:<result>` per stopped lane:
 
 ```bash
-python3 -I - "{workDir}/items/{item}" "{returnFile}" <<'PYEOF'
+python3 -I - "{workDir}/items/{item}" "{returnFile}" [--merged A,B] [--stopped <lane>:<result>]... <<'PYEOF'
 import json, os, re, sys, datetime
 item, ret = sys.argv[1].rstrip('/'), json.load(open(sys.argv[2]))
+merged, stopped, opts = None, {}, sys.argv[3:]  # merged None = serial mode: every pass may become done
+def one_line(t):  # every line terminator (whatever str.splitlines() splits on) becomes a space
+    return ''.join(l.splitlines()[0] + ' ' if l.splitlines()[0] != l else l for l in str(t).splitlines(True))
+while opts:
+    o = opts.pop(0); v = opts.pop(0) if opts else None
+    if o == '--merged' and v is not None: merged = (merged or set()) | {x.strip() for x in v.split(',') if x.strip()}
+    elif o == '--stopped' and v and ':' in v: stopped[v.split(':', 1)[0].strip()] = one_line(v.split(':', 1)[1].strip())
+    else: print(json.dumps({'error': f'bad option {o} {v!r}: use --merged A,B and --stopped <lane>:<result>'})); sys.exit(1)
+wave = merged is not None or bool(stopped)
+if wave: merged = (merged or set()) - set(stopped)  # a stopped lane never counts as merged
 def fm(t, k):  # frontmatter value; a trailing '# comment' is dropped unless the value is quoted
     m = re.search(r'^' + k + r':[ \t]*(.*)$', t, re.M)
     if not m: return None
@@ -557,6 +608,7 @@ blocked = {sid for sid, s in specs.items() if s['status'] == 'blocked'}
 for r in ret.get('lanes', []):
     for b in r.get('blocked', []): blocked.add(b['specId'])
 out = {'done': [], 'failed': [], 'untestable': [], 'blocked': [], 'skipped': [], 'heldPass': []}
+if wave: out.update(unmerged=[], stopped=[])
 today = datetime.date.today()
 for r in ret.get('lanes', []):
     for sid, c in r.get('converge', {}).items():
@@ -573,6 +625,7 @@ for r in ret.get('lanes', []):
         held = any(m in blocked for m in mates[:mates.index(sid)])
         if c['result'] == 'pass' and s['status'] == 'committed' and sid not in blocked:
             if held: out['heldPass'].append(sid)       # passed, but behind a blocked spec: stays committed
+            elif wave and s['lane'] not in merged: out['unmerged'].append(sid)  # passed, but its lane isn't merged
             else: setf(sid, 'status', 'done'); setf(sid, 'blocked_reason', 'null'); out['done'].append(sid)
         elif c['result'].startswith('untestable'):     # not a pass: stays committed until you decide
             out['untestable'].append({'spec': sid, 'result': c['result'],
@@ -582,6 +635,27 @@ for r in ret.get('lanes', []):
         setf(b['specId'], 'status', 'blocked'); setf(b['specId'], 'blocked_reason', json.dumps(b['reason'])); out['blocked'].append(b['specId'])
     for sid in r.get('notRun', []):
         if specs[sid]['status'] == 'approved': setf(sid, 'status', 'skipped'); setf(sid, 'blocked_reason', 'null'); out['skipped'].append(sid)
+if wave:  # lanes not in this return (e.g. pending lanes merged before the first wave) whose specs already passed converge
+    graded = {sid for r in ret.get('lanes', []) for sid in r.get('converge', {})}
+    for sid, s in sorted(specs.items()):
+        if sid in graded or sid in blocked or s['status'] != 'committed' or fm(s['text'], 'converge') != 'pass': continue
+        mates = lanes.get(s['lane']) or []
+        if any(m in blocked for m in (mates[:mates.index(sid)] if sid in mates else [])): out['heldPass'].append(sid)
+        elif s['lane'] in merged: setf(sid, 'status', 'done'); setf(sid, 'blocked_reason', 'null'); out['done'].append(sid)
+        else: out['unmerged'].append(sid)
+    qp = os.path.join(item, 'questions.md'); qt = open(qp).read() if os.path.exists(qp) else ''
+    for ln, res in stopped.items():  # the lane keeps its worktree and branch; its committed specs say why
+        for sid, s in sorted(specs.items()):
+            if (s['lane'] == ln or sid in lanes.get(ln, [])) and s['status'] == 'committed': setf(sid, 'blocked_reason', json.dumps(res))
+        lane_txt = one_line(ln)
+        if any(f'Lane {lane_txt} stopped:' in l and '(execute,' in l for l in qt.splitlines() if re.match(r'\s*- \[ \] ', l)):
+            out['stopped'].append({'lane': ln, 'result': res, 'question': None}); continue  # one open entry per lane
+        n = max([int(x) for x in re.findall(r'^\s*- \[[ xX]\] Q(\d+):', qt, re.M)] or [0]) + 1
+        line = one_line(f'- [ ] Q{n}: Lane {lane_txt} stopped: {res}. Resolve it (see the run summary), tick this entry, '
+                        f'then run /speclane:next {os.path.basename(item)}. (execute, {today.isoformat()})')
+        qt = (qt if not qt or qt.endswith('\n') else qt + '\n') + line + '\n'
+        out['stopped'].append({'lane': ln, 'result': res, 'question': f'Q{n}'})
+    if qt != (open(qp).read() if os.path.exists(qp) else ''): open(qp, 'w').write(qt)
 for s in specs.values():
     if s['text'] != open(s['path']).read(): open(s['path'], 'w').write(s['text'])
 def sync_readme(item, status):  # README "## Specifications" Status column <- frontmatter status
@@ -605,6 +679,11 @@ PYEOF
 - **`fail`** without hitting the cap only happens if the run was cut short. The spec stays `committed` with `converge: fail (n/m)`, and the next run converges it first.
 - **`blocked`**: status `blocked`, plus `blocked_reason` and `rounds`. Add these to the §7 summary with the unblock procedure.
 - **`notRun`**: approved specs the lane never reached become `skipped`. They return to `approved` automatically once they're no longer held (§2).
+- **Wave runs** (`--merged` / `--stopped`): a lane is finished only when converge passed, `lane merge` returned `ff` or `merge`, and the post-merge check passed or wasn't needed. So only specs of lanes in `--merged` become `done`; every other `pass` spec stays `committed` and is listed in `unmerged`. A lane in `--merged` that isn't in this return (a pending unmerged lane merged before the first wave) has its `committed` specs whose `converge` is already `pass` made `done`.
+- **`--stopped X:<result>`** (`conflict`, `dirty-overlap`, `wrong-branch`, `check-failed`, `ambiguous`): lane X's `committed` specs get `blocked_reason: "<result>"` (status unchanged, so the next run retries the merge), and `questions.md` (created if missing) gains one line, unless an open line already contains `Lane X stopped:` and `(execute,`:
+  `- [ ] Q<n>: Lane X stopped: <result>. Resolve it (see the run summary), tick this entry, then run /speclane:next {item}. (execute, <YYYY-MM-DD>)`
+  `<n>` is the highest existing `Q` number plus one. Every line terminator in the text becomes a space, so the entry is exactly one line (the open-entry reader matches `^\s*- \[ \] (Q\d+)\b` on any line). `stopped` in the output lists each lane, its result and the new `Q` id (`null` when an open entry already existed). The recovery commands go in the §7 summary, never in `questions.md`.
+- Without `--merged` and `--stopped` (serial runs), nothing in this list applies and the output has no `unmerged` or `stopped` key.
 
 Then make the §7 bookkeeping commit and print the summary.
 
