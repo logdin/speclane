@@ -897,5 +897,137 @@ class LeadInbox(unittest.TestCase):
         self.assertEqual((rows['fx']['phase'], rows['fx']['actor']), ('spec', 'lead'))
 
 
+
+class DeferCommands(unittest.TestCase):
+    """adr-0006 SPEC-014: defer and undefer."""
+
+    def item(self, **kw):
+        specs = [S('SPEC-001', 'A', status='done'), S('SPEC-002', 'B', status='draft', deps=['SPEC-001']), S('SPEC-003', 'C')]
+        lanes = [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', ['A']), ('C', ['SPEC-003'], 'default', [])]
+        return Item(self, specs, lanes, **kw)
+
+    def snap(self, r):
+        return (sh(r.dir, 'git', 'rev-parse', 'HEAD'), r.digest(), sh(r.dir, 'git', 'status', '--porcelain'))
+
+    def refused(self, r, args, msg):
+        before = self.snap(r)
+        code, out = run(r.dir, RECORDS, *args)
+        self.assertEqual(code, 1, (args, out))
+        self.assertIn(msg, ' | '.join(out['errors']), args)
+        self.assertEqual(self.snap(r), before, args)
+
+    def readme_row(self, r, sid):
+        return next(l for l in open(r.p(r.item, 'README.md')).read().splitlines() if l.startswith(f'| [{sid}]'))
+
+    def check_deferred(self, r, sid, before):
+        text = r.spec_text(sid)
+        self.assertEqual(r.fm(sid, 'status'), 'deferred')
+        self.assertEqual(r.fm(sid, 'deferred_reason'), '"outbox not built"')
+        self.assertIsNone(r.fm(sid, 'approved_by'))
+        old = [l for l in before.splitlines() if not l.startswith(('status:', 'approved_by:'))]
+        new = [l for l in text.splitlines() if not l.startswith(('status:', 'deferred_reason:'))]
+        self.assertEqual(new, old)
+        self.assertIn('deferred_reason:', text.split('status: deferred\n', 1)[1].splitlines()[0])
+        self.assertTrue(self.readme_row(r, sid).endswith('| deferred |'))
+        files = sorted(sh(r.dir, 'git', 'show', '--name-only', '--format=', 'HEAD').split())
+        self.assertEqual(files, [f'{r.item}/README.md', f'{r.item}/specs/{sid}-x.md'])
+        self.assertEqual(sh(r.dir, 'git', 'log', '-1', '--format=%s').strip(), f'chore(items): fx defer {sid}')
+        self.assertTrue(r.clean())
+
+    def test_defer_draft_and_lead_approved_then_undefer(self):
+        r = self.item()
+        open(r.p('wip.txt'), 'w').write('not mine\n')
+        before = r.spec_text('SPEC-002')
+        code, out = run(r.dir, RECORDS, 'defer', r.item, 'SPEC-002', '--by', 'human', '--reason', 'outbox not built')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out['deferred'], 'SPEC-002')
+        os.remove(r.p('wip.txt'))
+        self.check_deferred(r, 'SPEC-002', before)
+        # the state script accepts it: pre-flight passes, nothing runs it
+        from test_scripts import STATE
+        code, st_out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0, st_out['errors'])
+        self.assertEqual(st_out['specs']['SPEC-002']['status'], 'deferred')
+        # approve --lead refuses it (not a draft)
+        code, out = run(r.dir, RECORDS, 'approve', '--lead', r.item, 'SPEC-002')
+        self.assertEqual(code, 1)
+        # undefer
+        code, out = run(r.dir, RECORDS, 'undefer', r.item, 'SPEC-002', '--by', 'human')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.spec_text('SPEC-002'), before)
+        self.assertTrue(self.readme_row(r, 'SPEC-002').endswith('| draft |'))
+        self.assertEqual(sh(r.dir, 'git', 'log', '-1', '--format=%s').strip(), 'chore(items): fx undefer SPEC-002')
+        self.assertTrue(r.clean())
+        # an approved spec the lead approved
+        p = r.p(r.item, 'specs', 'SPEC-003-x.md')
+        text = open(p).read().replace('status: approved\n', 'status: approved\napproved_by: lead\n', 1)
+        open(p, 'w').write(text)
+        r.commit_all('lead approval')
+        before = r.spec_text('SPEC-003')
+        code, out = run(r.dir, RECORDS, 'defer', r.item, 'SPEC-003', '--reason', 'outbox not built', '--by', 'human')
+        self.assertEqual(code, 0, out)
+        self.check_deferred(r, 'SPEC-003', before)
+        run(r.dir, RECORDS, 'undefer', r.item, 'SPEC-003', '--by', 'human')
+        self.assertEqual(r.fm('SPEC-003', 'status'), 'draft')
+        self.assertIsNone(r.fm('SPEC-003', 'approved_by'))      # approve it again
+
+    def test_reason_is_one_line(self):
+        r = self.item()
+        code, out = run(r.dir, RECORDS, 'defer', r.item, 'SPEC-002', '--by', 'human', '--reason', 'a\nb\u2028c\r\x85d\u2029e')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.fm('SPEC-002', 'deferred_reason'), '"a b c d e"')
+
+    def test_defer_refusals(self):
+        r = self.item()
+        d = ['defer', r.item]
+        self.refused(r, d + ['SPEC-002', '--by', 'human'], '--reason is required')
+        self.refused(r, d + ['SPEC-002', '--by', 'human', '--reason', ' \n '], '--reason is required')
+        self.refused(r, d + ['SPEC-002', '--reason', 'x'], 'pass --by human')
+        self.refused(r, d + ['SPEC-002', '--by', 'lead', '--reason', 'x'], 'pass --by human')
+        self.refused(r, d + ['SPEC-009', '--by', 'human', '--reason', 'x'], 'SPEC-009: no such spec')
+        self.refused(r, d + ['SPEC-001', '--by', 'human', '--reason', 'x'], 'SPEC-001 is done')
+        for st_ in ('committed', 'blocked', 'skipped'):
+            r.set_fm('SPEC-003', 'status', st_); r.commit_all(st_)
+            self.refused(r, d + ['SPEC-003', '--by', 'human', '--reason', 'x'], f'SPEC-003 is {st_}')
+        r.set_fm('SPEC-003', 'status', 'approved'); r.commit_all('back')
+        run(r.dir, RECORDS, 'defer', r.item, 'SPEC-002', '--by', 'human', '--reason', 'x')
+        self.refused(r, d + ['SPEC-002', '--by', 'human', '--reason', 'x'], 'SPEC-002 is deferred')
+        # a trailer commit on another branch; a body mention doesn't count
+        r.commit_spec('SPEC-003', body='docs: x\n\nSpec: fx/SPEC-003 is mentioned\n\nmore\n')
+        base = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+        sh(r.dir, 'git', 'switch', '-q', '-c', 'side')
+        r.commit_spec('SPEC-003')
+        sh(r.dir, 'git', 'switch', '-q', base)
+        self.refused(r, d + ['SPEC-003', '--by', 'human', '--reason', 'x'], 'trailer commit')
+        sh(r.dir, 'git', 'branch', '-q', '-D', 'side')
+        # a lane branch of the item
+        sh(r.dir, 'git', 'branch', '-q', 'speclane/fx/C')
+        self.refused(r, d + ['SPEC-003', '--by', 'human', '--reason', 'x'], 'lane branch speclane/fx/C')
+        sh(r.dir, 'git', 'branch', '-q', '-D', 'speclane/fx/C')
+        code, out = run(r.dir, RECORDS, 'defer', r.item, 'SPEC-003', '--by', 'human', '--reason', 'x')
+        self.assertEqual(code, 0, out)
+
+    def test_defer_refuses_spec_shape_types_and_elsewhere(self):
+        r = Item(self, [S('SPEC-001', 'A', status='draft')], ONE)
+        r.set_readme_fm({'type': 'chore'}); r.record('intake', type='chore', ask='x', source='y'); r.commit_all('chore')
+        self.refused(r, ['defer', r.item, 'SPEC-001', '--by', 'human', '--reason', 'x'], 'fixed spec shape')
+        r = self.item()
+        base = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+        sh(r.dir, 'git', 'switch', '-q', '-c', 'ahead')
+        for sid in ('SPEC-002', 'SPEC-003'):
+            r.set_fm(sid, 'status', 'done')
+        r.commit_all('ahead')
+        sh(r.dir, 'git', 'switch', '-q', base)
+        self.refused(r, ['defer', r.item, 'SPEC-003', '--by', 'human', '--reason', 'x'], 'got further on branch ahead')
+
+    def test_undefer_refusals(self):
+        r = self.item()
+        self.refused(r, ['undefer', r.item, 'SPEC-002', '--by', 'human'], 'SPEC-002 is draft, not deferred')
+        run(r.dir, RECORDS, 'defer', r.item, 'SPEC-002', '--by', 'human', '--reason', 'x')
+        self.refused(r, ['undefer', r.item, 'SPEC-002'], 'pass --by human')
+        r.record('finalize', verdict='pass', report='reports/validation.md'); r.commit_all('finalized')
+        self.refused(r, ['undefer', r.item, 'SPEC-002', '--by', 'human'], 'has passed finalize')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -38,6 +38,15 @@ Usage (from the repo root, or any directory inside it):
       committed with decisions.md and the ADR, so the item waits on you.
   python3 -I scripts/item_records.py decisions <item-dir>
       print the log as a `### Decisions made` list for a PR body (`- none` when empty). Prints text, not JSON.
+  python3 -I scripts/item_records.py defer <item-dir> <SPEC-NNN> --by human --reason TEXT
+      yours only (plan Decision 18): park a draft or approved spec. status: deferred, a one-line
+      deferred_reason after it, any approved_by line removed, the README Specifications row updated;
+      both files committed as `chore(items): <slug> defer SPEC-NNN` (execute's pre-flight checks that
+      subject). Refused for a spec whose code landed (a `Spec:` trailer on any branch), while a lane branch
+      of the item exists, when the item got further on another branch, and for types with a fixed spec shape.
+  python3 -I scripts/item_records.py undefer <item-dir> <SPEC-NNN> --by human
+      back to status: draft (approve it again), deferred_reason removed, README row updated, committed as
+      `chore(items): <slug> undefer SPEC-NNN`. Refused once finalize passed.
 Flags may come before or after the item. Prints JSON. Exit 0 on success (including "nothing to do"), 1 on an error.
 """
 import datetime
@@ -433,9 +442,11 @@ def approve_lead(root, item_abs, ids):
     return dict(approved=list(ids), by='lead', commit=sha)
 
 
-COMMANDS = ('write', 'human', 'redo', 'finalize', 'lead-check', 'approve', 'handoff-record', 'decision', 'decisions')
+COMMANDS = ('write', 'human', 'redo', 'finalize', 'lead-check', 'approve', 'handoff-record', 'decision', 'decisions',
+            'defer', 'undefer')
 VALUE_FLAGS = {'write': ('--by', '--why'), 'finalize': ('--verdict', '--report', '--with', '--why', '--advisory'),
-               'handoff-record': ('--json',), 'decision': ('--tier', '--adr', '--text')}
+               'handoff-record': ('--json',), 'decision': ('--tier', '--adr', '--text'),
+               'defer': ('--by', '--reason'), 'undefer': ('--by',)}
 BOOL_FLAGS = {'write': ('--fail',), 'finalize': ('--check',), 'approve': ('--lead',)}
 
 
@@ -589,6 +600,109 @@ def decision(root, item_abs, tier, adr, text):
     return dict(logged=entry, tier=tier, commit=sha)
 
 
+# ----------------------------------------------------------------------------- defer / undefer (plan Decision 18)
+DEFERRABLE = ('draft', 'approved')
+
+
+def readme_status(item_abs, sid, status):
+    """The README `## Specifications` row of one spec with its Status cell set. -> new README text, or None."""
+    p = os.path.join(item_abs, 'README.md')
+    t = st.read(p) or ''
+    sec = re.search(r'^## Specifications[ \t]*\n(.*?)(?=^## |\Z)', t, re.M | re.S)
+    if not sec:
+        return None
+
+    def row(m):
+        cells = m.group(0).split('|')
+        ids = re.findall(r'SPEC-\d+', cells[1]) if len(cells) > 1 else []
+        if len(cells) < 4 or not ids or ids[0] != sid:
+            return m.group(0)
+        cells[-2] = f' {status} '
+        return '|'.join(cells)
+    body = re.sub(r'^\|.*\|[ \t]*$', row, sec.group(1), flags=re.M)
+    return None if body == sec.group(1) else t[:sec.start(1)] + body + t[sec.end(1):]
+
+
+def _spec_fm(text, sid):
+    m = re.match(r'^\ufeff?---[ \t]*\n(.*?\n)---[ \t]*(\n|$)', text, re.S)
+    if not m:
+        raise st.Error(f'{sid}: no frontmatter')
+    return m.end(1)
+
+
+def _defer_common(root, item_abs, sid, by):
+    if by != 'human':
+        raise st.Error('only you defer or undefer a spec: pass --by human (the lead never runs this)')
+    if not sid or not re.match(r'^SPEC-\d+$', sid):
+        raise st.Error('name one spec: SPEC-NNN')
+    files = st.spec_files(item_abs)
+    if sid not in files:
+        raise st.Error(f'{sid}: no such spec in {os.path.basename(item_abs)}')
+    return files[sid]
+
+
+def defer(root, item_abs, sid, by, reason):
+    slug = os.path.basename(item_abs)
+    reason = re.sub(r'[\n\r\x85\u2028\u2029]+', ' ', str(reason or '')).strip()
+    if not reason:
+        raise st.Error('--reason is required: say why the spec is parked')
+    path = _defer_common(root, item_abs, sid, by)
+    text = st.read(path)
+    status = st.parse_fm(text).get('status')
+    if status not in DEFERRABLE:
+        raise st.Error(f'{sid} is {status}: only a draft or approved spec can be deferred')
+    typ = item_type(item_abs)
+    if typ in st.TYPES and st.TYPES[typ].get('specShape'):
+        raise st.Error(f'{typ} items have a fixed spec shape: a spec of one can\'t be deferred')
+    want = f'{slug}/{sid}'
+    log = git(root, 'log', 'HEAD', '--branches', '--remotes', '--format=%H%x09%(trailers:key=Spec,valueonly)')
+    if any(line.split('\t')[-1].strip() == want for line in log.splitlines()):
+        raise st.Error(f'{sid} has a `Spec: {want}` trailer commit: its code landed, so it can\'t be deferred')
+    lanes = git(root, 'for-each-ref', '--format=%(refname:short)', f'refs/heads/speclane/{slug}/').split()
+    if lanes:
+        raise st.Error(f'lane branch {", ".join(lanes)} exists: merge or prune it before deferring a spec')
+    far = st.elsewhere(root, st.reconcile(root, item_abs, st.load_config(root)))
+    if far:
+        raise st.Error(f'{slug} has got further on branch {far["branch"]}: defer it there')
+    end = _spec_fm(text, sid)
+    head = re.sub(r'^approved_by:[^\n]*\n', '', text[:end], flags=re.M)
+    head, n = re.subn(r'^(status:[ \t]*)[^\s#]+([^\n]*\n)', lambda m: f'{m.group(1)}deferred{m.group(2)}deferred_reason: {quote(reason)}\n',
+                      head, count=1, flags=re.M)
+    if n != 1:
+        raise st.Error(f'{sid}: no status: line in its frontmatter')
+    writes = {path: head + text[end:]}
+    rd = readme_status(item_abs, sid, 'deferred')
+    if rd is not None:
+        writes[os.path.join(item_abs, 'README.md')] = rd
+    sha = commit_writes(root, writes, [], f'chore(items): {slug} defer {sid}')
+    return dict(deferred=sid, reason=reason, commit=sha)
+
+
+def undefer(root, item_abs, sid, by):
+    slug = os.path.basename(item_abs)
+    path = _defer_common(root, item_abs, sid, by)
+    text = st.read(path)
+    status = st.parse_fm(text).get('status')
+    if status != 'deferred':
+        raise st.Error(f'{sid} is {status}, not deferred')
+    it = st.load_item(root, item_abs)
+    typ = st.parse_fm(st.read(os.path.join(item_abs, 'README.md'))).get('type') or st.INTERNAL
+    rules = (st.TYPES.get(typ) or {}).get('rules', [])          # legacy items: today's validation report counts as the pass
+    if (it['records'].get('finalize') or {}).get('exit') == 'pass' or any(st.TYPE_RULES[r]('finalize', it) for r in rules):
+        raise st.Error(f'{slug} has passed finalize: {sid} can\'t be undeferred; put the work in a new spec or item')
+    end = _spec_fm(text, sid)
+    head = re.sub(r'^deferred_reason:[^\n]*\n', '', text[:end], flags=re.M)
+    head, n = re.subn(r'^(status:[ \t]*)deferred([^\n]*\n)', r'\1draft\2', head, count=1, flags=re.M)
+    if n != 1:
+        raise st.Error(f'{sid}: no `status: deferred` line in its frontmatter')
+    writes = {path: head + text[end:]}
+    rd = readme_status(item_abs, sid, 'draft')
+    if rd is not None:
+        writes[os.path.join(item_abs, 'README.md')] = rd
+    sha = commit_writes(root, writes, [], f'chore(items): {slug} undefer {sid}')
+    return dict(undeferred=sid, status='draft', commit=sha)
+
+
 def decisions(item_abs):
     text = st.read(os.path.join(item_abs, DECISIONS)) or ''
     entries = [l for l in text.splitlines() if l.startswith('- ')]
@@ -635,6 +749,13 @@ def main(argv):
             if len(pos) != 1 or '--json' not in flags:
                 raise st.Error('usage: handoff-record <item-dir> --json FILE')
             res = handoff_record(root, item_abs, flags['--json'])
+        elif cmd in ('defer', 'undefer'):
+            if len(pos) != 2:
+                raise st.Error(f'usage: {cmd} <item-dir> <SPEC-NNN> --by human' + (' --reason TEXT' if cmd == 'defer' else ''))
+            if cmd == 'defer':
+                res = defer(root, item_abs, pos[1], flags.get('--by'), flags.get('--reason'))
+            else:
+                res = undefer(root, item_abs, pos[1], flags.get('--by'))
         elif cmd == 'approve':
             if not flags.get('--lead'):
                 raise st.Error('you approve by hand: set status: approved in each spec you accept '
