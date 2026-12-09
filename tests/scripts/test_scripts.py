@@ -398,6 +398,106 @@ class ConfigKeys(unittest.TestCase):
         self.assertIn('.gitignore', wt)
 
 
+# ======================================================================= parallel-lanes SPEC-003: lane branches in reconcile
+AB = [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', [])]
+
+
+def on_lane_branch(r, lane, sid, path=None):
+    """Commit sid's trailer commit on speclane/<slug>/<lane> only; the main tree stays on its branch."""
+    base = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+    sh(r.dir, 'git', 'checkout', '-q', '-b', f'speclane/{r.slug}/{lane}')
+    sha = r.commit_spec(sid, path=path)
+    sh(r.dir, 'git', 'checkout', '-q', base)
+    return sha
+
+
+class LaneBranches(unittest.TestCase):
+    def test_no_lane_branches_adds_no_keys(self):
+        r = Repo(self, [S('SPEC-001', 'A'), S('SPEC-002', 'B')], AB)
+        r.commit_spec('SPEC-001')
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0)
+        self.assertNotIn('unmerged', out)
+        self.assertNotIn('unreachable', out)
+
+    def test_commit_only_on_lane_branch_is_unmerged_and_committed(self):
+        r = Repo(self, [S('SPEC-001', 'A'), S('SPEC-002', 'B')], AB, cfg={'maxParallelLanes': 2})
+        sha = on_lane_branch(r, 'B', 'SPEC-002')
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0, out['errors'])
+        self.assertEqual(out['unmerged'], {'B': ['SPEC-002']})
+        self.assertEqual(out['specs']['SPEC-002']['status'], 'committed')
+        self.assertEqual(out['specs']['SPEC-002']['commits'], [sha])
+
+    def test_unmerged_lane_with_serial_config_is_a_preflight_error(self):
+        for cfg in (None, {'maxParallelLanes': 1}):
+            r = Repo(self, [S('SPEC-001', 'A'), S('SPEC-002', 'B')], AB, cfg=cfg)
+            on_lane_branch(r, 'B', 'SPEC-002')
+            before = r.digest()
+            code, out = r.run(STATE, r.item, '/s', '--write')
+            self.assertEqual(code, 1)
+            self.assertIn('lane prune fx --force', '\n'.join(out['errors']))
+            self.assertIn('parallel', '\n'.join(out['errors']))
+            self.assertEqual(r.digest(), before)
+
+    def test_merge_in_progress_is_a_preflight_error(self):
+        r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])])
+        open(r.p('.git', 'MERGE_HEAD'), 'w').write(r.head() + '\n')
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 1)
+        self.assertTrue(any('merge is in progress' in e for e in out['errors']), out['errors'])
+
+    def test_unreachable_sha_is_cleared_and_spec_goes_back_to_approved(self):
+        r = Repo(self, [S('SPEC-001', 'A', status='committed'), S('SPEC-002', 'B')], AB, cfg={'maxParallelLanes': 2})
+        sha = on_lane_branch(r, 'A', 'SPEC-001')
+        r.set_fm('SPEC-001', 'commits', f'[{sha}]'); r.commit_all()
+        sh(r.dir, 'git', 'branch', '-D', 'speclane/fx/A')       # e.g. lane prune --force
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0, out['errors'])
+        self.assertEqual(out['unreachable'], {'SPEC-001': [sha]})
+        self.assertEqual(r.fm('SPEC-001', 'commits'), f'[{sha}]', 'nothing written without --write')
+        code, out = r.run(STATE, r.item, '/s', '--write')
+        self.assertEqual((r.fm('SPEC-001', 'commits'), r.fm('SPEC-001', 'status')), ('[]', 'approved'))
+        self.assertIn('SPEC-001: 1 recorded commit(s) on no branch, cleared, committed -> approved', out['changes'])
+        self.assertEqual(out['input']['lanes'][0]['specs'][0]['status'], 'approved')
+
+    def test_approved_by_survives_write(self):
+        r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])])
+        p = r.p(r.item, 'specs', 'SPEC-001-x.md')
+        text = open(p).read().replace('status: approved\n', 'status: approved\napproved_by: lead\n', 1)
+        open(p, 'w').write(text)
+        r.commit_all()
+        r.commit_spec('SPEC-001')
+        code, out = r.run(STATE, r.item, '/s', '--write')
+        self.assertEqual(code, 0)
+        self.assertEqual(r.fm('SPEC-001', 'status'), 'committed')
+        self.assertEqual(r.fm('SPEC-001', 'approved_by'), 'lead')
+
+    def test_guard_checks_lane_worktrees(self):
+        r = Repo(self, [S('SPEC-001', 'A'), S('SPEC-002', 'B')], AB, cfg={'maxParallelLanes': 2})
+        wt = r.p('.speclane', 'worktrees', 'fx', 'B')
+        sh(r.dir, 'git', 'worktree', 'add', '-q', '-b', 'speclane/fx/B', wt)
+        open(r.p('.git', 'info', 'exclude'), 'a').write('/.speclane/worktrees/\n')
+        os.makedirs(os.path.join(wt, 'out'))
+        open(os.path.join(wt, 'out', 'SPEC-002.txt'), 'w').write('half')
+        code, out = r.run(STATE, r.item, '/s', '--write')
+        self.assertEqual(code, 2)
+        self.assertEqual(len(out['dirty']), 1)
+        d = out['dirty'][0]
+        self.assertEqual((d['spec'], d['paths']), ('SPEC-002', ['out/SPEC-002.txt']))
+        self.assertEqual(os.path.realpath(d['worktree']), os.path.realpath(wt))
+
+    def test_single_spec_refuses_unmerged_lane(self):
+        r = Repo(self, [S('SPEC-001', 'A'), S('SPEC-002', 'B')], AB, cfg={'maxParallelLanes': 2})
+        on_lane_branch(r, 'B', 'SPEC-002')
+        code, out = r.run(SINGLE, r.item, 'SPEC-002', '/s')
+        self.assertEqual(code, 1)
+        self.assertIn('unmerged', out['refused'])
+        self.assertIn('/speclane:execute fx', out['refused'])
+        code, out = r.run(SINGLE, r.item, 'SPEC-001', '/s')
+        self.assertEqual(code, 0, out)
+
+
 # ======================================================================= SPEC-011: results script (§6), bookkeeping, single-spec
 class ResultsScript(unittest.TestCase):
     def setUp(self):
