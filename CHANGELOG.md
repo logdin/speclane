@@ -1,11 +1,16 @@
 # Changelog
 
+## 0.3.1 (2026-12-09)
+
+Lane groups in `/workflows` name their specs.
+
+- execute-lanes: each lane's group in `/workflows` now says what the lane is for, built from its spec titles: `Lane A · Config keys → Lane helper` instead of `Lane A`. Labels are cut at 60 characters. A lane whose specs have no titles still shows `Lane A`. The execute skill now sends each spec's `title` in the workflow input, in both full and single-spec runs.
+
 ## 0.3.0 (2026-12-09)
 
 Parallel lanes (opt-in) and the flows file.
 
 - **Parallel lanes (opt-in).** New config key `maxParallelLanes` (default 1) lets `/speclane:execute` run independent lanes at the same time, in waves: each lane in its own git worktree under `worktreeDir` (default `.speclane/worktrees`) on a branch `speclane/<item>/<lane>`. Between waves the skill merges each finished lane (never rebases), runs the project's checks after every real merge commit, and records state; a lane is `done` only once it merged and its check passed. Lanes that share a `## Files` path never share a wave (lane rule 6). A merge conflict, dirty overlap, branch switch or failed check stops the run and adds a `questions.md` entry; the summary prints the recovery (`git revert -m 1` for a failed check, `lane prune <item> --force` to drop lane work). New `commands.setup` runs once in each new worktree. The default (1) keeps today's behaviour: serial lanes in the main tree, same dry-run output. Schema: the new keys (`maxParallelLanes`, `worktreeDir`, `commands.setup`) are in the current schema; a config pinned to an older schema URL rejects them (`additionalProperties: false`), so move a tagged `$schema` URL to a release that has them before adding them. Runbook: new "Parallel runs" section.
-- execute-lanes: each lane's group in `/workflows` now says what the lane is for, built from its spec titles: `Lane A · Config keys → Lane helper` instead of `Lane A`. Labels are cut at 60 characters. A lane whose specs have no titles still shows `Lane A`. The execute skill now sends each spec's `title` in the workflow input, in both full and single-spec runs.
 
 - **The phase library and flows are one file, `flows.json`** (ADR-0007). `scripts/item_state.py` loads and validates it at start; exit checks and type rules stay in Python behind registered names. No behaviour changes. `/speclane:status`'s HTML view labels `provisional` types (`refactor`, `spike`). `docs/config.md` no longer says that nothing reads `flows`.
 
