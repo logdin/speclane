@@ -35,7 +35,7 @@ item_records.py decisions <item>     # prints '### Decisions made' then entries,
 
 - Entry line in `{item}/decisions.md`: `- <YYYY-MM-DD> · <tier> · <ADR-NNNN|none> · <text>`; `extends` or `--adr none` prefix the text with `[review] `; `ask` with `[yours] `.
 - `fits`/`extends`: commit `decisions.md` alone.
-- `ask`: `--adr` must name a file whose Status is `Proposed`; also append an open question `- [ ] Q<n>: accept or reject Proposed ADR-NNNN (<text>) (decision, <date>)` to `questions.md`; commit `decisions.md`, `questions.md` and the ADR file together.
+- `ask`: `--adr` must name a file whose `- **Status:**` value's first word is `Proposed`; also append an open question `- [ ] Q<n>: accept or reject Proposed ADR-NNNN (<text>) (decision, <date>)` to `questions.md`; commit `decisions.md`, `questions.md` and the ADR file together.
 - `--adr` resolves via `resolve_entries` unless `none`. Text: `\n`, `\r`, `\x85`, U+2028, U+2029 become spaces; a leading `- [` is escaped.
 - Refused (exit 1): unresolved `--adr`; `ask` with a non-Proposed ADR; `speclane/` branch; `elsewhere` set.
 

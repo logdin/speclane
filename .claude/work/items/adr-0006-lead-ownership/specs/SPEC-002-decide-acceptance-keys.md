@@ -40,13 +40,13 @@ def resolve_entries(root: str, item_abs: str, value: str) -> tuple[list[dict], l
 def is_ask_tier(adr_path: str) -> bool   # a line before the first '## ' matches ^- \*\*Tier:\*\* ask\b
 ```
 
-`write` refusals (exit 1, `errors[]`, no record written, nothing staged): `accepted_by` ≠ `human`; `accepted_by` without `--by human`; either key with `--fail`; `accepted_by` without non-empty `accepted_files` or the reverse; either key on a phase other than `decide`; an unresolved entry in `files` or `accepted_files`; an accepted ADR whose `Status` line isn't `Accepted`.
+`write` refusals (exit 1, `errors[]`, no record written, nothing staged): `accepted_by` ≠ `human`; `accepted_by` without `--by human`; either key with `--fail`; `accepted_by` without non-empty `accepted_files` or the reverse; either key on a phase other than `decide`; an unresolved entry in `files` or `accepted_files`; an accepted ADR whose `- **Status:**` value's first word isn't `Accepted` (real lines read `Accepted (2026-12-08)` or `Accepted, provisional (…)`).
 
 ## Acceptance
 
 ### Functional
 - [ ] **Given** an item with `docs/a.md`, **When** `item_records.py write <item> decide --by human files=docs/a.md accepted_by=human accepted_files=docs/a.md`, **Then** it exits 0 and `phases/decide.md` has both keys.
-- [ ] **Each** of these exits 1 with no record on disk and nothing staged: `accepted_by=lead`; `accepted_by=human` without `--by human`; with `--fail`; without `accepted_files`; `accepted_files` without `accepted_by`; `accepted_by` on `intake`; `docs/missing.md` or `ADR-9999` in either key; `../x.md`; an accepted ADR whose Status is `Proposed`.
+- [ ] **Each** of these exits 1 with no record on disk and nothing staged: `accepted_by=lead`; `accepted_by=human` without `--by human`; with `--fail`; without `accepted_files`; `accepted_files` without `accepted_by`; `accepted_by` on `intake`; `docs/missing.md` or `ADR-9999` in either key; `../x.md`; an accepted ADR whose Status is `Proposed`. An accepted ADR whose line is `- **Status:** Accepted, provisional (2026-12-07). …` (as ADR-0004's) is accepted.
 - [ ] **Given** `{item}/docs/adr/0007-x.md` and `{root}/docs/adr/0007-y.md`, `ADR-0007` resolves to the item's file; with only the root file, to that. `./docs/a.md` and `docs/a.md` resolve to one entry.
 - [ ] `is_ask_tier` is true for a file with header line `- **Tier:** ask`, false when that line sits below the first `## `.
 - [ ] A decide record with only `files` (no acceptance keys) still writes and passes.

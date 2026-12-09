@@ -34,14 +34,14 @@ item_records.py lead-check <item>                    # JSON lead_status(); exit 
 item_records.py approve --lead <item> <SPEC-NNN>...  # JSON; exit 0 ok, 1 refused with errors[] and no file changed
 ```
 
-Refusals: `approve` not in the type's `leadable` ("approve isn't leadable for refactor: approvals stay yours"); lead off; reconcile not at `phase: approve`, `state: active`; `elsewhere` set; current branch under `speclane/`; any non-`None` `lead_approvable` reason; unknown spec id; bare `approve` without `--lead` ("you approve by hand"). One refused spec refuses the call. On success, one `commit_writes`: each named spec's `status: draft` → `status: approved` with `approved_by: lead` inserted on the next line, every other byte kept; the commit holds those specs, `README.md`, `context/PLAN.md` and `reports/handoff-check.md`; message `chore(items): <slug> approve (lead) SPEC-001, SPEC-002`.
+Refusals: `approve` not in the type's `leadable` ("approve isn't leadable for refactor: approvals stay yours"); lead off; reconcile not at `phase: approve`, `state: active`; `elsewhere` set; current branch under `speclane/`; any non-`None` `lead_approvable` reason; unknown spec id; a named spec that isn't a draft ("SPEC-NNN is not a draft (status: X)"); bare `approve` without `--lead` ("you approve by hand"). One refused spec refuses the call. On success, one `commit_writes`: each named spec's `status: draft` → `status: approved` with `approved_by: lead` inserted on the next line, every other byte kept; the commit holds those specs plus any of `README.md`, `context/PLAN.md` and `reports/handoff-check.md` that have changes (after SPEC-006 the report is usually already committed by `handoff-record`), and no other path; message `chore(items): <slug> approve (lead) SPEC-001, SPEC-002`.
 
 ## Acceptance
 
 ### Functional
 - [ ] `lead-check` exits 0 with `lead_status()` JSON on a qualifying item, and 1 with the same `why` for each SPEC-003 off case.
-- [ ] **Given** an approvable feature item, **When** `approve --lead <item> SPEC-001 SPEC-002`, **Then** both specs have `status: approved` and `approved_by: lead`, every other frontmatter line is byte-identical, and exactly one commit holds only the two specs, `README.md`, `context/PLAN.md` and `reports/handoff-check.md`.
-- [ ] **Each** refusal above exits 1, names its reason, and changes no file (including one refused spec among several, and a `speclane/x/A` branch).
+- [ ] **Given** an approvable feature item, **When** `approve --lead <item> SPEC-001 SPEC-002`, **Then** both specs have `status: approved` and `approved_by: lead`, every other frontmatter line is byte-identical, and exactly one commit holds the two specs and no path outside {those specs, `README.md`, `context/PLAN.md`, `reports/handoff-check.md`}.
+- [ ] **Each** refusal above exits 1, names its reason, and changes no file (including one refused spec among several, a `speclane/x/A` branch, and a named spec at `approved` or `deferred`).
 - [ ] **Given** a pre-commit hook that rejects the commit, every spec is left as it was; after removing the hook a retry succeeds.
 - [ ] **Given** a spec with `approved_by: lead`, **When** execute's state script runs with `--write`, **Then** the line survives.
 - [ ] `git grep -n "approved_by: lead" -- scripts` matches only `scripts/item_records.py`.

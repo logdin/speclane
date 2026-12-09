@@ -30,7 +30,7 @@ ADR-0006 decision 7 (marked Proposed in the accepted ADR) lets the lead loop an 
 
 ## Interfaces
 
-- `board_answers: ["Q3", ...]`: ids of answered (`- [x]`) questions whose continuation lines contain `source: board`; open questions never count; `[]` otherwise. Present for every item.
+- `board_answers: ["Q3", ...]`: ids of answered (`- [x]` or `- [X]`) questions whose continuation lines contain `source: board`; open questions never count; `[]` otherwise. Present for every item.
 - `/speclane:next {item} --until finalize`: refused unless `item_records.py lead-check {item}` exits 0; any other `--until` value refused. Loop: §3a, §3b, stop checks, §3c; repeat regardless of `run`.
 - Stop checks between §3b and §3c on every pass, including the first, first match wins: 1. `phase: finalize` ("run `/speclane:finalize {item}` yourself"); 2. `state` is `waiting-on-human`, `blocked`, `error`, `done` or `dropped`, or `elsewhere` set; 3. `board_answers` holds an answer not yet shown in this loop (at entry all count as not shown): print each with its `answered_by` line and stop; 4. `lead.ask_tier` non-empty; 5. no progress (same phase and state as after the previous pass).
 - The loop never pushes, opens a PR, merges, or rewrites history.

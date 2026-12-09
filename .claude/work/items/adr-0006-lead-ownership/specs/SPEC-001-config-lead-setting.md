@@ -27,7 +27,7 @@ agents:
 | MODIFY | `schema/speclane.schema.json` | `$defs.flowLead` = full copy of `$defs.flow` plus `lead: boolean`; used by types with `leadable`; drop "Only waive and run" |
 | MODIFY | `docs/config.md` | `lead` row in the `flows` table, linking ADR-0006 |
 | MODIFY | `tests/scripts/test_item_state.py` | Config cases |
-| MODIFY | `tests/static_test.py` | `flowLead` types equal `leadable` types; `flows.json` unchanged |
+| MODIFY | `tests/static_test.py` | `flowLead` types equal `leadable` types |
 | TEST   | `tests/check_examples.py` | Existing — validates examples against the schema |
 
 ## Interfaces
@@ -43,7 +43,8 @@ agents:
 - [ ] **Given** `flows.bug.lead: true`, **Then** `item_state.py` exits 1 with `flows.bug.lead: bug has no leadable phases (flows.json)`; **given** `flows.feature.lead: "yes"`, it exits 1 with an error containing `must be true or false`.
 - [ ] **Given** `flows.feature.foo: 1`, **Then** it exits 1 with an error containing `waive, run and lead`.
 - [ ] **Given** an inline config, **When** `tests/check_examples.check()` validates it against the schema, **Then** `lead` is accepted under `feature` and `refactor` and rejected under `bug`.
-- [ ] A static test asserts the set of `flows` properties in the schema that use `flowLead` equals the set of `flows.json` types with a non-empty `leadable`, and that `flows.json` is byte-identical to `git show main:flows.json`.
+- [ ] A static test asserts the set of `flows` properties in the schema that use `flowLead` equals the set of `flows.json` types with a non-empty `leadable`.
+- [ ] `git diff --quiet main -- flows.json` exits 0 (`flows.json` is unchanged; an acceptance command, not a static test, because CI's shallow checkout has no `main` and later `flows.json` changes must stay possible).
 - [ ] `docs/config.md` documents `lead` in the `flows` table with a link to `adr/0006-lead-owns-delivery-after-doc-set-acceptance.md`; `git grep -n "Only waive and run" schema docs` prints nothing.
 
 ### Tests

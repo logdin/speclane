@@ -34,7 +34,7 @@ The last spec documents `deferred` and fences it off from the lead: init's lead 
 
 ### Functional
 - [ ] `skills/init/spec-template.md`'s `status:` comment lists `deferred` as yours, via `item_records.py defer`.
-- [ ] `docs/runbook.md` lists `deferred` in its State statuses and has a `## Deferring a spec` (or `### Deferring a spec`) section covering: the `defer`/`undefer` commands with `--by human`; which specs can be deferred (draft or approved, no trailer commit, no lane branch, no `specShape` type); don't defer while execute runs on that tree; undefer refused after finalize passed; what execute, `item_state` and finalize do with a deferred spec; the migration (`defer .claude/work/items/parallel-lanes SPEC-009`); the rollback (undefer first).
+- [ ] `docs/runbook.md` lists `deferred` in its State statuses and has a `## Deferring a spec` (or `### Deferring a spec`) section covering: the `defer`/`undefer` commands with `--by human`; which specs can be deferred (draft or approved, no trailer commit, no lane branch, no `specShape` type); don't defer while execute runs on that tree; undefer refused after finalize passed; what execute, `item_state` and finalize do with a deferred spec; the migration (`item_records.py defer .claude/work/items/parallel-lanes SPEC-009 --by human --reason "outbox writer not built (ADR-0005)"`); the rollback (undefer first).
 - [ ] Static tests: `skills/next/SKILL.md` and the lead-mode section of `skills/init/SKILL.md` each contain the exact sentence "Never run `item_records.py defer` or `undefer`: deferring a spec is yours."
 - [ ] `/speclane:next`'s §4 report text names deferred specs.
 - [ ] `CHANGELOG.md` `## Unreleased` lists the `deferred` status, `defer` and `undefer`.
