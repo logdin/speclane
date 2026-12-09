@@ -224,6 +224,19 @@ class StateScript(unittest.TestCase):
         self.assertEqual(out['input']['lanes'][0]['specs'][0]['status'], 'committed')
         self.assertEqual(out['order'], ['A: SPEC-001 -> SPEC-002'])
 
+    def test_write_keeps_the_leads_approved_by_line(self):
+        # ADR-0006 SPEC-005: approve --lead writes approved_by after status:; --write must keep it.
+        r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])])
+        p = r.p(r.item, 'specs', 'SPEC-001-x.md')
+        text = open(p).read()
+        open(p, 'w').write(text.replace('status: approved\n', 'status: approved\napproved_by: lead\n', 1))
+        r.commit_all('lead approval')
+        r.commit_spec('SPEC-001')
+        code, out = r.run(STATE, r.item, '/skill', '--write')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.fm('SPEC-001', 'status'), 'committed')
+        self.assertEqual(r.fm('SPEC-001', 'approved_by'), 'lead')
+
     def test_write_twice_is_forward_only_and_blocked_stays_blocked(self):
         specs = [S('SPEC-001', 'A', status='blocked', reason='"x"'), S('SPEC-002', 'A'), S('SPEC-003', 'A'), S('SPEC-004', 'B')]
         r = Repo(self, specs, TWO_LANES)

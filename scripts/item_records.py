@@ -22,7 +22,13 @@ Usage (from the repo root, or any directory inside it):
   python3 -I scripts/item_records.py redo <item-dir> <phase>
       delete that phase's record and every later record of the item's flow, in one commit.
       Refused for derived phases (spec, approve, execute): they keep no record.
-Prints JSON. Exit 0 on success (including "nothing to do"), 1 on an error.
+  python3 -I scripts/item_records.py lead-check <item-dir>
+      print item_state.lead_status() (ADR-0006 lead mode). Exit 0 when lead mode is on, 1 (same why) when off.
+  python3 -I scripts/item_records.py approve --lead <item-dir> <SPEC-NNN>...
+      the lead's approval: each named draft becomes `status: approved` plus an approved_by line naming the
+      lead, all or nothing, in one commit. Refused unless lead mode is on, approve is leadable for the type,
+      the item is at approve (active), and every named spec is an approvable draft. You approve by hand.
+Flags may come before or after the item. Prints JSON. Exit 0 on success (including "nothing to do"), 1 on an error.
 """
 import datetime
 import json
@@ -338,53 +344,160 @@ def redo(root, item_abs, phase):
     return dict(removed=[os.path.basename(p)[:-3] for p in gone], commit=sha)
 
 
+# ----------------------------------------------------------------------------- lead mode (ADR-0006)
+class Refused(st.Error):
+    """A refusal with one error per reason."""
+    def __init__(self, errors):
+        super().__init__('; '.join(errors))
+        self.errors = list(errors)
+
+
+def lead_of(root, item_abs, cfg=None):
+    cfg = cfg or st.load_config(root)
+    typ = st.parse_fm(st.read(os.path.join(item_abs, 'README.md'))).get('type') or st.INTERNAL
+    if typ not in st.FLOWS:
+        raise st.Error(f'unknown type {typ!r}')
+    return typ, st.lead_status(root, item_abs, cfg, typ, st.load_item(root, item_abs)['records'])
+
+
+def lead_check(root, item_abs):
+    _, lead = lead_of(root, item_abs)
+    return lead, 0 if lead['on'] else 1
+
+
+def on_lane_branch(root):
+    return st.current_branch(root).startswith('speclane/')
+
+
+def approve_lead(root, item_abs, ids):
+    """approve --lead: guarded and all-or-nothing (plan Decision 10)."""
+    cfg = st.load_config(root)
+    slug = os.path.basename(item_abs)
+    typ, lead = lead_of(root, item_abs, cfg)
+    if 'approve' not in lead['leadable']:
+        raise st.Error(f"approve isn't leadable for {typ}: approvals stay yours")
+    if not lead['on']:
+        raise st.Error(f'lead mode is off: {lead["why"]}')
+    if on_lane_branch(root):
+        raise st.Error(f'on lane branch {st.current_branch(root)}: run this from the session worktree')
+    if not ids:
+        raise st.Error('name the specs to approve: approve --lead <item> SPEC-NNN...')
+    files = st.spec_files(item_abs)
+    errors = []
+    for sid in ids:
+        if sid not in files:
+            errors.append(f'{sid}: no such spec in {slug}')
+            continue
+        status = st.parse_fm(st.read(files[sid])).get('status')
+        if status != 'draft':
+            errors.append(f'{sid} is not a draft (status: {status})')
+    if errors:
+        raise Refused(errors)
+    s = st.reconcile(root, item_abs, cfg)
+    if s.get('state') == 'error':
+        raise st.Error(f'{slug} is in error ({s.get("why")}: {"; ".join(s.get("errors") or [])}), not approve (active)')
+    reasons = st.lead_approvable(root, item_abs, lead, s.get('specs') or {})
+    errors = [f'{sid}: {reasons.get(sid) or "not a draft"}' for sid in ids if sid not in reasons or reasons[sid]]
+    if errors:
+        raise Refused(errors)
+    if (s.get('phase'), s.get('state')) != ('approve', 'active'):
+        raise st.Error(f'{slug} is at {s.get("phase")} ({s.get("state")}: {s.get("why")}), not approve (active)')
+    far = st.elsewhere(root, s)
+    if far:
+        raise st.Error(f'{slug} has got further on branch {far["branch"]}: approve it there')
+    writes = {}
+    for sid in ids:
+        text = st.read(files[sid])
+        m = re.match(r'^\ufeff?---[ \t]*\n(.*?\n)---[ \t]*(\n|$)', text, re.S)
+        fm_end = m.end(1) if m else 0
+        new, n = re.subn(r'^(status:[ \t]*)draft([^\n]*\n)', r'\1approved\2approved_by: lead\n', text[:fm_end], count=1, flags=re.M)
+        if n != 1:
+            raise st.Error(f'{sid}: no `status: draft` line in its frontmatter')
+        writes[files[sid]] = new + text[fm_end:]
+    extra = []
+    for rel in ('README.md', os.path.join('context', 'PLAN.md'), st.HANDOFF):
+        p = os.path.join(item_abs, rel)
+        if os.path.isfile(p) and git(root, 'status', '--porcelain', '--', os.path.relpath(p, root)).strip():
+            extra.append(p)
+    sha = commit_writes(root, writes, extra, f'chore(items): {slug} approve (lead) {", ".join(ids)}')
+    return dict(approved=list(ids), by='lead', commit=sha)
+
+
+COMMANDS = ('write', 'human', 'redo', 'finalize', 'lead-check', 'approve')
+VALUE_FLAGS = {'write': ('--by', '--why'), 'finalize': ('--verdict', '--report', '--with', '--why', '--advisory')}
+BOOL_FLAGS = {'write': ('--fail',), 'finalize': ('--check',), 'approve': ('--lead',)}
+
+
+def parse(cmd, args):
+    """-> (positionals, {flag: value or True}, [--with values]). Flags may come before or after the item."""
+    pos, flags, with_, rest = [], {}, [], list(args)
+    while rest:
+        a = rest.pop(0)
+        if a in VALUE_FLAGS.get(cmd, ()):
+            if not rest:
+                raise st.Error(f'{a} needs a value')
+            v = rest.pop(0)
+            if a == '--with':
+                with_.append(v)
+            else:
+                flags[a] = v
+        elif a in BOOL_FLAGS.get(cmd, ()):
+            flags[a] = True
+        elif a.startswith('--'):
+            raise st.Error(f'unexpected argument {a!r}')
+        else:
+            pos.append(a)
+    return pos, flags, with_
+
+
 def main(argv):
-    if len(argv) < 2 or argv[0] not in ('write', 'human', 'redo', 'finalize'):
+    if not argv or argv[0] not in COMMANDS or argv[0] in ('-h', '--help'):
         print(__doc__.strip(), file=sys.stderr)
         return 1
+    cmd = argv[0]
+    code = 0
     try:
+        pos, flags, with_ = parse(cmd, argv[1:])
+        if not pos:
+            raise st.Error(f'usage: {cmd} <item-dir> ... (see --help)')
         root = st.repo_root()
-        item_abs = resolve(root, argv[1])
-        if argv[0] == 'human':
+        item_abs = resolve(root, pos[0])
+        if cmd == 'human':
             res = human(root, item_abs)
-        elif argv[0] == 'finalize':
-            kw, with_, rest = {}, [], argv[2:]
-            while rest:
-                a = rest.pop(0)
-                if a == '--check':
-                    kw['check'] = True
-                elif a in ('--verdict', '--report', '--with', '--why', '--advisory') and rest:
-                    v = rest.pop(0)
-                    if a == '--with':
-                        with_.append(v)
-                    else:
-                        kw[a[2:]] = v
-                else:
-                    raise st.Error(f'unexpected argument {a!r}')
+        elif cmd == 'finalize':
+            if len(pos) != 1:
+                raise st.Error(f'unexpected argument {pos[1]!r}')
+            kw = {k[2:]: v for k, v in flags.items()}
             res = finalize(root, item_abs, with_=with_, **kw)
-        elif argv[0] == 'redo':
-            if len(argv) != 3:
+        elif cmd == 'redo':
+            if len(pos) != 2:
                 raise st.Error('usage: redo <item-dir> <phase>')
-            res = redo(root, item_abs, argv[2])
+            res = redo(root, item_abs, pos[1])
+        elif cmd == 'lead-check':
+            if len(pos) != 1:
+                raise st.Error('usage: lead-check <item-dir>')
+            res, code = lead_check(root, item_abs)
+        elif cmd == 'approve':
+            if not flags.get('--lead'):
+                raise st.Error('you approve by hand: set status: approved in each spec you accept '
+                               '(approve --lead is the lead\'s command)')
+            res = approve_lead(root, item_abs, pos[1:])
         else:
-            if len(argv) < 3:
+            if len(pos) < 2:
                 raise st.Error('usage: write <item-dir> <phase> [--fail] [--by WHO] [--why TEXT] [key=value ...]')
-            ex, by, why, outputs, rest = 'pass', 'agent', None, {}, argv[3:]
-            while rest:
-                a = rest.pop(0)
-                if a == '--fail':
-                    ex = 'fail'
-                elif a in ('--by', '--why') and rest:
-                    v = rest.pop(0)
-                    by, why = (v, why) if a == '--by' else (by, v)
-                elif '=' in a:
-                    k, v = a.split('=', 1)
-                    outputs[k] = v
-                else:
+            outputs = {}
+            for a in pos[2:]:
+                if '=' not in a:
                     raise st.Error(f'unexpected argument {a!r}')
-            res = write(root, item_abs, argv[2], ex, by, why, outputs)
+                k, v = a.split('=', 1)
+                outputs[k] = v
+            res = write(root, item_abs, pos[1], 'fail' if flags.get('--fail') else 'pass',
+                        flags.get('--by', 'agent'), flags.get('--why'), outputs)
         print(json.dumps(res, indent=1))
-        return 0
+        return code
+    except Refused as e:
+        print(json.dumps(dict(errors=e.errors), indent=1))
+        return 1
     except st.Error as e:
         print(json.dumps(dict(errors=[str(e)]), indent=1))
         return 1

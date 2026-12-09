@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 from test_scripts import ROOT, S, sh
-from test_item_state import DIAG, ONE, Item, lead_item
+from test_item_state import DIAG, ONE, Item, approvable_item, lead_item, write_handoff
 
 RECORDS = os.path.join(ROOT, 'scripts', 'item_records.py')
 ITEM_STATE = os.path.join(ROOT, 'scripts', 'item_state.py')
@@ -554,6 +554,127 @@ class Inbox(unittest.TestCase):
         self.assertEqual((row['state'], row['why']), ('waiting-on-human', 'answer Q1 in questions.md'))
         open(r.p(r.item, 'questions.md'), 'w').write('- [x] Q1: Which time zone? (execute, 2026-12-07) → UTC\n')
         self.assertEqual((inbox()['phase'], inbox()['state']), ('execute', 'active'))
+
+
+class LeadCommands(unittest.TestCase):
+    """ADR-0006 SPEC-005: lead-check and approve --lead."""
+
+    def ready(self, **kw):
+        r = approvable_item(self, **kw)
+        write_handoff(r, clean=('SPEC-001', 'SPEC-002'))
+        return r
+
+    def snap(self, r):
+        return (sh(r.dir, 'git', 'rev-parse', 'HEAD'), r.digest(), sh(r.dir, 'git', 'status', '--porcelain'))
+
+    def refused(self, r, args, msg):
+        before = self.snap(r)
+        code, out = run(r.dir, RECORDS, 'approve', *args)
+        self.assertEqual(code, 1, (args, out))
+        self.assertIn(msg, ' | '.join(out['errors']), args)
+        self.assertEqual(self.snap(r), before, args)
+        return out
+
+    def test_lead_check_on_and_off(self):
+        r = lead_item(self)
+        code, out = run(r.dir, RECORDS, 'lead-check', r.item)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, r.state()[1]['lead'])
+        self.assertTrue(out['on'])
+        W = {'review': 'none'}
+        for kw in (dict(cfg=None), dict(cfg={'flows': {'feature': {'lead': False}}}), dict(cfg={'flows': {'feature': {'lead': True, 'waive': W}}}),
+                   dict(readme={'type': 'feature', 'waivers': W}), dict(decide=False), dict(accepted=None),
+                   dict(accepted='docs/plan.md, docs/missing.md'), dict(rows=())):
+            r = lead_item(self, **kw)
+            if kw.get('rows') == ():
+                open(r.p(r.item, 'docs', 'plan.md'), 'w').write('# no breakdown\n')
+                r.commit_all('no breakdown')
+            code, out = run(r.dir, RECORDS, 'lead-check', r.item)
+            self.assertEqual(code, 1, kw)
+            self.assertFalse(out['on'])
+            self.assertEqual(out['why'], r.state()[1]['lead']['why'], kw)
+            self.assertTrue(out['why'], kw)
+
+    def test_approve_lead_commits_exactly_the_specs(self):
+        r = self.ready()
+        before = {s: r.spec_text(s) for s in ('SPEC-001', 'SPEC-002')}
+        open(r.p('wip.txt'), 'w').write('not mine\n')
+        code, out = run(r.dir, RECORDS, 'approve', '--lead', r.item, 'SPEC-001', 'SPEC-002')
+        self.assertEqual(code, 0, out)
+        for s in ('SPEC-001', 'SPEC-002'):
+            want = before[s].replace('status: draft\n', 'status: approved\napproved_by: lead\n', 1)
+            self.assertEqual(r.spec_text(s), want)
+        files = sh(r.dir, 'git', 'show', '--name-only', '--format=', 'HEAD').split()
+        self.assertEqual(sorted(files), [f'{r.item}/specs/SPEC-001-x.md', f'{r.item}/specs/SPEC-002-x.md'])
+        self.assertEqual(sh(r.dir, 'git', 'log', '-1', '--format=%s').strip(), 'chore(items): fx approve (lead) SPEC-001, SPEC-002')
+        self.assertIn('?? wip.txt', sh(r.dir, 'git', 'status', '--porcelain'))
+        self.assertEqual(r.state()[1]['phase'], 'execute')
+
+    def test_approve_lead_takes_changed_readme_plan_and_report_only(self):
+        r = self.ready()
+        os.makedirs(r.p(r.item, 'context'))
+        open(r.p(r.item, 'context', 'PLAN.md'), 'w').write('plan\n')
+        with open(r.p(r.item, 'README.md'), 'a') as f:
+            f.write('\nmore\n')
+        open(r.p(r.item, 'notes.md'), 'w').write('not this\n')
+        code, out = run(r.dir, RECORDS, 'approve', r.item, '--lead', 'SPEC-001', 'SPEC-002')
+        self.assertEqual(code, 0, out)
+        files = sorted(sh(r.dir, 'git', 'show', '--name-only', '--format=', 'HEAD').split())
+        self.assertEqual(files, sorted(f'{r.item}/{f}' for f in ('README.md', 'context/PLAN.md', 'specs/SPEC-001-x.md', 'specs/SPEC-002-x.md')))
+        self.assertIn('notes.md', sh(r.dir, 'git', 'status', '--porcelain'))
+
+    def test_refusals_change_nothing(self):
+        r = self.ready()
+        self.refused(r, [r.item, 'SPEC-001'], 'you approve by hand')
+        self.refused(r, ['--lead', r.item, 'SPEC-009'], 'SPEC-009: no such spec')
+        open(r.p(r.item, 'specs', 'SPEC-002-x.md'), 'a').write('edited\n')
+        out = self.refused(r, ['--lead', r.item, 'SPEC-001', 'SPEC-002'], 'SPEC-002: changed since its hand-off check')
+        self.assertEqual(len(out['errors']), 1)
+        r = self.ready(typ='refactor')
+        self.refused(r, ['--lead', r.item, 'SPEC-001'], "approve isn't leadable for refactor: approvals stay yours")
+        r = self.ready(cfg=None)
+        self.refused(r, ['--lead', r.item, 'SPEC-001'], 'lead mode is off: not opted in')
+        r = self.ready(review=False)                                     # at review, not approve
+        self.refused(r, ['--lead', r.item, 'SPEC-001'], 'not approve (active)')
+        r = self.ready(rows=(('SPEC-001', 'SPEC-001 title'),))           # approve is waiting on you
+        self.refused(r, ['--lead', r.item, 'SPEC-001'], 'not approve (active)')
+        r = self.ready()
+        sh(r.dir, 'git', 'switch', '-q', '-c', 'speclane/x/A')
+        self.refused(r, ['--lead', r.item, 'SPEC-001'], 'lane branch speclane/x/A')
+
+    def test_named_spec_that_is_not_a_draft(self):
+        specs = [S('SPEC-001', 'A', status='approved'), S('SPEC-002', 'A', status='draft', deps=['SPEC-001'])]
+        r = approvable_item(self, specs=specs)
+        write_handoff(r, clean=('SPEC-002',), checked=['SPEC-002'])
+        self.refused(r, ['--lead', r.item, 'SPEC-001', 'SPEC-002'], 'SPEC-001 is not a draft (status: approved)')
+        r.set_fm('SPEC-001', 'status', 'deferred')
+        self.refused(r, ['--lead', r.item, 'SPEC-001'], 'SPEC-001 is not a draft (status: deferred)')
+
+    def test_refused_when_the_item_got_further_elsewhere(self):
+        r = self.ready()
+        wt = tempfile.mkdtemp(prefix='speclane-wt-')
+        os.rmdir(wt)
+        self.addCleanup(shutil.rmtree, wt, True)
+        sh(r.dir, 'git', 'worktree', 'add', '-q', '-b', 'feat', wt)
+        for s in ('SPEC-001', 'SPEC-002'):
+            p = os.path.join(wt, r.item, 'specs', f'{s}-x.md')
+            text = open(p).read()
+            open(p, 'w').write(text.replace('status: draft', 'status: approved'))
+        self.refused(r, ['--lead', r.item, 'SPEC-001', 'SPEC-002'], 'got further on branch feat')
+
+    def test_a_rejected_commit_leaves_every_spec_and_a_retry_works(self):
+        r = self.ready()
+        before = self.snap(r)
+        hook = r.p('.git', 'hooks', 'pre-commit')
+        open(hook, 'w').write('#!/bin/sh\nexit 1\n')
+        os.chmod(hook, 0o755)
+        code, out = run(r.dir, RECORDS, 'approve', '--lead', r.item, 'SPEC-001', 'SPEC-002')
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.snap(r), before)
+        os.remove(hook)
+        code, out = run(r.dir, RECORDS, 'approve', '--lead', r.item, 'SPEC-001', 'SPEC-002')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.fm('SPEC-001', 'approved_by'), 'lead')
 
 
 class LeadInbox(unittest.TestCase):
