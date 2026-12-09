@@ -19,7 +19,7 @@ allowed-tools:
 
 Execute: **$ARGUMENTS**
 
-> **Project config**: first `Read` `${CLAUDE_PROJECT_DIR}/.claude/speclane.json` (schema: `${CLAUDE_PLUGIN_ROOT}/schema/speclane.schema.json`, docs: `${CLAUDE_PLUGIN_ROOT}/docs/config.md`). Take `workDir` from it (default `.claude/work`); below, `{workDir}` means that value. If the file is missing, every default applies: say so once and continue. The state script reads the same file itself and passes `commands`, `derivedFiles`, `contextFiles`, `mcpTools` and `graderModel` to the workflow, so never copy them by hand.
+> **Project config**: first `Read` `${CLAUDE_PROJECT_DIR}/.claude/speclane.json` (schema: `${CLAUDE_PLUGIN_ROOT}/schema/speclane.schema.json`, docs: `${CLAUDE_PLUGIN_ROOT}/docs/config.md`). Take `workDir` from it (default `.claude/work`); below, `{workDir}` means that value. If the file is missing, every default applies: say so once and continue. The state script reads the same file itself and passes `commands`, `derivedFiles`, `contextFiles`, `mcpTools` and `graderModel` (plus `maxParallelLanes` and `worktreeDir`, only when the file sets them) to the workflow, so never copy them by hand.
 > **Grader model**: converge runs on `graderModel` (default: the agent's pinned `claude-opus-4-6`). Lane workers run on your session model. The state script passes it to the workflow as is; never change it. If it names the model you are running on (the default-lane workers' model), print one line before the run: "Warning: graderModel equals the session model, so converge isn't cross-model for default lanes." Then carry on.
 > **State model**: git is the authority. A spec's `Spec: <item>/SPEC-NNN` commit trailer says its code landed. Frontmatter is a cache this skill reconciles forward, and **this skill is its only writer** (workers write code and commits only). You (the user) write `draft → approved` and unblock.
 
@@ -73,6 +73,7 @@ if os.path.exists(cfg_path):
 settings = dict(workDir=cfg.get('workDir', '.claude/work'), contractFile=os.path.join(skill_dir, 'SKILL.md') if skill_dir else '',
                 commands=cfg.get('commands', {}), derivedFiles=cfg.get('derivedFiles', []),
                 contextFiles=cfg.get('contextFiles', []), mcpTools=cfg.get('mcpTools', []), graderModel=cfg.get('graderModel'))
+settings.update({k: cfg[k] for k in ('maxParallelLanes', 'worktreeDir') if k in cfg})  # only when set: output unchanged without them
 if not os.path.isdir(os.path.join(item, 'specs')):
     out['errors'].append(f'{item}: no specs/ folder (wrong item name, or workDir in .claude/speclane.json)'); print(json.dumps(out, indent=1)); sys.exit(1)
 # ---- §1 Pre-flight: parse specs + README, check v5 format and lane rules 1-5
@@ -412,6 +413,7 @@ except ValueError as e: print(json.dumps({'refused': f'.claude/speclane.json is 
 settings = dict(workDir=cfg.get('workDir', '.claude/work'), contractFile=os.path.join(skill_dir, 'SKILL.md') if skill_dir else '',
                 commands=cfg.get('commands', {}), derivedFiles=cfg.get('derivedFiles', []),
                 contextFiles=cfg.get('contextFiles', []), mcpTools=cfg.get('mcpTools', []), graderModel=cfg.get('graderModel'))
+settings.update({k: cfg[k] for k in ('maxParallelLanes', 'worktreeDir') if k in cfg})  # only when set: output unchanged without them
 def fm(t, k):  # frontmatter value; a trailing '# comment' is dropped unless the value is quoted
     m = re.search(r'^' + k + r':[ \t]*(.*)$', t, re.M)
     if not m: return None

@@ -350,6 +350,54 @@ class StateScript(unittest.TestCase):
         self.assertNotIn('D', ins)
 
 
+# ======================================================================= parallel-lanes SPEC-001: config keys
+def _check_examples():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('check_examples', os.path.join(ROOT, 'tests', 'check_examples.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class ConfigKeys(unittest.TestCase):
+    def test_schema_rejects_bad_maxParallelLanes(self):
+        ce = _check_examples()
+        for bad in (0, 1.5, True, -1, '2'):
+            self.assertTrue(ce.check({'maxParallelLanes': bad}, ce.SCHEMA, '$', []), bad)
+        self.assertTrue(ce.check({'worktreeDir': ''}, ce.SCHEMA, '$', []))
+        self.assertEqual(ce.check({'maxParallelLanes': 2, 'worktreeDir': 'wt', 'commands': {'setup': 'pnpm install'}}, ce.SCHEMA, '$', []), [])
+        self.assertEqual(ce.check({'maxParallelLanes': 1, 'commands': {'setup': {'run': 'uv sync', 'when': 'always'}}}, ce.SCHEMA, '$', []), [])
+
+    def test_no_new_keys_without_config(self):
+        r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])])
+        _, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(list(out['input']['settings']),
+                         ['workDir', 'contractFile', 'commands', 'derivedFiles', 'contextFiles', 'mcpTools', 'graderModel'])
+        code, single = r.run(SINGLE, r.item, 'SPEC-001', '/s')
+        self.assertEqual(code, 0)
+        self.assertNotIn('maxParallelLanes', single['settings'])
+        self.assertNotIn('worktreeDir', single['settings'])
+
+    def test_new_keys_passed_through_when_set(self):
+        cfg = {'maxParallelLanes': 2, 'worktreeDir': 'wt', 'commands': {'setup': 'pnpm install'}}
+        r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])], cfg=cfg)
+        _, out = r.run(STATE, r.item, '/s')
+        _, single = r.run(SINGLE, r.item, 'SPEC-001', '/s')
+        for st in (out['input']['settings'], single['settings']):
+            self.assertEqual((st['maxParallelLanes'], st['worktreeDir']), (2, 'wt'))
+            self.assertEqual(st['commands'], {'setup': 'pnpm install'})
+
+    def test_config_docs(self):
+        doc = open(os.path.join(ROOT, 'docs', 'config.md')).read()
+        secs = {k: re.search(r'^### `' + re.escape(k) + r'`.*?(?=^### |\Z)', doc, re.M | re.S) for k in ('maxParallelLanes', 'worktreeDir', 'commands.setup')}
+        for k, m in secs.items():
+            self.assertTrue(m, k)
+            self.assertIn('runbook.md#parallel-runs', m.group(0), k)
+        wt = secs['worktreeDir'].group(0)
+        self.assertIn('--exclude-dir=.speclane', wt)
+        self.assertIn('.gitignore', wt)
+
+
 # ======================================================================= SPEC-011: results script (§6), bookkeeping, single-spec
 class ResultsScript(unittest.TestCase):
     def setUp(self):
