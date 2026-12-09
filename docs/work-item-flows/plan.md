@@ -19,10 +19,10 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 | Phase | Blocked on |
 |---|---|
 | 1 | — (shipped in 0.1.4) |
-| 2 | — (ADR-0001 to ADR-0003 accepted) |
-| 3 | Phase 2 |
+| 2 | — (shipped in 0.2.0) |
+| 3 | — (shipped in 0.2.0) |
 | 4 | Phase 3, Q5, Q7 (ADR-0004 accepted, provisional) |
-| 5 | Phase 2 |
+| 5 | — (shipped in 0.2.0) |
 | 6 | Phase 3, Q4 |
 | 7 | Phase 3, Q10 |
 
@@ -50,7 +50,7 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 - In a live run in a scratch project with two lanes and a forced fix round, `/workflows` shows Lane A and Lane B groups in run order, with the fix agent inside its lane. This also answers Q1.
 - **Done 2026-12-07:** tests pass, and the live run confirmed both (PR #2).
 
-## Phase 2: Item model, exit records and reconcile (M) — merged unreleased; ships with phase 3 as 0.2.0
+## Phase 2: Item model, exit records and reconcile (M) — shipped in 0.2.0
 
 - Define the README frontmatter (design §3.5) and the exit record format for `phases/<phase>.md`. `/speclane:init` and its README template stay unchanged: items that init creates stay `legacy` until `/speclane:new` exists (phase 4). Writing `type: feature` from init would leave every new item stuck at intake (plan review, 2026-12-07).
 - Add a phase library definition: the canonical order, kind (record or derived), actors, output keys and exit checks (design §3.2), as data the scripts read. `implement` and `converge` are one `execute` phase.
@@ -74,7 +74,7 @@ speclane is a plugin, so each phase also updates `CHANGELOG.md` and the version 
 - An existing v5 item runs through `/speclane:execute` and `/speclane:finalize` unchanged, and its files stay byte-identical after a reconcile (N2).
 - Reconcile prints the right phase for one fixture item per type.
 
-## Phase 3: `/speclane:next`, the inbox and questions (L) — 0.2.0, with phase 2
+## Phase 3: `/speclane:next`, the inbox and questions (L) — shipped in 0.2.0 (3a PR #5, 3b PR #7)
 
 Split in plan review (2026-12-07): **3a** is `/speclane:next`, `scripts/item_records.py`, the inbox across worktrees and branches, the `questions.md` format and redo; its live check uses a legacy item. **3b** is `/speclane:init` accepting an existing item folder and `/speclane:finalize` committing its reports with a `phases/finalize.md` record; its live check uses a hand-made `feature` item. Both ship as 0.2.0. **3a live check (2026-12-07):** `/speclane:finalize` invoked from `/speclane:next` through the Skill tool ran on the session model, not its `model: sonnet` pin (a direct run used Sonnet), so `next` hands finalize to you (plan review F1 fallback). **3b plan review (2026-12-07):** finalize's verdict is `pass`, `fail` or `unverified` (no gate commands; asks a question, burns no retry), from the gate alone (design §3.2).
 
@@ -106,9 +106,9 @@ Split in plan review (2026-12-07): **3a** is `/speclane:next`, `scripts/item_rec
 - Live: a bug from a real issue goes from intake to `done` in four `/speclane:next` calls and one approval, with `deploy` and `verify-deployed` waived (they ship in phase 7).
 - Live: a chore takes `/speclane:new`, two `/speclane:next` calls and one approval, with no grader-model call.
 
-## Phase 5: Status view (M) — 0.5.0
+## Phase 5: Status view (M) — shipped early in 0.2.0 (PR #9)
 
-Renamed from "Board" (2026-12-07): "board" now means the agent board of ADR-0005. Built on 3a, before phase 4; it ships unreleased, with no version bump of its own.
+Renamed from "Board" (2026-12-07): "board" now means the agent board of ADR-0005. Built on 3a, before phase 4; it shipped in 0.2.0 with phases 2 and 3.
 
 - New skill `skills/status/SKILL.md`: a terminal table plus HTML in `${TMPDIR}`, over all local branches (design §6.2).
 
