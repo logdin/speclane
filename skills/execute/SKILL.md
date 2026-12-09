@@ -240,6 +240,26 @@ while True:
     nxt = next((l for l in inp if l['lane'] not in fin | bad and all(d in fin for d in l['dependsOn'])), None)
     if not nxt: break
     fin.add(nxt['lane']); out['order'].append(nxt['lane'] + ': ' + ' -> '.join(x['specId'] for x in nxt['specs']))
+# Waves (only with maxParallelLanes >= 2): greedy in input order, from lanes whose dependency lanes are all planned in an
+# earlier wave; a lane waits for the next wave when its ## Files meet a lane already in this one (rule 6). Every lane is
+# assumed to finish; the skill re-plans after each wave. Unmerged lanes whose specs all passed converge are merged first.
+par = cfg.get('maxParallelLanes')
+if isinstance(par, int) and not isinstance(par, bool) and par >= 2:
+    plan = [l for l in inp if l['lane'] not in bad
+            and not (l['lane'] in out.get('unmerged', {}) and all(specs[x['specId']]['converge'] == 'pass' for x in l['specs']))]
+    planned = {l['lane'] for l in plan}
+    lane_files = {l['lane']: {os.path.normpath(f) for x in l['specs'] for f in x['files']} for l in plan}
+    waves, placed = [], set()
+    while len(placed) < len(plan):
+        wave, used = [], set()
+        for l in plan:
+            n = l['lane']
+            if n in placed or len(wave) >= par or lane_files[n] & used: continue
+            if all(d in placed for d in l['dependsOn'] if d in planned):
+                wave.append(n); used |= lane_files[n]
+        if not wave: break
+        waves.append(wave); placed |= set(wave)
+    out['waves'] = waves
 # ---- Write the reconciled cache (only with --write, and only when nothing blocks the run)
 if write and not out['dirty']:
     for sid, ch in new.items():
@@ -283,6 +303,8 @@ Never set work aside with the stash stack: it's shared with other sessions and w
 
 ### §4 Build input and run
 Print `order` (lanes in run order, specs in each), `wouldSkip`, `held` ("held behind a blocked or draft spec") and `awaiting` ("awaiting approval: set `status: approved` to include").
+
+When the output has `waves` (only with `maxParallelLanes` ≥ 2), print them too, one line per wave (`wave 1: A, B`), in `--dry-run` as well. A wave is built greedily in lane order from lanes whose dependency lanes are in earlier waves, holds at most `maxParallelLanes` lanes, and never holds two lanes whose specs share a `## Files` path (lane rule 6). Lanes in `wouldSkip`, and unmerged lanes whose specs all passed converge (they are merged before the first wave), are not planned. The plan assumes every lane finishes; it is re-planned from real state after each wave. Without `waves` in the output, nothing here changes.
 
 - **`--dry-run`**: stop here. You've written nothing and committed nothing, so `git log -1` is unchanged.
 - If `input.lanes` is empty: say there's nothing to run, and stop.

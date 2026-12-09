@@ -498,6 +498,71 @@ class LaneBranches(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
 
+# ======================================================================= parallel-lanes SPEC-004: wave planning
+class Waves(unittest.TestCase):
+    def plan(self, specs, lanes, cfg={'maxParallelLanes': 2}):
+        r = Repo(self, specs, lanes, cfg=cfg)
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0, out['errors'])
+        return out
+
+    def test_three_independent_lanes(self):
+        out = self.plan([S('SPEC-001', 'A'), S('SPEC-002', 'B'), S('SPEC-003', 'C')],
+                        [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', []), ('C', ['SPEC-003'], 'default', [])])
+        self.assertEqual(out['waves'], [['A', 'B'], ['C']])
+        out = self.plan([S('SPEC-001', 'A'), S('SPEC-002', 'B'), S('SPEC-003', 'C')],
+                        [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', []), ('C', ['SPEC-003'], 'default', [])],
+                        cfg={'maxParallelLanes': 3})
+        self.assertEqual(out['waves'], [['A', 'B', 'C']])
+
+    def test_shared_file_splits_waves_after_normpath(self):
+        lanes = [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', [])]
+        out = self.plan([S('SPEC-001', 'A', files=['src/x.py', 'a.txt']), S('SPEC-002', 'B', files=['src/x.py'])], lanes)
+        self.assertEqual(out['waves'], [['A'], ['B']])
+        out = self.plan([S('SPEC-001', 'A', files=['./src/x.py']), S('SPEC-002', 'B', files=['src/x.py'])], lanes)
+        self.assertEqual(out['waves'], [['A'], ['B']])
+
+    def test_dependent_lane_comes_in_a_later_wave(self):
+        out = self.plan([S('SPEC-001', 'A'), S('SPEC-002', 'B'), S('SPEC-003', 'C', deps=['SPEC-001'])],
+                        [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', []), ('C', ['SPEC-003'], 'default', ['A'])],
+                        cfg={'maxParallelLanes': 3})
+        self.assertEqual(out['waves'], [['A', 'B'], ['C']])
+
+    def test_done_dependency_and_would_skip(self):
+        specs = [S('SPEC-001', 'A', status='done', converge='pass'), S('SPEC-002', 'B', deps=['SPEC-001']),
+                 S('SPEC-003', 'C', status='blocked'), S('SPEC-004', 'D', deps=['SPEC-003']), S('SPEC-005', 'E')]
+        lanes = [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', ['A']), ('C', ['SPEC-003'], 'default', []),
+                 ('D', ['SPEC-004'], 'default', ['C']), ('E', ['SPEC-005'], 'default', [])]
+        out = self.plan(specs, lanes)
+        self.assertEqual(out['waves'], [['B', 'E']])
+
+    def test_unmerged_lane_that_passed_converge_is_not_planned(self):
+        specs = [S('SPEC-001', 'A', status='committed', converge='pass'), S('SPEC-002', 'B', deps=['SPEC-001'])]
+        r = Repo(self, specs, [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', ['A'])], cfg={'maxParallelLanes': 2})
+        on_lane_branch(r, 'A', 'SPEC-001')
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0, out['errors'])
+        self.assertEqual(out['unmerged'], {'A': ['SPEC-001']})
+        self.assertEqual(out['waves'], [['B']])
+
+    def test_serial_config_has_no_waves_and_same_order(self):
+        specs = [S('SPEC-001', 'A'), S('SPEC-002', 'B'), S('SPEC-003', 'C', deps=['SPEC-001'])]
+        lanes = [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', []), ('C', ['SPEC-003'], 'default', ['A'])]
+        outs = [self.plan(specs, lanes, cfg=c) for c in (None, {'maxParallelLanes': 1}, {'maxParallelLanes': 2})]
+        self.assertNotIn('waves', outs[0])
+        self.assertNotIn('waves', outs[1])
+        self.assertEqual(outs[0]['order'], ['A: SPEC-001', 'B: SPEC-002', 'C: SPEC-003'])
+        self.assertEqual(outs[0]['order'], outs[1]['order'])
+        self.assertEqual(outs[0]['order'], outs[2]['order'])
+
+    def test_skill_text(self):
+        sec4 = re.search(r'^### §4 Build input and run\n(.*?)(?=^## )', EXEC_MD, re.M | re.S).group(1)
+        self.assertIn('`waves`', sec4)
+        self.assertIn('--dry-run', sec4)
+        init = open(os.path.join(ROOT, 'skills', 'init', 'SKILL.md')).read()
+        self.assertRegex(init, r'Rule 6[^\n]*\n?[^\n]*share a `## Files` path never run in the same wave')
+
+
 # ======================================================================= SPEC-011: results script (§6), bookkeeping, single-spec
 class ResultsScript(unittest.TestCase):
     def setUp(self):
