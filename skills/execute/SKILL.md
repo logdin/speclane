@@ -93,7 +93,7 @@ for f in sorted(os.listdir(os.path.join(item, 'specs'))):
         files = [m.strip() for m in re.findall(r'^\|\s*(?:CREATE|MODIFY|DELETE|TEST)\s*\|\s*`([^`]+)`', sec.group(1), re.M)]
     specs[sid] = dict(path=p, status=st, lane=ln, deps=re.findall(r'SPEC-\d+', fm(t, 'depends_on') or ''),
                       commits=re.findall(r'[0-9a-f]{7,40}', fm(t, 'commits') or ''), rounds=int(fm(t, 'rounds') or 0), files=files,
-                      title=fm(t, 'title') or '', converge=fm(t, 'converge'), blocked_reason=fm(t, 'blocked_reason'))
+                      title=re.sub(r'\\(.)', r'\1', fm(t, 'title') or ''), converge=fm(t, 'converge'), blocked_reason=fm(t, 'blocked_reason'))
 lanes, order_in = {}, []
 for m in re.finditer(r'^\|\s*([A-Z])\s*\|\s*(SPEC[^|]*)\|\s*(\w+)\s*\|\s*([^|]*)\|', open(os.path.join(item, 'README.md')).read(), re.M):
     lanes[m.group(1)] = dict(specs=re.findall(r'SPEC-\d+', m.group(2)), worker=m.group(3), deps=re.findall(r'\b[A-Z]\b', m.group(4)))
@@ -227,7 +227,7 @@ for n in order_in:
     send = [x for x in lanes[n]['specs'] if specs[x]['status'] in ('approved', 'committed') and x not in out['held']]
     if send:
         inp.append(dict(lane=n, worker=lanes[n]['worker'], dependsOn=[d for d in lanes[n]['deps'] if not done_lane(d)],
-                        specs=[dict(specId=x, specPath=os.path.relpath(specs[x]['path'], root), files=specs[x]['files'],
+                        specs=[dict(specId=x, title=specs[x]['title'], specPath=os.path.relpath(specs[x]['path'], root), files=specs[x]['files'],
                                     status=specs[x]['status'], commits=specs[x]['commits'], rounds=specs[x]['rounds']) for x in send]))
 out['input'] = {'workItem': slug, 'settings': settings, 'lanes': inp}
 names, fin, bad = {l['lane'] for l in inp}, set(), set()
@@ -544,7 +544,7 @@ specs = {}
 for f in sorted(os.listdir(os.path.join(item, 'specs'))):
     if f.endswith('.md'):
         p = os.path.join(item, 'specs', f); t = open(p).read(); sec = re.search(r'^## Files[ \t]*\n(.*?)(?=^## |\Z)', t, re.M | re.S)
-        specs[fm(t, 'id')] = dict(path=p, status=fm(t, 'status'), lane=fm(t, 'lane'), deps=re.findall(r'SPEC-\d+', fm(t, 'depends_on') or ''),
+        specs[fm(t, 'id')] = dict(path=p, title=re.sub(r'\\(.)', r'\1', fm(t, 'title') or ''), status=fm(t, 'status'), lane=fm(t, 'lane'), deps=re.findall(r'SPEC-\d+', fm(t, 'depends_on') or ''),
             commits=re.findall(r'[0-9a-f]{7,40}', fm(t, 'commits') or ''), rounds=int(fm(t, 'rounds') or 0),
             files=[m.strip() for m in re.findall(r'^\|\s*(?:CREATE|MODIFY|DELETE|TEST)\s*\|\s*`([^`]+)`', sec.group(1), re.M)] if sec else [])
 lanes = {m.group(1): dict(specs=re.findall(r'SPEC-\d+', m.group(2)), worker=m.group(3))
@@ -559,7 +559,7 @@ blocking = [d for d in dict.fromkeys(s['deps'] + mates[:mates.index(target)]) if
 if blocking: print(json.dumps({'refused': f'{target} needs these done first: ' + ', '.join(f'{d} ({specs[d]["status"]})' for d in blocking)})); sys.exit(1)
 if s['status'] not in ('approved', 'committed'): print(json.dumps({'refused': f'{target} is {s["status"]}; only approved or committed specs run'})); sys.exit(1)
 print(json.dumps({'workItem': os.path.basename(item), 'settings': settings, 'lanes': [dict(lane=s['lane'], worker=lanes[s['lane']]['worker'], dependsOn=[],
-    specs=[dict(specId=target, specPath=s['path'], files=s['files'], status=s['status'], commits=s['commits'], rounds=s['rounds'])])]}))
+    specs=[dict(specId=target, title=s['title'], specPath=s['path'], files=s['files'], status=s['status'], commits=s['commits'], rounds=s['rounds'])])]}))
 PYEOF
 ```
 

@@ -58,7 +58,7 @@ A lane is the specs one worker implements in sequence, keeping its context. Lane
 5. `worker: sonnet` only when every spec in the lane is mechanical.
 6. Two lanes whose specs share a `## Files` path never run in the same wave (parallel runs only).
 
-While `/speclane:execute` runs, `/workflows` shows one group per lane (`Lane A`, `Lane B`, …) holding that lane's worker, converge and fix agents. The run log has a line for each spec event: committed, converge pass or fail, fix committed, blocked. A converge pass is not yet `done`: the skill decides that when it records the results.
+While `/speclane:execute` runs, `/workflows` shows one group per lane, named by the titles of the specs it is running (`Lane A · Config keys → Lane helper`, cut at 60 characters; plain `Lane A` when the specs have no titles), holding that lane's worker, converge and fix agents. The run log has a line for each spec event: committed, converge pass or fail, fix committed, blocked. A converge pass is not yet `done`: the skill decides that when it records the results.
 
 ## Parallel runs
 
