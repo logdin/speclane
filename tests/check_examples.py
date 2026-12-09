@@ -7,7 +7,7 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 SCHEMA = json.load(open(os.path.join(ROOT, 'schema', 'speclane.schema.json')))
-TYPES = {'object': dict, 'array': list, 'string': str, 'boolean': bool, 'null': type(None)}
+TYPES = {'object': dict, 'array': list, 'string': str, 'integer': int, 'boolean': bool, 'null': type(None)}
 
 
 def check(v, s, path, errs):
@@ -19,9 +19,11 @@ def check(v, s, path, errs):
             errs.append(f'{path}: matches {len(ok)} of oneOf')
         return errs
     t = s.get('type')
-    if t and not isinstance(v, TYPES[t]) or (t == 'string' and isinstance(v, bool)):
+    if t and not isinstance(v, TYPES[t]) or (t in ('string', 'integer') and isinstance(v, bool)):
         errs.append(f'{path}: expected {t}')
         return errs
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and 'minimum' in s and v < s['minimum']:
+        errs.append(f'{path}: below minimum {s["minimum"]}')
     if isinstance(v, str):
         if len(v) < s.get('minLength', 0): errs.append(f'{path}: too short')
         if 'pattern' in s and not re.search(s['pattern'], v): errs.append(f'{path}: !~ {s["pattern"]}')
@@ -39,11 +41,16 @@ def check(v, s, path, errs):
     return errs
 
 
-bad = 0
-# self-test: the validator must reject a broken config
-assert check({'commands': {'test': 5}, 'nope': 1}, SCHEMA, '$', []), 'validator accepts garbage'
-for p in sorted(glob.glob(os.path.join(ROOT, 'examples', '*.speclane.json'))):
-    errs = check(json.load(open(p)), SCHEMA, '$', [])
-    print(('FAIL ' if errs else 'PASS ') + os.path.relpath(p, ROOT), *errs, sep='\n  ' if errs else '')
-    bad += bool(errs)
-sys.exit(1 if bad else 0)
+def main():
+    bad = 0
+    # self-test: the validator must reject a broken config
+    assert check({'commands': {'test': 5}, 'nope': 1}, SCHEMA, '$', []), 'validator accepts garbage'
+    for p in sorted(glob.glob(os.path.join(ROOT, 'examples', '*.speclane.json'))):
+        errs = check(json.load(open(p)), SCHEMA, '$', [])
+        print(('FAIL ' if errs else 'PASS ') + os.path.relpath(p, ROOT), *errs, sep='\n  ' if errs else '')
+        bad += bool(errs)
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':  # importable, so tests/scripts can call check()
+    sys.exit(main())

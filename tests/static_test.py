@@ -85,6 +85,32 @@ class Static(unittest.TestCase):
         self.assertEqual(md.count('def sync_readme'), 2)
         self.assertIn('--no-ff', open(os.path.join(ROOT, 'docs/runbook.md')).read())
 
+    def test_execute_wave_loop(self):
+        # parallel-lanes SPEC-007: the skill's wave loop, merge gating and stop handling.
+        md = open(os.path.join(ROOT, 'skills/execute/SKILL.md')).read()
+        sec4 = re.search(r'(?ms)^### §4 Build input and run\n(.*?)(?=^## )', md).group(1)
+        loop = re.search(r'(?ms)^#### Wave loop.*', sec4).group(0)
+        steps = dict(re.findall(r'(?ms)^(\d)\. \*\*[^*]+\*\*:?(.*?)(?=^\d\. \*\*|\Z)', loop))
+        want = {'1': ['lane baseline'], '2': ['`unmerged`', 'lane merge', '§8', 'lane baseline'], '3': ['`waves`'], '4': ['lane create X', 'setup-failed'],
+                '5': ["mode: 'wave'", '`workspace`'], '6': ['lane compare', 'lane merge X', 'lane remove X', '`commands.test` then `commands.analyze`'],
+                '7': ['§6 and §8', '`--merged', '--stopped X:<result>'], '8': ['§7 bookkeeping commit'], '9': ['no later wave', "didn't finish", 'go back to step 3']}
+        for n, keys in want.items():
+            for k in keys:
+                self.assertIn(k, steps.get(n, ''), f'wave loop step {n}')
+        self.assertIn('keeps the lane\'s worktree and branch', loop)
+        self.assertIn('only after a real merge commit, never after a fast-forward', loop)
+        self.assertIn('`git revert -m 1 <merge sha>`', loop)
+        self.assertIn('do not run it', loop)
+        self.assertIn('never pass `resumeFromRunId`', loop)
+        self.assertNotRegex(re.sub(r'never pass `resumeFromRunId`', '', md), r'resumeFromRunId')
+        sec7 = re.search(r'(?ms)^## §7 .*?(?=^## §8)', md).group(0)
+        self.assertIn('**Kept workspaces**', sec7)
+        self.assertIn('remove {X} --force', sec7)
+        self.assertIn('git revert -m 1 {merge sha}', sec7)
+        sec8 = re.search(r'(?ms)^## §8 .*?(?=^## §9)', md).group(0)
+        self.assertIn('[--merged A,B] [--stopped <lane>:<result>]...', sec8)
+        self.assertNotIn('one at a time through', frontmatter(os.path.join(ROOT, 'skills/execute/SKILL.md')))
+
     def test_skill_script_references_exist(self):
         # Skills run plugin scripts through ${CLAUDE_PLUGIN_ROOT}/scripts/<name>; each must ship.
         missing = []
@@ -94,6 +120,13 @@ class Static(unittest.TestCase):
                     if not os.path.isfile(os.path.join(ROOT, 'scripts', name)):
                         missing.append(f'{os.path.relpath(p, ROOT)}: scripts/{name}')
         self.assertEqual(missing, [])
+
+    def test_schema_flows_match_flows_json(self):
+        # ADR-0007 decision 5: the project schema lists exactly the non-internal types of flows.json.
+        flows = json.load(open(os.path.join(ROOT, 'flows.json')))
+        schema = json.load(open(os.path.join(ROOT, 'schema/speclane.schema.json')))
+        types = [t for t, v in flows['types'].items() if not v.get('internal')]
+        self.assertEqual(list(schema['properties']['flows']['properties']), types)
 
     def test_status_skill_is_read_only(self):
         # Plan phase 5: the status view writes nothing in the repo, so its skill may not edit files.

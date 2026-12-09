@@ -8,7 +8,7 @@
     {
       "name": "speclane",
       "source": "./",
-      "description": "Planner/worker spec workflow with serial lanes and an independent converge grader.",
+      "description": "Planner/worker spec workflow: thin reviewed specs, lanes of one commit per spec with Spec: trailers (serial by default, optional parallel waves in git worktrees), and an independent cross-model converge grader.",
       "version": "0.2.0"
     }
   ]

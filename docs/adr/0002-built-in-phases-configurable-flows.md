@@ -3,6 +3,7 @@
 - **Status:** Accepted (2026-12-07)
 - **Date:** 2026-12-07
 - **Amended by:** [ADR-0006](0006-lead-owns-delivery-after-doc-set-acceptance.md), decision 3: a per-type `lead` setting
+- **Amended by:** [ADR-0007](0007-flows-file.md): the library and flows are written down in the plugin's `flows.json`; who may change them is unchanged
 - **Related:** [ADR-0001](0001-types-are-profiles-over-one-phase-library.md), [PRD R3, N2](../work-item-flows/prd.md#requirements), [Design §3.2, §5](../work-item-flows/design.md#32-phase-library)
 
 ## Context

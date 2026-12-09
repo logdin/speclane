@@ -131,6 +131,8 @@ An item is **`dropped`** only when you set `state: dropped` and a `dropped_reaso
 
 The library has one canonical order (ADR-0002). A flow is a subset of it, in this order.
 
+**Definition:** [`flows.json`](../../flows.json) at the plugin root holds each phase's kind, actor, output keys, exit check name and hint, in canonical order (ADR-0007). This table adds the rationale; where the two differ, the file is what runs.
+
 - **Kind `record`:** the phase ends with a record in `phases/<phase>.md`. The record carries the "output keys", frontmatter keys that a script checks are present. That is the extent of the "schema"; there is no schema language for markdown. A record is written once and never re-checked.
 - **Kind `derived`:** no record. The phase passes when its predicate over the spec files holds. Spec statuses already move forward only and are reconciled from git, so they *are* the record (O9).
 
@@ -161,6 +163,8 @@ The library has one canonical order (ADR-0002). A flow is a subset of it, in thi
 - **Phases 6–9 call today's commands.** The flow doesn't replace them.
 
 ### 3.3 Flows
+
+**Definition:** the `types` entries in [`flows.json`](../../flows.json) hold each type's phases, its spec shape, its per-phase actor overrides and its default `run` (ADR-0007). This table adds what differs and why.
 
 | Type | Phases | What differs |
 |---|---|---|

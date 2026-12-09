@@ -123,6 +123,8 @@ A lane is the specs **one worker implements in sequence**, keeping its context. 
 4. **The lane graph must be acyclic.** If it has a cycle, split lanes (rule 3 usually does it) until it doesn't. Never write the README with a cycle in it.
 5. Worker model is a lane property. Use `sonnet` only when every spec in the lane is mechanical (moves, renames, config); otherwise use `default`. If a lane mixes the two, split it.
 
+**Rule 6 (advisory; pre-flight doesn't fail on it)**: lanes whose specs share a `## Files` path never run in the same wave. With `maxParallelLanes` ≥ 2 in `.claude/speclane.json`, `/speclane:execute` runs independent lanes at the same time, in waves, and a lane waits for the next wave when one of its `## Files` paths (compared after normalising, so `./src/x.py` and `src/x.py` are the same path) is already in a lane of the current wave. Two independent lanes that both touch one file therefore run one after the other anyway: if you want them in parallel, move the shared change into its own spec that both depend on, or merge the two lanes. Derived files (lockfiles, snapshots, generated code) aren't listed, so their collisions show up as merge conflicts between waves instead.
+
 Prefer fewer, longer lanes for chains that touch the same area. Use separate lanes for independent work.
 
 **Check before writing the README**. Run this, or an equivalent, and fix any output except the final `acyclic OK` line:

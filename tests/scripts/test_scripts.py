@@ -350,6 +350,219 @@ class StateScript(unittest.TestCase):
         self.assertNotIn('D', ins)
 
 
+# ======================================================================= parallel-lanes SPEC-001: config keys
+def _check_examples():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('check_examples', os.path.join(ROOT, 'tests', 'check_examples.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class ConfigKeys(unittest.TestCase):
+    def test_schema_rejects_bad_maxParallelLanes(self):
+        ce = _check_examples()
+        for bad in (0, 1.5, True, -1, '2'):
+            self.assertTrue(ce.check({'maxParallelLanes': bad}, ce.SCHEMA, '$', []), bad)
+        self.assertTrue(ce.check({'worktreeDir': ''}, ce.SCHEMA, '$', []))
+        self.assertEqual(ce.check({'maxParallelLanes': 2, 'worktreeDir': 'wt', 'commands': {'setup': 'pnpm install'}}, ce.SCHEMA, '$', []), [])
+        self.assertEqual(ce.check({'maxParallelLanes': 1, 'commands': {'setup': {'run': 'uv sync', 'when': 'always'}}}, ce.SCHEMA, '$', []), [])
+
+    def test_no_new_keys_without_config(self):
+        r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])])
+        _, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(list(out['input']['settings']),
+                         ['workDir', 'contractFile', 'commands', 'derivedFiles', 'contextFiles', 'mcpTools', 'graderModel'])
+        code, single = r.run(SINGLE, r.item, 'SPEC-001', '/s')
+        self.assertEqual(code, 0)
+        self.assertNotIn('maxParallelLanes', single['settings'])
+        self.assertNotIn('worktreeDir', single['settings'])
+
+    def test_new_keys_passed_through_when_set(self):
+        cfg = {'maxParallelLanes': 2, 'worktreeDir': 'wt', 'commands': {'setup': 'pnpm install'}}
+        r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])], cfg=cfg)
+        _, out = r.run(STATE, r.item, '/s')
+        _, single = r.run(SINGLE, r.item, 'SPEC-001', '/s')
+        for st in (out['input']['settings'], single['settings']):
+            self.assertEqual((st['maxParallelLanes'], st['worktreeDir']), (2, 'wt'))
+            self.assertEqual(st['commands'], {'setup': 'pnpm install'})
+
+    def test_config_docs(self):
+        doc = open(os.path.join(ROOT, 'docs', 'config.md')).read()
+        secs = {k: re.search(r'^### `' + re.escape(k) + r'`.*?(?=^### |\Z)', doc, re.M | re.S) for k in ('maxParallelLanes', 'worktreeDir', 'commands.setup')}
+        for k, m in secs.items():
+            self.assertTrue(m, k)
+            self.assertIn('runbook.md#parallel-runs', m.group(0), k)
+        wt = secs['worktreeDir'].group(0)
+        self.assertIn('--exclude-dir=.speclane', wt)
+        self.assertIn('.gitignore', wt)
+
+
+# ======================================================================= parallel-lanes SPEC-003: lane branches in reconcile
+AB = [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', [])]
+
+
+def on_lane_branch(r, lane, sid, path=None):
+    """Commit sid's trailer commit on speclane/<slug>/<lane> only; the main tree stays on its branch."""
+    base = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+    sh(r.dir, 'git', 'checkout', '-q', '-b', f'speclane/{r.slug}/{lane}')
+    sha = r.commit_spec(sid, path=path)
+    sh(r.dir, 'git', 'checkout', '-q', base)
+    return sha
+
+
+class LaneBranches(unittest.TestCase):
+    def test_no_lane_branches_adds_no_keys(self):
+        r = Repo(self, [S('SPEC-001', 'A'), S('SPEC-002', 'B')], AB)
+        r.commit_spec('SPEC-001')
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0)
+        self.assertNotIn('unmerged', out)
+        self.assertNotIn('unreachable', out)
+
+    def test_commit_only_on_lane_branch_is_unmerged_and_committed(self):
+        r = Repo(self, [S('SPEC-001', 'A'), S('SPEC-002', 'B')], AB, cfg={'maxParallelLanes': 2})
+        sha = on_lane_branch(r, 'B', 'SPEC-002')
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0, out['errors'])
+        self.assertEqual(out['unmerged'], {'B': ['SPEC-002']})
+        self.assertEqual(out['specs']['SPEC-002']['status'], 'committed')
+        self.assertEqual(out['specs']['SPEC-002']['commits'], [sha])
+
+    def test_unmerged_lane_with_serial_config_is_a_preflight_error(self):
+        for cfg in (None, {'maxParallelLanes': 1}):
+            r = Repo(self, [S('SPEC-001', 'A'), S('SPEC-002', 'B')], AB, cfg=cfg)
+            on_lane_branch(r, 'B', 'SPEC-002')
+            before = r.digest()
+            code, out = r.run(STATE, r.item, '/s', '--write')
+            self.assertEqual(code, 1)
+            self.assertIn('lane prune fx --force', '\n'.join(out['errors']))
+            self.assertIn('parallel', '\n'.join(out['errors']))
+            self.assertEqual(r.digest(), before)
+
+    def test_merge_in_progress_is_a_preflight_error(self):
+        r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])])
+        open(r.p('.git', 'MERGE_HEAD'), 'w').write(r.head() + '\n')
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 1)
+        self.assertTrue(any('merge is in progress' in e for e in out['errors']), out['errors'])
+
+    def test_unreachable_sha_is_cleared_and_spec_goes_back_to_approved(self):
+        r = Repo(self, [S('SPEC-001', 'A', status='committed'), S('SPEC-002', 'B')], AB, cfg={'maxParallelLanes': 2})
+        sha = on_lane_branch(r, 'A', 'SPEC-001')
+        r.set_fm('SPEC-001', 'commits', f'[{sha}]'); r.commit_all()
+        sh(r.dir, 'git', 'branch', '-D', 'speclane/fx/A')       # e.g. lane prune --force
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0, out['errors'])
+        self.assertEqual(out['unreachable'], {'SPEC-001': [sha]})
+        self.assertEqual(r.fm('SPEC-001', 'commits'), f'[{sha}]', 'nothing written without --write')
+        code, out = r.run(STATE, r.item, '/s', '--write')
+        self.assertEqual((r.fm('SPEC-001', 'commits'), r.fm('SPEC-001', 'status')), ('[]', 'approved'))
+        self.assertIn('SPEC-001: 1 recorded commit(s) on no branch, cleared, committed -> approved', out['changes'])
+        self.assertEqual(out['input']['lanes'][0]['specs'][0]['status'], 'approved')
+
+    def test_approved_by_survives_write(self):
+        r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])])
+        p = r.p(r.item, 'specs', 'SPEC-001-x.md')
+        text = open(p).read().replace('status: approved\n', 'status: approved\napproved_by: lead\n', 1)
+        open(p, 'w').write(text)
+        r.commit_all()
+        r.commit_spec('SPEC-001')
+        code, out = r.run(STATE, r.item, '/s', '--write')
+        self.assertEqual(code, 0)
+        self.assertEqual(r.fm('SPEC-001', 'status'), 'committed')
+        self.assertEqual(r.fm('SPEC-001', 'approved_by'), 'lead')
+
+    def test_guard_checks_lane_worktrees(self):
+        r = Repo(self, [S('SPEC-001', 'A'), S('SPEC-002', 'B')], AB, cfg={'maxParallelLanes': 2})
+        wt = r.p('.speclane', 'worktrees', 'fx', 'B')
+        sh(r.dir, 'git', 'worktree', 'add', '-q', '-b', 'speclane/fx/B', wt)
+        open(r.p('.git', 'info', 'exclude'), 'a').write('/.speclane/worktrees/\n')
+        os.makedirs(os.path.join(wt, 'out'))
+        open(os.path.join(wt, 'out', 'SPEC-002.txt'), 'w').write('half')
+        code, out = r.run(STATE, r.item, '/s', '--write')
+        self.assertEqual(code, 2)
+        self.assertEqual(len(out['dirty']), 1)
+        d = out['dirty'][0]
+        self.assertEqual((d['spec'], d['paths']), ('SPEC-002', ['out/SPEC-002.txt']))
+        self.assertEqual(os.path.realpath(d['worktree']), os.path.realpath(wt))
+
+    def test_single_spec_refuses_unmerged_lane(self):
+        r = Repo(self, [S('SPEC-001', 'A'), S('SPEC-002', 'B')], AB, cfg={'maxParallelLanes': 2})
+        on_lane_branch(r, 'B', 'SPEC-002')
+        code, out = r.run(SINGLE, r.item, 'SPEC-002', '/s')
+        self.assertEqual(code, 1)
+        self.assertIn('unmerged', out['refused'])
+        self.assertIn('/speclane:execute fx', out['refused'])
+        code, out = r.run(SINGLE, r.item, 'SPEC-001', '/s')
+        self.assertEqual(code, 0, out)
+
+
+# ======================================================================= parallel-lanes SPEC-004: wave planning
+class Waves(unittest.TestCase):
+    def plan(self, specs, lanes, cfg={'maxParallelLanes': 2}):
+        r = Repo(self, specs, lanes, cfg=cfg)
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0, out['errors'])
+        return out
+
+    def test_three_independent_lanes(self):
+        out = self.plan([S('SPEC-001', 'A'), S('SPEC-002', 'B'), S('SPEC-003', 'C')],
+                        [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', []), ('C', ['SPEC-003'], 'default', [])])
+        self.assertEqual(out['waves'], [['A', 'B'], ['C']])
+        out = self.plan([S('SPEC-001', 'A'), S('SPEC-002', 'B'), S('SPEC-003', 'C')],
+                        [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', []), ('C', ['SPEC-003'], 'default', [])],
+                        cfg={'maxParallelLanes': 3})
+        self.assertEqual(out['waves'], [['A', 'B', 'C']])
+
+    def test_shared_file_splits_waves_after_normpath(self):
+        lanes = [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', [])]
+        out = self.plan([S('SPEC-001', 'A', files=['src/x.py', 'a.txt']), S('SPEC-002', 'B', files=['src/x.py'])], lanes)
+        self.assertEqual(out['waves'], [['A'], ['B']])
+        out = self.plan([S('SPEC-001', 'A', files=['./src/x.py']), S('SPEC-002', 'B', files=['src/x.py'])], lanes)
+        self.assertEqual(out['waves'], [['A'], ['B']])
+
+    def test_dependent_lane_comes_in_a_later_wave(self):
+        out = self.plan([S('SPEC-001', 'A'), S('SPEC-002', 'B'), S('SPEC-003', 'C', deps=['SPEC-001'])],
+                        [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', []), ('C', ['SPEC-003'], 'default', ['A'])],
+                        cfg={'maxParallelLanes': 3})
+        self.assertEqual(out['waves'], [['A', 'B'], ['C']])
+
+    def test_done_dependency_and_would_skip(self):
+        specs = [S('SPEC-001', 'A', status='done', converge='pass'), S('SPEC-002', 'B', deps=['SPEC-001']),
+                 S('SPEC-003', 'C', status='blocked'), S('SPEC-004', 'D', deps=['SPEC-003']), S('SPEC-005', 'E')]
+        lanes = [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', ['A']), ('C', ['SPEC-003'], 'default', []),
+                 ('D', ['SPEC-004'], 'default', ['C']), ('E', ['SPEC-005'], 'default', [])]
+        out = self.plan(specs, lanes)
+        self.assertEqual(out['waves'], [['B', 'E']])
+
+    def test_unmerged_lane_that_passed_converge_is_not_planned(self):
+        specs = [S('SPEC-001', 'A', status='committed', converge='pass'), S('SPEC-002', 'B', deps=['SPEC-001'])]
+        r = Repo(self, specs, [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', ['A'])], cfg={'maxParallelLanes': 2})
+        on_lane_branch(r, 'A', 'SPEC-001')
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0, out['errors'])
+        self.assertEqual(out['unmerged'], {'A': ['SPEC-001']})
+        self.assertEqual(out['waves'], [['B']])
+
+    def test_serial_config_has_no_waves_and_same_order(self):
+        specs = [S('SPEC-001', 'A'), S('SPEC-002', 'B'), S('SPEC-003', 'C', deps=['SPEC-001'])]
+        lanes = [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', []), ('C', ['SPEC-003'], 'default', ['A'])]
+        outs = [self.plan(specs, lanes, cfg=c) for c in (None, {'maxParallelLanes': 1}, {'maxParallelLanes': 2})]
+        self.assertNotIn('waves', outs[0])
+        self.assertNotIn('waves', outs[1])
+        self.assertEqual(outs[0]['order'], ['A: SPEC-001', 'B: SPEC-002', 'C: SPEC-003'])
+        self.assertEqual(outs[0]['order'], outs[1]['order'])
+        self.assertEqual(outs[0]['order'], outs[2]['order'])
+
+    def test_skill_text(self):
+        sec4 = re.search(r'^### §4 Build input and run\n(.*?)(?=^## )', EXEC_MD, re.M | re.S).group(1)
+        self.assertIn('`waves`', sec4)
+        self.assertIn('--dry-run', sec4)
+        init = open(os.path.join(ROOT, 'skills', 'init', 'SKILL.md')).read()
+        self.assertRegex(init, r'Rule 6[^\n]*\n?[^\n]*share a `## Files` path never run in the same wave')
+
+
 # ======================================================================= SPEC-011: results script (§6), bookkeeping, single-spec
 class ResultsScript(unittest.TestCase):
     def setUp(self):
@@ -503,6 +716,115 @@ class ConvergeScript(unittest.TestCase):
         d = self.r.digest()
         self.run_it()
         self.assertEqual(self.r.digest(), d)
+
+    def test_serial_output_has_no_wave_keys(self):
+        self.assertFalse({'unmerged', 'stopped'} & set(self.run_it()[1]))
+        self.assertFalse(os.path.exists(self.r.p(self.r.item, 'questions.md')))
+
+
+# ======================================================================= parallel-lanes SPEC-007: §8 merge gating, stop questions
+class ConvergeWave(unittest.TestCase):
+    def setUp(self):
+        specs = [S('SPEC-001', 'A', status='committed'), S('SPEC-002', 'A', status='committed', deps=['SPEC-001']),
+                 S('SPEC-003', 'B', status='committed'), S('SPEC-004', 'C', status='committed', converge='pass')]
+        self.r = Repo(self, specs, [('A', ['SPEC-001', 'SPEC-002'], 'default', []), ('B', ['SPEC-003'], 'default', []),
+                                    ('C', ['SPEC-004'], 'default', [])])
+        for sid in ('SPEC-001', 'SPEC-002', 'SPEC-003', 'SPEC-004'):
+            self.r.commit_spec(sid)
+        self.today = __import__('datetime').date.today().isoformat()
+
+    def run_it(self, *opts, lanes=('A', 'B')):
+        c = {'text': 'crit', 'status': 'pass', 'ref': 'f:1', 'introducedBy': None}
+        lane_specs = {'A': ['SPEC-001', 'SPEC-002'], 'B': ['SPEC-003']}
+        ret = {'lanes': [{'lane': l, 'finished': True, 'blocked': [], 'notRun': [],
+                          'converge': {sid: {'result': 'pass', 'rounds': 0, 'criteria': [c], 'outOfScope': []} for sid in lane_specs[l]}}
+                         for l in lanes], 'skipped': []}
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+        p = os.path.join(d, 'ret.json')
+        with open(p, 'w') as f:
+            json.dump(ret, f)
+        return self.r.run(CONVERGE, self.r.item, p, *opts)
+
+    def questions(self):
+        p = self.r.p(self.r.item, 'questions.md')
+        return open(p).read() if os.path.exists(p) else ''
+
+    def test_merged_done_stopped_committed_with_reason(self):
+        r = self.r
+        code, out = self.run_it('--merged', 'A', '--stopped', 'B:conflict')
+        self.assertEqual(code, 0, out)
+        self.assertEqual([r.fm(s, 'status') for s in ('SPEC-001', 'SPEC-002')], ['done', 'done'])
+        self.assertEqual((r.fm('SPEC-003', 'status'), r.fm('SPEC-003', 'blocked_reason'), r.fm('SPEC-003', 'converge')),
+                         ('committed', '"conflict"', 'pass'))
+        self.assertIn('SPEC-003', out['unmerged'])
+        self.assertEqual(out['done'], ['SPEC-001', 'SPEC-002'])
+        self.assertEqual(out['stopped'], [{'lane': 'B', 'result': 'conflict', 'question': 'Q1'}])
+
+    def test_unlisted_lane_pass_stays_committed(self):
+        code, out = self.run_it('--merged', '')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out['done'], [])
+        self.assertEqual(sorted(out['unmerged']), ['SPEC-001', 'SPEC-002', 'SPEC-003', 'SPEC-004'])
+        self.assertEqual(self.r.fm('SPEC-001', 'status'), 'committed')
+        self.assertEqual(self.questions(), '')
+
+    def test_pending_lane_merged_before_first_wave_becomes_done(self):
+        code, out = self.run_it('--merged', 'C', lanes=())   # empty return: only the pending lane C was merged
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out['done'], ['SPEC-004'])
+        self.assertEqual(self.r.fm('SPEC-004', 'status'), 'done')
+
+    def test_question_line_numbered_once_and_not_duplicated(self):
+        q = self.r.p(self.r.item, 'questions.md')
+        open(q, 'w').write('# Questions\n\n- [x] Q3: old → yes\n  - [ ] Q5: indented open (finalize, 2026-01-01)')  # no final newline
+        self.run_it('--merged', 'A', '--stopped', 'B:conflict')
+        lines = self.questions().splitlines()
+        new = [l for l in lines if 'Lane B stopped' in l]
+        self.assertEqual(len(new), 1)
+        self.assertRegex(new[0], r'^- \[ \] Q\d+: Lane B stopped: conflict\.')
+        self.assertTrue(new[0].startswith('- [ ] Q6: '))
+        self.assertTrue(new[0].endswith(f'(execute, {self.today})'))
+        self.assertIn('then run /speclane:next fx.', new[0])
+        self.assertIn('  - [ ] Q5: indented open (finalize, 2026-01-01)', lines)
+        before = self.questions()
+        code, out = self.run_it('--merged', 'A', '--stopped', 'B:conflict')
+        self.assertEqual(self.questions(), before)
+        self.assertEqual(out['stopped'][0]['question'], None)
+
+    def test_ticked_entry_lets_a_recurring_stop_ask_again(self):
+        self.run_it('--merged', 'A', '--stopped', 'B:conflict')
+        ticked = self.questions().replace('- [ ] Q1', '- [x] Q1')
+        with open(self.r.p(self.r.item, 'questions.md'), 'w') as f:
+            f.write(ticked)
+        self.run_it('--merged', 'A', '--stopped', 'B:conflict')
+        self.assertEqual(len(re.findall(r'(?m)^- \[ \] Q2: Lane B stopped: conflict\.', self.questions())), 1)
+
+    def test_line_terminators_become_spaces(self):
+        for res in ('conflict x', 'conflict\nx', 'conflict\r\nx y\x1cz\x85w'):
+            with self.subTest(res=res):
+                open(self.r.p(self.r.item, 'questions.md'), 'w').write('')
+                code, out = self.run_it('--merged', 'A', '--stopped', 'B:' + res)
+                self.assertEqual(code, 0, out)
+                t = self.questions()
+                self.assertEqual(len(t.splitlines()), 1, repr(t))
+                self.assertRegex(t, r'^- \[ \] Q1: Lane B stopped: conflict')
+                self.assertRegex(self.r.spec_text('SPEC-003'), r'(?m)^blocked_reason: "conflict[^"\n]*"\nagents:$')
+
+    def test_bad_option_writes_nothing(self):
+        d = self.r.digest()
+        code, out = self.run_it('--stopped', 'Bconflict')
+        self.assertEqual(code, 1)
+        self.assertIn('error', out)
+        self.assertEqual(self.r.digest(), d)
+
+    def test_item_state_waits_on_the_question(self):
+        self.run_it('--merged', 'A', '--stopped', 'B:conflict')
+        qid = re.search(r'Q\d+', self.questions()).group(0)
+        r = subprocess.run(['python3', '-I', os.path.join(ROOT, 'scripts', 'item_state.py'), self.r.item],
+                           cwd=self.r.dir, capture_output=True, text=True)
+        out = json.loads(r.stdout)
+        self.assertEqual(out['state'], 'waiting-on-human', out)
+        self.assertIn(qid, out['why'])
 
 
 # ======================================================================= review findings (2026-11-17)

@@ -11,8 +11,10 @@ For plan-driven, multi-spec work. The main session plans; workers implement one 
 3. /speclane:init <plan-file>             — draft specs + lanes in {workDir}/items/<slug>/,
                                             then the cross-model speclane:handoff-check (reports/handoff-check.md)
 4. Approve                                — you set `status: approved` in each spec you accept; only approved specs run
-5. /speclane:execute <slug> --dry-run     — pre-flight + reconcile + guard; prints the serial run order
-6. /speclane:execute <slug>               — lanes run one at a time; each worker makes one commit per spec
+5. /speclane:execute <slug> --dry-run     — pre-flight + reconcile + guard; prints the run order
+                                            (and the waves, with maxParallelLanes ≥ 2)
+6. /speclane:execute <slug>               — lanes run in order (by default) or in parallel waves
+                                            (see "Parallel runs"); each worker makes one commit per spec
                                             (`Spec: <slug>/SPEC-NNN` trailer), then speclane:converge grades the lane
                                             (pinned claude-opus-4-6, 3-round cap)
 7. /speclane:finalize <slug>              — gates on reconciled state, reviewers, cross-model verify for
@@ -47,15 +49,48 @@ For plan-driven, multi-spec work. The main session plans; workers implement one 
 
 ## Lanes
 
-A lane is the specs one worker implements in sequence, keeping its context. Lanes are named with single capital letters (`A`–`Z`). Lanes run **one at a time**: every worker edits the session's working tree, so parallel lanes would see each other's half-written files. `/speclane:init` derives lanes from `depends_on`; pre-flight re-checks the rules:
+A lane is the specs one worker implements in sequence, keeping its context. Lanes are named with single capital letters (`A`–`Z`). By default (`maxParallelLanes` unset or `1`) lanes run **serially**: every worker edits the session's working tree, so two lanes there at once would see each other's half-written files. With `maxParallelLanes` ≥ 2, independent lanes run in waves, each in its own worktree; see "Parallel runs". `/speclane:init` derives lanes from `depends_on`; pre-flight re-checks the rules:
 
 1. Within a lane, specs are ordered so each `depends_on` comes first.
 2. A lane depends on every lane holding a dependency of one of its specs.
 3. A spec that another lane depends on is the **last** spec in its lane.
 4. The lane graph is acyclic.
 5. `worker: sonnet` only when every spec in the lane is mechanical.
+6. Two lanes whose specs share a `## Files` path never run in the same wave (parallel runs only).
 
 While `/speclane:execute` runs, `/workflows` shows one group per lane (`Lane A`, `Lane B`, …) holding that lane's worker, converge and fix agents. The run log has a line for each spec event: committed, converge pass or fail, fix committed, blocked. A converge pass is not yet `done`: the skill decides that when it records the results.
+
+## Parallel runs
+
+Off by default. Set `maxParallelLanes` in `.claude/speclane.json` to 2 or more ([config](config.md#maxparallellanes)) to let `/speclane:execute` run independent lanes at the same time. What makes this safe where the serial explanation above says it isn't:
+
+- **Separate worktrees.** Each lane gets its own git worktree under `.speclane/worktrees/<item>/<lane>` (the [`worktreeDir`](config.md#worktreedir) default) on a branch `speclane/<item>/<lane>`, so no worker sees another's half-written files. `commands.setup` runs once in each new worktree. The folder is added to `.git/info/exclude`; `speclane/` is a reserved branch namespace.
+- **Merges between waves.** A wave holds lanes whose dependency lanes are already merged, at most `maxParallelLanes` of them, and never two lanes that share a `## Files` path (lane rule 6). After a wave, the skill merges each finished lane into the main tree's branch with a fast-forward or a `--no-ff` merge commit, never a rebase, removes its worktree, and only then plans the next wave from real state. `--dry-run` prints the planned waves.
+- **A check after each real merge.** After a real merge commit (not a fast-forward, whose tree is what converge graded), the skill runs `commands.test` then `commands.analyze` on the whole project in the main tree. A lane is `done` only once converge passed, its branch merged, and this check passed or wasn't needed.
+
+**Don't edit the main tree during a parallel run.** The skill snapshots the main tree before each wave and compares after it; a change no single lane's `## Files` accounts for stops every lane of the wave (`ambiguous`) and nothing merges. The paths are printed, never discarded.
+
+### Stops
+
+A stop ends the run after the current wave: no later wave starts. The stopped lane keeps its worktree and branch (except after a failed check, whose merge is already in HEAD), and its specs stay `committed` with `blocked_reason` set to the result. Each stop adds one open entry to the item's `questions.md`, `- [ ] Q<n>: Lane X stopped: <result>. Resolve it (see the run summary), tick this entry, then run /speclane:next <item>.`, so `/speclane:next` and the inbox show the item as waiting on you. The run summary prints the recovery for each:
+
+| Result | Meaning | What to do |
+|--------|---------|------------|
+| `conflict` | The lane's branch doesn't merge cleanly (the merge was aborted) | `git merge --no-ff speclane/<item>/<lane>`, resolve, commit; or fix the lane in its worktree |
+| `dirty-overlap` | Uncommitted main-tree changes touch the lane's files (no merge tried) | Commit or discard the listed paths |
+| `wrong-branch` | The main tree left the branch the run merges into | `git switch <target>` |
+| `check-failed` | The post-merge check failed; the merge is in HEAD | Fix forward, or undo with `git revert -m 1 <merge sha>`. The skill prints this command and never runs it |
+| `ambiguous` | The main tree changed outside every worktree | Sort out the printed paths |
+| `setup-failed` | `commands.setup` failed in a new worktree | Fix the setup command or the checkout, then re-run |
+
+Then tick the `questions.md` entry and re-run (`/speclane:next <item>`). The next run merges any finished, unmerged lane before its first wave.
+
+### Recovery and rollback
+
+- **Unmerged lane branches** are found from their `Spec:` trailers (`git log HEAD --branches='speclane/<item>/*'`). Merge one by hand with `git merge --no-ff speclane/<item>/<lane>`, or let the next run merge it.
+- **Throw lane work away** with the lane helper's `lane prune <item> --force` (§9 of the execute skill): it deletes the item's lane worktrees and branches. Without `--force` it refuses any branch holding commits not in HEAD. With it, it names the specs whose recorded commits are lost; the next reconcile clears those shas and moves the specs back to `approved`.
+- **Undo a merged lane** with `git revert -m 1 <merge sha>` (it doesn't rewrite history), then re-run.
+- **Rollback (turn parallel runs off)**: set `maxParallelLanes` to 1 (or remove it) only once no lane branch holds unmerged work: merge them (re-run with parallel on) or prune them first. Otherwise pre-flight refuses with `maxParallelLanes` at 1 and names the merge-or-prune commands (re-run with parallel lanes on, or `lane prune <item> --force`). After that, runs are serial in the main tree exactly as before.
 
 ## Workers
 

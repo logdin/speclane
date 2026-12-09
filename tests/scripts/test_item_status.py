@@ -86,6 +86,20 @@ class Rows(Base):
         code, text, _ = run(r.dir, '--html', self.html)
         self.assertIn('- fx deploy: library', text)
 
+    def test_provisional_type_gets_one_dim_label(self):
+        # ADR-0007 Q2: flows.json marks refactor and spike provisional; the HTML view says so once.
+        r = Item(self, [], [])
+        r.no_specs()
+        r.set_readme_fm({'type': 'refactor'})
+        r.commit_all('refactor item')
+        self.status(r)
+        page = open(self.html).read()
+        self.assertEqual(page.count('<small class="prov">provisional</small>'), 1)
+        r.set_readme_fm({'type': 'chore'})
+        r.commit_all('chore item')
+        self.status(r)
+        self.assertNotIn('provisional', open(self.html).read())
+
     def test_done_dropped_and_error_rows(self):
         r = Item(self, [S('SPEC-001', 'A', status='done')], ONE)
         os.makedirs(r.p(r.item, 'reports'))
