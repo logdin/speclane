@@ -53,6 +53,7 @@
 //                                              // `cd <workspace> &&` and absolute paths. Unset: prompts as before.
 //     specs: Array<{                           // in lane order
 //       specId: string, specPath: string,      // specPath is an absolute main-tree path when workspace is set
+//       title?: string,                        // frontmatter title; names the lane's progress group
 //       files: string[],                       // the spec's `## Files` paths
 //       status: 'approved' | 'committed',      // from the skill's reconcile
 //       commits: string[],                     // shas with this spec's Spec: trailer
@@ -111,7 +112,7 @@ export const meta = {
   name: 'execute-lanes',
   description: "Implement and converge a work item's approved specs one lane at a time, in dependency order",
   whenToUse: 'Spec implementation — invoked by the /speclane:execute skill after pre-flight and reconcile',
-  // No `phases`: agents are grouped per lane (`Lane A`, `Lane B`, ...) via opts.phase, and a
+  // No `phases`: agents are grouped per lane (`Lane A · <spec titles>`, ...) via opts.phase, and a
   // meta literal can't list lane names that only arrive in args. Unlisted groups get their own box.
 }
 
@@ -245,7 +246,19 @@ if (cycle) {
 
 const sonnetOpt = (l) => (l.worker === 'sonnet' ? { model: 'sonnet' } : {})
 // Progress group in /workflows: one box per lane, so a run reads as lanes and specs, not agent kinds.
-const lanePhase = (l) => `Lane ${l.lane}`
+// The spec titles say what the lane is for ("Lane A · Config keys → Lane helper"); the letter stays first
+// because it is the lane's id everywhere else (branches, logs, worker results). Long names are cut at
+// LANE_LABEL_MAX characters (code points, so an emoji is never split). No titles (older input): plain
+// "Lane A". The titles are the specs this run sends, so a resumed lane lists only what is left.
+const LANE_LABEL_MAX = 60
+const lanePhase = (l) => {
+  const head = `Lane ${l.lane}`
+  const focus = l.specs.map((s) => (typeof s.title === 'string' ? s.title.trim() : '')).filter(Boolean).join(' → ')
+  if (!focus) return head
+  const full = `${head} · ${focus}`
+  const chars = Array.from(full)
+  return chars.length <= LANE_LABEL_MAX ? full : `${chars.slice(0, LANE_LABEL_MAX - 1).join('').trimEnd()}…`
+}
 // A spec stops the lane: record it and say so in the run log.
 const block = (r, specId, reason) => {
   r.blocked.push({ specId, reason })

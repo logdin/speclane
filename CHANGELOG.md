@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 (2026-12-09)
+
+Lane groups in `/workflows` name their specs.
+
+- execute-lanes: each lane's group in `/workflows` now says what the lane is for, built from its spec titles: `Lane A · Config keys → Lane helper` instead of `Lane A`. Labels are cut at 60 characters. A lane whose specs have no titles still shows `Lane A`. The execute skill now sends each spec's `title` in the workflow input, in both full and single-spec runs.
+
 ## 0.3.0 (2026-12-09)
 
 Parallel lanes (opt-in) and the flows file.
