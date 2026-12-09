@@ -345,6 +345,11 @@ Refs: #N
    - Use exactly one `Spec:` trailer. Add `Refs: #N` only if the work-item README names an issue. Never use `fixes`/`closes`: the closing keyword goes in the `--no-ff` merge commit, once the whole item is done.
 3. **Paths** = the spec's `## Files` (rule 1 limits any under `{workDir}/items/`) plus derived files (tests for the changed code, and the project's `derivedFiles` from `.claude/speclane.json`, which the workflow prompt lists). Anything else you had to change goes in `deviations`.
 4. **On failure, stop.** Return `failedAt`/`failure`. **Leave your partial edits in place**: don't discard, revert or set them aside. The user decides (§7 prints the commands).
+5. **In a lane worktree** (parallel runs: the prompt names a workspace, `<worktreeDir>/{item}/<lane>`):
+   - Your Bash cwd resets between calls, so run every Bash command as `cd <workspace> && …`, and use absolute paths in Read/Edit/Write/Glob/Grep (relative paths resolve to the session's tree, not yours).
+   - Read the spec, contract and context files from the absolute main-tree paths the prompt gives: the item folder is usually uncommitted and not in your worktree. Edit, stage and commit code only inside the workspace.
+   - Worktrees share one `.git`, so commit as `git -c gc.auto=0 -c maintenance.auto=false commit --only -F <msgfile> -- <paths>` (same paths and message file as rule 2). If it fails on an `index.lock` or `packed-refs.lock` error, retry it once; a second failure is a failure (rule 4).
+   - The grader grades at the workspace's HEAD (`git -C <workspace>`). Without a workspace, none of this applies.
 
 ## §6 Write results
 

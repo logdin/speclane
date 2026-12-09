@@ -293,4 +293,27 @@ await scenario('settings absent: no project-specific text, neutral fallbacks', a
   assert(w.includes("if it has any") && w.includes('(none configured)'), 'fallback text')
 })
 
+// ---------------------------------------------------------------- parallel-lanes SPEC-005: workspace-aware prompts
+await scenario('workspace/1: no workspace -> worker prompt has no cd and no gc flags', async () => {
+  const replies = { 'lane:A': worker('A', ['S1']), 'converge:S1': (n) => (n === 1 ? failG('S1') : pass('S1')), 'fix:S1:1': fixOk('S1') }
+  const { calls } = await run(body, { workItem: 'it', lanes: [lane('A', [spec('S1')])] }, replies)
+  for (const l of ['lane:A', 'converge:S1', 'fix:S1:1']) {
+    const p = calls.find((c) => c.label === l).prompt
+    assert(!p.includes('cd ') && !p.includes('gc.auto') && !p.includes('Workspace:'), l + ' has workspace text')
+  }
+})
+
+await scenario('workspace/2: workspace -> worker, converge, fix prompts carry it, the spec path and cd; worker + fix carry gc flags and one lock retry', async () => {
+  const sp = '/m/.claude/work/items/x/specs/SPEC-001-a.md'
+  const l = { ...lane('A', [{ ...spec('SPEC-001'), specPath: sp }]), workspace: '/w/A' }
+  const replies = { 'lane:A': worker('A', ['SPEC-001']), 'converge:SPEC-001': (n) => (n === 1 ? failG('SPEC-001') : pass('SPEC-001')), 'fix:SPEC-001:1': fixOk('SPEC-001') }
+  const { calls } = await run(body, { workItem: 'x', lanes: [l] }, replies)
+  const P = (lbl) => calls.find((c) => c.label === lbl).prompt
+  for (const lbl of ['lane:A', 'converge:SPEC-001', 'fix:SPEC-001:1'])
+    for (const w of ['/w/A', sp, 'cd /w/A &&', 'absolute paths in Read/Edit/Write/Glob/Grep']) assert(P(lbl).includes(w), `${lbl} missing ${w}`)
+  for (const lbl of ['lane:A', 'fix:SPEC-001:1'])
+    for (const w of ['gc.auto=0', 'maintenance.auto=false', 'index.lock', 'retry it once']) assert(P(lbl).includes(w), `${lbl} missing ${w}`)
+  assert(P('converge:SPEC-001').includes("Grade at the workspace's HEAD") && P('converge:SPEC-001').includes('git -C /w/A'), 'converge HEAD rule')
+})
+
 summary('execute.test.mjs')

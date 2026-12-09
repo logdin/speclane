@@ -47,8 +47,10 @@
 //     lane: string,                            // 'A'
 //     worker: 'default' | 'sonnet',            // lane property from the README lanes table
 //     dependsOn: string[],                     // ONLY lanes that aren't fully done (the skill drops done ones)
+//     workspace?: string,                      // absolute lane worktree (wave mode); prompts then require
+//                                              // `cd <workspace> &&` and absolute paths. Unset: prompts as before.
 //     specs: Array<{                           // in lane order
-//       specId: string, specPath: string,
+//       specId: string, specPath: string,      // specPath is an absolute main-tree path when workspace is set
 //       files: string[],                       // the spec's `## Files` paths
 //       status: 'approved' | 'committed',      // from the skill's reconcile
 //       commits: string[],                     // shas with this spec's Spec: trailer
@@ -245,6 +247,22 @@ const ITEMS_RULE =
 const contractNote =
   `Commit exactly as the "Worker contract" section of ${contractFile} says ` +
   '(stage, then `git commit --only -F <msgfile> -- <paths>`, with one `Spec:` trailer).'
+// Workspace rules (wave mode, lane.workspace set). A subagent's Bash cwd resets between calls and relative
+// file-tool paths resolve to the session root, so every prompt names the absolute workspace. The item
+// folder (specs, README, context) stays in the main tree, usually uncommitted. Mirrors §5 rule 5 of the
+// execute SKILL.md. Without a workspace these lines are empty and every prompt is unchanged.
+const wsRules = (l) => l.workspace
+  ? [
+      `Workspace: ${l.workspace} (this lane's git worktree). Run every Bash command as \`cd ${l.workspace} && …\`; ` +
+        'use absolute paths in Read/Edit/Write/Glob/Grep.',
+      'Read spec and context files from the paths given (main tree); edit and commit code only inside ' +
+        `${l.workspace}, never in the main tree.`,
+    ]
+  : []
+const wsCommit = (l) => l.workspace
+  ? ['In the workspace, commit as `git -c gc.auto=0 -c maintenance.auto=false commit --only -F <msgfile> -- <paths>` ' +
+      '(worktrees share one .git); if it fails on an `index.lock` or `packed-refs.lock` error, retry it once.']
+  : []
 
 // --- Worker prompt (approved specs only). The commit procedure lives in the
 // skill so there is one source of truth for it.
@@ -258,6 +276,7 @@ function workerPrompt(l, specs) {
     .join('\n')
   return [
     `You are the worker for lane ${l.lane} of work item "${workItem}". Implement these specs IN ORDER, one commit per spec:`,
+    ...(l.workspace ? ['', ...wsRules(l), ...wsCommit(l)] : []),
     ...(contextLine ? ['', contextLine] : []),
     '',
     specList,
@@ -288,6 +307,8 @@ function convergePrompt(l, s, r) {
   const devs = r.deviations.filter((d) => d.specId === s.specId)
   return [
     `Grade ${s.specId} of work item "${workItem}" per your agent instructions.`,
+    ...wsRules(l),
+    ...(l.workspace ? [`Grade at the workspace's HEAD: use \`git -C ${l.workspace} show|log|blame|diff\`, not the main tree's.`] : []),
     `Spec: ${s.specPath}`,
     `Allowed files (## Files): ${s.files.join(', ') || '(see spec)'}`,
     `Its commits: ${(r.commits[s.specId] || []).join(', ') || 'none'}`,
@@ -308,6 +329,7 @@ function fixPrompt(l, resp, graded, g, round) {
   ]
   return [
     `Fix round ${round} for ${resp.specId} of work item "${workItem}".`,
+    ...wsRules(l),
     `The independent grader failed ${graded.specId} (${graded.specPath})` +
       (graded.specId !== resp.specId ? `; the failing lines were introduced by ${resp.specId}'s commit.` : '.'),
     'Findings:',
@@ -316,6 +338,7 @@ function fixPrompt(l, resp, graded, g, round) {
     `Fix it in ${resp.specId}'s ## Files (${resp.files.join(', ') || 'see ' + resp.specPath}) so ${graded.specId}'s criteria hold at HEAD. ` +
       'For an out-of-scope path, either revert that change or keep it and report it as a deviation with the reason.',
     `${contractNote} The trailer is "Spec: ${workItem}/${resp.specId}" (the same spec, a new commit).`,
+    ...wsCommit(l),
     `Run the checks the spec's ## Acceptance lists before committing. ${ITEMS_RULE} Leave partial edits in place if you fail.`,
     `Return { specId: "${resp.specId}", ok, commits: [new shas], failure, deviations }.`,
   ].join('\n')
