@@ -91,9 +91,9 @@ class Static(unittest.TestCase):
         sec4 = re.search(r'(?ms)^### §4 Build input and run\n(.*?)(?=^## )', md).group(1)
         loop = re.search(r'(?ms)^#### Wave loop.*', sec4).group(0)
         steps = dict(re.findall(r'(?ms)^(\d)\. \*\*[^*]+\*\*:?(.*?)(?=^\d\. \*\*|\Z)', loop))
-        want = {'1': ['lane baseline'], '2': ['`unmerged`', 'lane merge', '§8'], '3': ['`waves`'], '4': ['lane create X', 'setup-failed'],
+        want = {'1': ['lane baseline'], '2': ['`unmerged`', 'lane merge', '§8', 'lane baseline'], '3': ['`waves`'], '4': ['lane create X', 'setup-failed'],
                 '5': ["mode: 'wave'", '`workspace`'], '6': ['lane compare', 'lane merge X', 'lane remove X', '`commands.test` then `commands.analyze`'],
-                '7': ['§6 and §8', '`--merged', '--stopped X:<result>'], '8': ['§7 bookkeeping commit'], '9': ['no later wave', 'go back to step 3']}
+                '7': ['§6 and §8', '`--merged', '--stopped X:<result>'], '8': ['§7 bookkeeping commit'], '9': ['no later wave', "didn't finish", 'go back to step 3']}
         for n, keys in want.items():
             for k in keys:
                 self.assertIn(k, steps.get(n, ''), f'wave loop step {n}')
