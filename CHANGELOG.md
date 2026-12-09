@@ -17,6 +17,13 @@ Lead mode (ADR-0006), opt-in per type.
 - Guards: a spec you approved by hand that changes after its approval commit is a reconcile error; a lead approval without a current acceptance waits on you. Inbox copies of other branches now include `docs/adr/`.
 - Docs: runbook "Lead mode" section; design §3.2, §3.4, §3.5, §4.2 and §5 updated.
 
+Deferred specs (plan Decision 18).
+
+- **New spec status `deferred`**, yours only: a parked spec that never runs. It holds its dependents and later lane-mates like a draft, counts as finished for lane order, and lets the item reach finalize once at least one spec is `done`. Execute's pre-flight rejects a `deferred` status that `defer` didn't set. `item_state` waits on you when deferred specs leave nothing runnable; `/speclane:status` shows the reason.
+- **`item_records.py defer <item> <SPEC-NNN> --by human --reason TEXT`** parks a draft or approved spec (refused once its code landed, while a lane branch exists, or for `bug`/`chore` items) and removes `approved_by`. **`item_records.py undefer <item> <SPEC-NNN> --by human`** returns it to `draft`; refused once finalize passed.
+- Finalize's gate passes deferred specs without trailer commits, fails one with commits, and the validation report gains a `## Deferred specs` table. The lead never runs `defer` or `undefer`.
+- Docs: runbook "Deferring a spec" section, with the migration of the parallel-lanes item's SPEC-009.
+
 ## 0.3.1 (2026-12-09)
 
 Lane groups in `/workflows` name their specs.

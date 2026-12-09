@@ -107,6 +107,8 @@ Exit 1 or `state: error`: print `errors` and stop.
 
 Never pass `--write` to anything, never edit spec frontmatter or records by hand, and never run `git add`/`git commit` on item files yourself: execute, finalize and the scripts do that. Exception, the lead path (init `--lead`, or a lead spec update): only that item's draft spec files under `specs/`, the README `## Specifications` and lanes tables, and `context/PLAN.md`; never `reports/handoff-check.md` (only `handoff-record` writes it) and never the README frontmatter.
 
+Never run `item_records.py defer` or `undefer`: deferring a spec is yours. A deferred spec never runs; when deferred specs leave nothing runnable, the state is `waiting-on-human` and `why` names the ways out.
+
 ### §3e Until finalize (`--until finalize`)
 
 `/speclane:next {item} --until finalize` lets the lead loop an item up to finalize (ADR-0006 decision 7, Proposed). First run `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" lead-check "{workDir}/items/{item}"`: unless it exits 0, refuse, print its `why` and stop. Any other `--until` value is refused too.
@@ -128,6 +130,9 @@ The loop never pushes, opens a PR, merges, or rewrites history.
 
 {phase before} → {phase after} ({state})
 {what ran, or the one thing to do next}
+Deferred: {each deferred spec and its deferred_reason, from `specs`; omit the line when none}
 ```
+
+Name every deferred spec (status `deferred` in §3b's `specs`) in the report, so a parked spec stays visible.
 
 End with the next command: `/speclane:next {item}` when it's ready to run again, or the action you need to take.

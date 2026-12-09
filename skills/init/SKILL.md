@@ -62,7 +62,7 @@ Everything else (steps 3–6) runs as for a new item.
 4. **Hands off**: the lead never changes a spec it approved, or a draft waiting on you. When one needs a change, log it with `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" decision "{workDir}/items/{item}" --tier ask --adr ADR-NNNN --text "<the change>"` and stop.
 5. **Step 6**: when `approve` is in lead-check's `leadable`, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" approve --lead "{workDir}/items/{item}" <approvable drafts>` and print any refusals. Otherwise stop at drafts: you approve them.
 
-Never write `accepted_by`, `approved_by`, or any file under `phases/` yourself.
+Never write `accepted_by`, `approved_by`, or any file under `phases/` yourself. Never run `item_records.py defer` or `undefer`: deferring a spec is yours.
 
 ## 1. Detect Mode & Load Context
 

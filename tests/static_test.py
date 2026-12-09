@@ -215,6 +215,33 @@ class Static(unittest.TestCase):
         self.assertIn('Not built yet', later)
         self.assertIn('`decide` and `review`', later)
 
+    def test_deferred_docs(self):
+        # ADR-0006 SPEC-016: deferring is yours; the lead never runs defer or undefer.
+        sentence = 'Never run `item_records.py defer` or `undefer`: deferring a spec is yours.'
+        nxt = open(os.path.join(ROOT, 'skills/next/SKILL.md')).read()
+        self.assertIn(sentence, nxt)
+        init = open(os.path.join(ROOT, 'skills/init/SKILL.md')).read()
+        sec = re.search(r'(?ms)^### Lead mode \(`--lead`\)\n(.*?)(?=^##)', init).group(1)
+        self.assertIn(sentence, sec)
+        report = nxt.split('## §4 Report', 1)[1]
+        self.assertIn('deferred', report.lower())
+        status = re.search(r'(?m)^status:.*$', open(os.path.join(ROOT, 'skills/init/spec-template.md')).read()).group(0)
+        self.assertIn('deferred (yours: item_records.py defer', status)
+        rb = open(os.path.join(ROOT, 'docs/runbook.md')).read()
+        state = re.search(r'(?ms)^## State\n(.*?)(?=^## )', rb).group(1)
+        self.assertRegex(state, r'(?m)^- \*\*Statuses\*\*:.*`deferred`')
+        sec = re.search(r'(?ms)^###? Deferring a spec\n(.*?)(?=^##? )', rb).group(1)
+        for k in ('defer {workDir}/items/{item} SPEC-NNN --by human --reason', 'undefer {workDir}/items/{item} SPEC-NNN --by human',
+                  '`draft` or `approved`', 'trailer commit', 'lane branch', '`bug`, `chore`', "Don't defer while `/speclane:execute` runs",
+                  'Undefer is refused once finalize passed', '**Execute**', '**`item_state`**', '**Finalize**',
+                  'item_records.py defer .claude/work/items/parallel-lanes SPEC-009 --by human --reason "outbox writer not built (ADR-0005)"',
+                  '**Rollback**: undefer'):
+            self.assertIn(k, sec)
+        cl = open(os.path.join(ROOT, 'CHANGELOG.md')).read()
+        unreleased = re.search(r'(?ms)^## Unreleased\n(.*?)(?=^## )', cl).group(1)
+        for k in ('`deferred`', 'item_records.py defer', 'item_records.py undefer'):
+            self.assertIn(k, unreleased)
+
     def test_next_until_finalize(self):
         # ADR-0006 SPEC-010: `--until finalize` loops the item and stops at every gate of yours.
         fm = frontmatter(os.path.join(ROOT, 'skills/next/SKILL.md'))

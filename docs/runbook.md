@@ -65,14 +65,34 @@ Opt-in, per type (ADR-0006). After you accept an item's doc set, the lead (the s
 ## State
 
 - **Authority**: the `Spec:` commit trailers in git. Spec frontmatter (`status`, `commits`, `converge`) is a cache that `/speclane:execute` reconciles forward and is its only writer. Workers write code and commits only.
-- **Statuses**: `draft` → `approved` (you) → `committed` (a trailer commit exists) → `done` (converge pass, or `manual`). `blocked` (3 failed converge rounds, or the worker failed before committing) and `skipped` (behind a blocked spec) are set by the skill.
-- **Held**: a spec is held while any `depends_on` spec or earlier lane-mate is `blocked`, or is itself held (holding is transitive). Held specs never reach the workflow, not even `committed` ones.
+- **Statuses**: `draft` → `approved` (you) → `committed` (a trailer commit exists) → `done` (converge pass, or `manual`). `blocked` (3 failed converge rounds, or the worker failed before committing) and `skipped` (behind a blocked spec) are set by the skill. `deferred` (parked on purpose, with a `deferred_reason`) is yours only, set with `item_records.py defer`; see "Deferring a spec".
+- **Held**: a spec is held while any `depends_on` spec or earlier lane-mate is `blocked`, still `draft` or `deferred`, or is itself held (holding is transitive). Held specs never reach the workflow, not even `committed` ones.
 - **Reconcile is forward-only**: it fills `commits` from exact `<slug>/SPEC-NNN` trailer values, moves `approved` → `committed`, returns `skipped` → `approved` once no longer held, and never touches `done`, `blocked` or `committed`.
 - **Resume** is just re-running `/speclane:execute <slug>` after a crash, block or unblock.
 - **Untestable is not a pass.** A converge of `untestable (n/m)` keeps the spec `committed`, runs no fix round, and skips lanes that depend on it. Either check the criterion yourself and set `status: done`, `converge: manual`, or rewrite it so it can be checked and re-run.
 - **Unblock**: fix the cause, then set `status: approved`, `rounds: 0` and clear `blocked_reason`.
 - **Single spec**: `/speclane:execute <slug> SPEC-NNN` runs one spec as a one-spec lane; it refuses unless every dependency and earlier lane-mate is `done`.
 - **README**: the work-item README's Specifications Status column is rewritten from frontmatter after every run. Frontmatter stays the source.
+
+### Deferring a spec
+
+Park a spec you don't want built now (for example one waiting on work in another item), so the rest of the item can reach finalize. Deferring is yours: the lead never runs these commands. `scripts/` here is the plugin's folder:
+
+```bash
+python3 -I scripts/item_records.py defer {workDir}/items/{item} SPEC-NNN --by human --reason "why it is parked"
+python3 -I scripts/item_records.py undefer {workDir}/items/{item} SPEC-NNN --by human
+```
+
+- **What `defer` does**: `status: deferred`, a one-line `deferred_reason` after it, any `approved_by` line removed (an undeferred spec needs approval again), the README Specifications row updated, both committed as `chore(items): {item} defer SPEC-NNN`. `undefer` sets `status: draft`, removes `deferred_reason`, updates the row and commits `chore(items): {item} undefer SPEC-NNN`.
+- **Which specs can be deferred**: a `draft` or `approved` spec with no `Spec:` trailer commit on any branch (its code hasn't landed), while the item has no lane branch (`speclane/{item}/*`), on the branch where the item is furthest, and not in a type with a fixed spec shape (`bug`, `chore`). Anything else is refused with the reason, and nothing changes.
+- **Don't defer while `/speclane:execute` runs on that tree.** Defer between runs.
+- **Undefer is refused once finalize passed.** Put the work in a new spec or item instead.
+- **Execute**: a deferred spec never runs. It holds its dependents and later lane-mates, as a draft does (the state script's `heldBy` names it), and counts as finished for lane order, so later lanes run their unheld specs. Pre-flight rejects a `deferred` status that `defer` didn't set (no reason, uncommitted, or set by another commit). A trailer commit on a deferred spec isn't recorded.
+- **`item_state`**: `all-approved` and `all-done` pass deferred specs, but at least one spec must be `done`. Every spec deferred, or nothing left to run except specs held behind deferred ones, waits on you, and `why` names the deferred spec, its reason and the ways out (defer the held spec too, or undefer). An item whose only unfinished specs are deferred goes to finalize.
+- **Finalize**: the gate passes a deferred spec without trailer commits and fails one with commits ("undefer it, approve it, then execute"). Deferred specs get no reviewers and no changed-file collection; the validation report lists them under `## Deferred specs`.
+- **Migration**: the parallel-lanes item's parked outbox spec is deferred with
+  `python3 -I scripts/item_records.py defer .claude/work/items/parallel-lanes SPEC-009 --by human --reason "outbox writer not built (ADR-0005)"`.
+- **Rollback**: undefer every deferred spec first (`undefer … --by human`), then downgrade. An older speclane reads `deferred` as an unknown status and refuses the item.
 
 ## Lanes
 
