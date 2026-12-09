@@ -524,3 +524,200 @@ PYEOF
 - **`notRun`**: approved specs the lane never reached become `skipped`. They return to `approved` automatically once they're no longer held (§2).
 
 Then make the §7 bookkeeping commit and print the summary.
+
+## §9 Lane helper (parallel runs)
+
+Parallel runs (`maxParallelLanes` ≥ 2) do every git write between waves through this helper: lane worktrees, their merges, their removal and the main-tree baseline. Run it from the repo root (the main tree, never a lane worktree) through Bash, one subcommand per call, and give `create` an explicit long timeout because it runs `commands.setup`. It prints JSON and exits `0` when `ok`, else `1`. A lane `X` lives in the worktree `<root>/<worktreeDir>/{item}/X` (`worktreeDir` defaults to `.speclane/worktrees`) on the branch `speclane/{item}/X`; the run's state (merge target, per-lane base, baseline) is kept in `$(git rev-parse --git-common-dir)/speclane/{item}.json`. Its delimiter is `LANEEOF`, not `PYEOF`, so readers of the first `PYEOF` heredoc (the state script) are unaffected.
+
+```bash
+python3 -I - "{workDir}/items/{item}" <create|merge|remove|prune|status|baseline|compare> [<lane>] [--force] <<'LANEEOF'
+import json, os, re, shutil, subprocess, sys
+args = [a for a in sys.argv[1:] if a != '--force']; force = '--force' in sys.argv[1:]
+item = args[0].rstrip('/') if args else ''; cmd = args[1] if len(args) > 1 else ''; lane = args[2] if len(args) > 2 else None
+slug = os.path.basename(item)
+def git(*a, cwd=None, check=False):
+    r = subprocess.run(['git', *a], capture_output=True, text=True, cwd=cwd or root)
+    if check and r.returncode: raise RuntimeError(f'git {" ".join(a)}: {r.stderr.strip()}')
+    return r
+def done(ok, **kw):
+    print(json.dumps(dict(ok=ok, **kw), indent=1)); sys.exit(0 if ok else 1)
+root = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True).stdout.strip()
+if not root: done(False, error='not inside a git repository')
+if cmd not in ('create', 'merge', 'remove', 'prune', 'status', 'baseline', 'compare'):
+    done(False, error=f'unknown command {cmd!r}: create|merge|remove|prune|status|baseline|compare')
+if cmd in ('create', 'merge', 'remove') and not (lane and re.fullmatch(r'[A-Z]', lane)): done(False, error=f'{cmd}: needs a lane (A-Z)')
+if not os.path.isdir(os.path.join(item, 'specs')): done(False, error=f'{item}: no specs/ folder')
+branch_now = git('symbolic-ref', '-q', '--short', 'HEAD').stdout.strip()
+if branch_now.startswith('speclane/'): done(False, error=f'the main tree is on lane branch {branch_now}: run this from the session worktree, not a lane worktree')
+item_rel = os.path.normpath(os.path.relpath(os.path.abspath(item), root))
+cfg_path = os.path.join(root, '.claude', 'speclane.json'); cfg = {}
+if os.path.exists(cfg_path):
+    try: cfg = json.load(open(cfg_path))
+    except ValueError as e: done(False, error=f'.claude/speclane.json is not valid JSON: {e}')
+wt_dir = os.path.normpath(cfg.get('worktreeDir') or '.speclane/worktrees').strip('/')
+common = os.path.join(root, git('rev-parse', '--git-common-dir', check=True).stdout.strip())
+state_path = os.path.join(common, 'speclane', slug + '.json')
+state = json.load(open(state_path)) if os.path.exists(state_path) else {}
+def save():
+    os.makedirs(os.path.dirname(state_path), exist_ok=True)
+    json.dump(state, open(state_path, 'w'), indent=1)
+def br(l): return f'speclane/{slug}/{l}'
+def wt_path(l): return os.path.join(root, wt_dir, slug, l)
+def rev(ref): r = git('rev-parse', '-q', '--verify', ref + '^{commit}'); return r.stdout.strip() if r.returncode == 0 else None
+def ahead(b): return int(git('rev-list', '--count', 'HEAD..' + b).stdout.strip() or 0)
+def merged(l):  # every lane commit is in HEAD, and the lane has commits of its own (a fresh branch isn't "merged")
+    tip = rev(br(l))
+    if not tip or ahead(br(l)): return False
+    base = state.get('lanes', {}).get(l, {}).get('base')
+    return tip != base
+def worktrees():  # path -> branch (refs/heads/... stripped), for every registered worktree
+    out, cur = {}, None
+    for line in git('worktree', 'list', '--porcelain').stdout.splitlines():
+        if line.startswith('worktree '): cur = os.path.realpath(line[9:]); out[cur] = None
+        elif line.startswith('branch ') and cur: out[cur] = line[7:].replace('refs/heads/', '', 1)
+    return out
+def has_wt(l): return os.path.realpath(wt_path(l)) in worktrees()
+def lane_branches(): return sorted(x.rsplit('/', 1)[1] for x in git('for-each-ref', '--format=%(refname:short)', f'refs/heads/speclane/{slug}/').stdout.split())
+def ensure_exclude():
+    p = os.path.join(common, 'info', 'exclude'); line = f'/{wt_dir}/'
+    t = open(p).read() if os.path.exists(p) else ''
+    if line not in t.splitlines():
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, 'a').write(('' if not t or t.endswith('\n') else '\n') + line + '\n')
+def fm(t, k):
+    m = re.search(r'^' + k + r':[ \t]*(.*)$', t, re.M)
+    if not m: return None
+    v = m.group(1).strip(); q = re.match(r'(["\'])((?:\\.|(?!\1).)*)\1', v)
+    return q.group(2) if q else re.sub(r'\s+#.*$', '', v).strip('"\'')
+specs = {}
+for f in sorted(os.listdir(os.path.join(item, 'specs'))):
+    if not f.endswith('.md'): continue
+    t = open(os.path.join(item, 'specs', f)).read(); sid = fm(t, 'id')
+    if not sid: continue
+    sec = re.search(r'^## Files[ \t]*\n(.*?)(?=^## |\Z)', t, re.M | re.S)
+    specs[sid] = dict(lane=fm(t, 'lane'), commits=re.findall(r'[0-9a-f]{7,40}', fm(t, 'commits') or ''),
+                      files=[m.strip() for m in re.findall(r'^\|\s*(?:CREATE|MODIFY|DELETE|TEST)\s*\|\s*`([^`]+)`', sec.group(1), re.M)] if sec else [])
+def remove(l):  # -> (ok, removed, cleared, error)
+    b, p = br(l), wt_path(l); tip = rev(b)
+    if tip and ahead(b) and not force:
+        return False, False, [], f'{b} has {ahead(b)} commit(s) not in HEAD: merge it, or re-run with --force to delete them'
+    if has_wt(l) and not force and git('status', '--porcelain', '--untracked-files=no', cwd=p).stdout.strip():
+        return False, False, [], f'{p} has uncommitted changes: commit or discard them, or re-run with --force'
+    cleared = []
+    if tip and ahead(b):
+        others = [x for x in git('for-each-ref', '--format=%(objectname) %(refname)').stdout.splitlines() if x.split(' ', 1)[1] != 'refs/heads/' + b]
+        only = set(git('rev-list', b, '--not', 'HEAD', *[x.split(' ', 1)[0] for x in others]).stdout.split())
+        cleared = sorted(sid for sid, s in specs.items() if any(o.startswith(h) for h in s['commits'] for o in only))
+    removed = False
+    if has_wt(l): git('worktree', 'remove', '--force', p, check=True); removed = True
+    elif os.path.isdir(p) and not os.listdir(p): os.rmdir(p)
+    git('worktree', 'prune')
+    if tip: git('branch', '-D', b, check=True); removed = True
+    try: os.rmdir(os.path.dirname(p))  # the item's folder, once its last lane is gone
+    except OSError: pass
+    state.get('lanes', {}).pop(l, None); save()
+    return True, removed, cleared, None
+def snapshot():  # path -> [XY, blob hash or None]; skips this item's folder and the worktree folder
+    raw = git('status', '--porcelain', '-z', '--untracked-files=all').stdout.split('\0'); snap, i = {}, 0
+    while i < len(raw):
+        e = raw[i]; i += 1
+        if len(e) < 4: continue
+        xy, p = e[:2], e[3:]
+        if xy[0] in 'RC': i += 1  # rename/copy: the next field is the old path
+        np = os.path.normpath(p)
+        if np == item_rel or np.startswith(item_rel + os.sep) or np == wt_dir or np.startswith(wt_dir + os.sep): continue
+        full = os.path.join(root, p)
+        h = git('hash-object', '--', p).stdout.strip() if os.path.isfile(full) else None
+        snap[np] = [xy, h]
+    return snap
+try:
+    if cmd == 'create':
+        if not branch_now: done(False, error='the main tree has a detached HEAD: check out the branch the lanes should merge into')
+        b, p = br(lane), wt_path(lane); head = rev('HEAD')
+        if not lane_branches() or 'target' not in state: state['target'] = branch_now
+        ensure_exclude()
+        lanes = state.setdefault('lanes', {})
+        res = dict(path=p, branch=b, target=state['target'], reused=False, merged=False, setup=dict(ran=False, ok=True, tail=''))
+        if rev(b) and merged(lane):
+            save(); done(True, base=lanes.get(lane, {}).get('base'), **{**res, 'merged': True})
+        git('worktree', 'prune')
+        if has_wt(lane): res['reused'] = True
+        elif os.path.exists(p): done(False, error=f'{p} exists but is not a worktree of this repo: move it away', **res)
+        elif rev(b):
+            git('worktree', 'add', '-q', p, b, check=True)
+            lanes.setdefault(lane, {'base': git('merge-base', 'HEAD', b).stdout.strip()})
+        else:
+            git('worktree', 'add', '-q', '-b', b, p, head, check=True); lanes[lane] = {'base': head}
+        lanes.setdefault(lane, {'base': head}); save()
+        res['base'] = lanes[lane]['base']
+        setup = (cfg.get('commands') or {}).get('setup')
+        run = setup.get('run') if isinstance(setup, dict) else setup
+        marker = os.path.join(git('rev-parse', '--absolute-git-dir', cwd=p).stdout.strip(), 'speclane-setup-done')
+        if run and not os.path.exists(marker):
+            r = subprocess.run([shutil.which('zsh') or 'sh', '-c', run], cwd=p, capture_output=True, text=True)
+            ok = r.returncode == 0
+            res['setup'] = dict(ran=True, ok=ok, tail='\n'.join((r.stdout + r.stderr).strip().splitlines()[-20:]))
+            if ok: open(marker, 'w').write(run + '\n')
+        done(res['setup']['ok'], **res)
+    elif cmd == 'merge':
+        b = br(lane); res = dict(result=None, head=rev('HEAD'), paths=[])
+        if not rev(b): done(False, error=f'no branch {b}', **res)
+        if not state.get('target') or branch_now != state['target']:
+            done(False, error=f'the main tree is on {branch_now or "a detached HEAD"}, the lanes were created from {state.get("target")}: switch back first',
+                 **{**res, 'result': 'wrong-branch'})
+        dirty = set(snapshot())
+        lane_paths = {os.path.normpath(x) for x in git('diff', '--name-only', '-z', 'HEAD...' + b).stdout.split('\0') if x}
+        overlap = sorted(dirty & lane_paths)
+        if overlap: done(False, **{**res, 'result': 'dirty-overlap', 'paths': overlap})
+        before = rev('HEAD'); tip = rev(b)
+        r = git('-c', 'merge.log=false', 'merge', '--ff', '--no-edit', '-m', f'speclane: merge lane {lane} of {slug}', b)
+        if r.returncode:
+            conflicted = git('diff', '--name-only', '--diff-filter=U').stdout.split()
+            if rev('MERGE_HEAD'): git('merge', '--abort')
+            done(False, error=(r.stderr or r.stdout).strip()[-500:], **{**res, 'result': 'conflict', 'head': rev('HEAD'), 'paths': conflicted})
+        after = rev('HEAD')
+        done(True, **{**res, 'result': 'ff' if after in (tip, before) else 'merge', 'head': after,
+                      'paths': sorted(git('diff', '--name-only', before, after).stdout.split())})
+    elif cmd == 'remove':
+        ok, removed, cleared, err = remove(lane)
+        done(ok, removed=removed, cleared=cleared, **({'error': err} if err else {}))
+    elif cmd == 'prune':
+        base = os.path.join(root, wt_dir, slug)
+        lanes = sorted(set(lane_branches()) | {d for d in (os.listdir(base) if os.path.isdir(base) else []) if re.fullmatch(r'[A-Z]', d)})
+        removed, cleared, refused = [], set(), []
+        for l in lanes:
+            ok, rm, cl, err = remove(l)
+            if rm: removed.append(l)
+            cleared |= set(cl)
+            if not ok: refused.append({'lane': l, 'error': err})
+        done(not refused, removed=removed, cleared=sorted(cleared), **({'refused': refused} if refused else {}))
+    elif cmd == 'status':
+        base = os.path.join(root, wt_dir, slug)
+        names = sorted(set(lane_branches()) | {d for d in (os.listdir(base) if os.path.isdir(base) else []) if re.fullmatch(r'[A-Z]', d)})
+        done(True, target=state.get('target'), lanes=[dict(lane=l, path=wt_path(l), branch=br(l), exists=has_wt(l), merged=merged(l),
+                                                           ahead=ahead(br(l)) if rev(br(l)) else 0) for l in names])
+    elif cmd == 'baseline':
+        ensure_exclude(); snap = snapshot(); state['baseline'] = snap; save()
+        done(True, entries=sorted(snap))
+    elif cmd == 'compare':
+        if 'baseline' not in state: done(False, error=f'no baseline recorded for {slug}: run baseline first')
+        old, now = state['baseline'], snapshot()
+        owners = {}
+        for sid, s in specs.items():
+            for f in s['files']: owners.setdefault(os.path.normpath(f), set()).add(s['lane'])
+        changed = sorted(p for p in set(old) | set(now) if old.get(p) != now.get(p))
+        done(True, changed=[dict(path=p, lane=next(iter(owners[p])) if len(owners.get(p, ())) == 1 else None) for p in changed])
+except RuntimeError as e:
+    done(False, error=str(e))
+LANEEOF
+```
+
+| Subcommand | Output (besides `ok`, and `error` when not ok) | What it does |
+|------------|-----------------------------------------------|--------------|
+| `create X` | `path, branch, base, target, reused, merged, setup: {ran, ok, tail}` | Worktree on `speclane/{item}/X` from the main tree's HEAD. Records the main tree's branch as `target` on the first create. Adds `/<worktreeDir>/` to `info/exclude` once. Runs `commands.setup` in the worktree unless its marker (in the worktree's git dir, written only on success) exists. A branch already merged into HEAD returns `merged: true` and creates nothing |
+| `merge X` | `result: ff\|merge\|conflict\|dirty-overlap\|wrong-branch, head, paths` | Refuses (`wrong-branch`) if the main tree left `target`, and (`dirty-overlap`, no merge attempted) when dirty main-tree paths meet the lane's changes. Otherwise fast-forwards or makes the merge commit `speclane: merge lane X of {item}` (no `Spec:` trailer); a failed merge is aborted, only when `MERGE_HEAD` exists, as `conflict` |
+| `remove X [--force]` | `removed, cleared` | Deletes the worktree and branch. Refuses a branch with commits not in HEAD (or a worktree with uncommitted changes) unless `--force`; then `cleared` names the specs whose recorded shas exist only on that branch |
+| `prune [--force]` | `removed: [lane], cleared` | `remove` for every lane of the item (`refused` lists the ones it kept) |
+| `status` | `target, lanes: [{lane, path, branch, exists, merged, ahead}]` | Read-only |
+| `baseline` | `entries` | Snapshots the main tree's dirty paths (with blob hashes), skipping the item folder and the worktree folder |
+| `compare` | `changed: [{path, lane}]` | Paths changed since `baseline`, each attributed to the one lane whose specs' `## Files` list it (`null` when no lane or several do) |
