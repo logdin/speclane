@@ -88,7 +88,7 @@ On a project that sets `flows.feature.lead: true` (or `flows.refactor.lead: true
 ### Decision 7: Ask-tier detection
 
 **Context**: Until Q15 settles, an ADR is ask-tier only if its header says `- **Tier:** ask` (ADR-0006 Consequences).
-**Decision**: An ADR file is ask-tier when a line before its first `## ` matches `^- \*\*Tier:\*\* ask\b`. A spec is under an ADR when `ADR-NNNN` is cited, and resolves (Decision 3), in any of: the spec's current text; any committed version of the spec file (`git log --all -p -- <spec path>`); or the accepted plan's row and Scope bullet for that spec id. Taking the union means that editing a citation out of a draft can't move a spec out from under an ask-tier ADR. An item touches an ask-tier ADR when an accepted ADR or a cited ADR is ask-tier.
+**Decision**: An ADR file is ask-tier when a line before its first `## ` matches `^- \*\*Tier:\*\* ask\b`. A spec is under an ADR when `ADR-NNNN` is cited, and resolves (Decision 3), in any of: the spec's current text; any committed version of the spec file (`git log --branches --remotes -p -- <spec path>`); or the accepted plan's row and Scope bullet for that spec id. Taking the union means that editing a citation out of a draft can't move a spec out from under an ask-tier ADR. An item touches an ask-tier ADR when an accepted ADR or a cited ADR is ask-tier.
 
 ### Decision 8: In `--lead` mode init drafts from the accepted plan, and the trace checks id and title
 
@@ -171,16 +171,17 @@ Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `sta
 **Context**: Revision 2 let the lead fix drafts once, after a failed hand-off check. You decided that lead mode should be able to update specs. An independent review of revision 3 found ways an update could reach something you approved: README `type`, a citation edited out, a spec you deleted, a reopen during execute. Revision 4 closes them.
 **Decision**: On an item where `lead.on` is true (feature or refactor):
 - **Drafts the lead owns:** the lead may edit a draft while the item's phase is `spec`, or `approve` with `actor: lead`. Every round ends with `handoff-record` (Decision 9), so `approve --lead` refuses any spec edited after its check.
+- **The `status:` line:** the lead never changes a spec's `status:` line by hand. Only `approve --lead` and `reopen --lead` move it on the lead path, and only `defer`/`undefer` (yours) set or clear `deferred` (Decision 18).
 - **Drafts waiting on you:** once `item_state.py` lists a draft as waiting for your approval (every refactor draft after the lead's init run; a feature draft held for you under Decision 6), the lead doesn't edit it. A needed change goes through `decision --tier ask`. The runbook says your hand approval covers the text whose hash is on the `**Checked**:` line.
 - **Specs the lead approved:** `item_records.py reopen --lead <item> <spec>...` sets `status: approved` back to `draft` and removes `approved_by: lead`. It updates the spec's row in the README `## Specifications` table in the same commit. It is all or nothing, and refuses unless:
   - reconcile reports `phase: approve`;
   - the spec has `approved_by: lead` and status `approved` (so not one you approved, and not `committed`, `done`, `blocked` or `skipped`);
-  - `git log --all --grep "Spec: <item>/SPEC-NNN"` finds no commit, on any branch;
+  - no commit on any local or remote branch carries the exact trailer `Spec: <item>/SPEC-NNN` (`git log --branches --remotes --format=%H%x09%(trailers:key=Spec,valueonly)`, the match execute uses; `--all` would include the shared `refs/stash`);
   - no `refs/heads/speclane/<item>/*` lane branch exists;
   - lead is on, `elsewhere` is unset, and the session isn't on a `speclane/` branch.
   The code is the record: a change after code exists goes into a new spec.
 - **Scope of an update:** an update keeps the spec's id and title equal to its plan row, or the spec stops tracing and needs you (Decision 8). Ask-tier is decided from every version of the spec and its plan row (Decision 7), so editing a citation out changes nothing. Each update is logged with `item_records.py decision` and tiered by ADR-0006 decision 5. An update that changes what the accepted plan or an accepted ADR says is `--tier ask`.
-- **New specs:** the lead may add a draft only for a plan row whose spec file never existed (`git log --all -- '{item}/specs/SPEC-NNN-*'` is empty). A row whose spec was deleted is untraced, so you approve its spec if one comes back.
+- **New specs:** the lead may add a draft only for a plan row whose spec file never existed (`git log --branches --remotes -- '{item}/specs/SPEC-NNN-*'` is empty). A row whose spec was deleted is untraced, so you approve its spec if one comes back.
 - **README:** the lead edits only the `## Specifications` and lanes tables. `lead_status()` compares README `type` and `waivers` with their values at the decide record's commit. A difference turns lead mode off ("README type or waivers changed since your acceptance").
 - **Your approvals:** reconcile reports `state: error` for a spec at `status: approved` without `approved_by` whose body differs from the last committed version that had `status: approved` ("SPEC-003 changed after you approved it"). Approvals you never commit aren't covered, so the runbook says to commit your approvals.
 - **Needs your confirmation:** `reopen` moves a spec backwards. ADR-0003 and execute (`skills/execute/SKILL.md:24`) only know forward moves, and ADR-0006's Consequences justify only `approve --lead` writing frontmatter. The plan reads "the lead can update specs" as covering reopen; SPEC-011 adds a note to ADR-0006's Consequences saying so. If you don't want that, drop `reopen` (SPEC-006's second half) and the lead edits drafts only.
@@ -195,22 +196,28 @@ Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `sta
 3. **Delete the spec and re-add it later** - no code, but it loses the spec's history and, under Decision 17, a re-added spec is yours to approve anyway.
 **Decision**: Option 1.
 - **Setting it:** `item_records.py defer <item> <SPEC-NNN> --reason TEXT` sets `status: deferred` and adds `deferred_reason: "<text>"` after the `status:` line. It updates the spec's README `## Specifications` row, and commits both files: `chore(items): <slug> defer SPEC-NNN`. The reason is required and made one line, as ADR-0005 decision 5 sanitises answers.
-- **Which specs:** only a spec at `draft` or `approved`, with no `Spec: <item>/SPEC-NNN` trailer commit on any branch (`git log --all --grep`), no lane branch `speclane/<item>/*`, and `elsewhere` unset. A spec whose code landed can't be deferred: the code is the record.
+- **Which specs:** only a spec at `draft` or `approved`, with no commit on any local or remote branch whose exact `Spec` trailer is `<item>/SPEC-NNN` (the same match as Decision 17's reopen), no lane branch `speclane/<item>/*`, and `elsewhere` unset. A spec whose code landed can't be deferred: the code is the record.
 - **Which types:** `feature`, `refactor` and legacy items. `bug` is refused, because its two specs are the fails-before/passes-after pair (ADR-0004). `chore` is refused, because its one spec is the whole item.
-- **Clearing it:** `item_records.py undefer <item> <SPEC-NNN>` sets `status: draft`, removes `deferred_reason`, updates the README row and commits. A draft needs approval again (yours, or the lead's under Decision 10 when the spec traces).
-- **Only you:** like `accepted_by: human`, this is a convention backed by the commit (ADR-0006 decision 4). `defer` and `undefer` require `--by human`. Init, `/speclane:next` and the lead path never run them (an exact sentence in each skill, static-tested). `approve --lead` and `reopen --lead` refuse a deferred spec because it isn't `draft` or `approved`. Decision 17's lead edits cover drafts only, so a deferred spec is outside them.
+- **Clearing it:** `item_records.py undefer <item> <SPEC-NNN>` sets `status: draft`, removes `deferred_reason`, updates the README row and commits. It refuses once the item has a finalize `pass` record: start a new item for the deferred work, or `--redo finalize` first.
+- **`approved_by` doesn't survive:** `defer` removes any `approved_by` line, so an undeferred draft carries no stale lead approval. A draft needs approval again (yours, or the lead's under Decision 10 when the spec traces).
+- **Only you:** like `accepted_by: human`, this is a convention backed by the commit (ADR-0006 decision 4). The state script's pre-flight checks it: a `deferred` spec is an error unless it has a `deferred_reason`, its file matches HEAD, and the last commit that changed its `status:` line (`git log -1 -G'^status:' -- <spec>`) has the subject `chore(items): <slug> defer SPEC-NNN`. A hand-written `status: deferred`, from the lead or anyone, fails pre-flight. `defer` and `undefer` require `--by human`. Init, `/speclane:next` and the lead path never run them (an exact sentence in each skill, static-tested). `approve --lead` and `reopen --lead` refuse a deferred spec because it isn't `draft` or `approved`. Decision 17's lead edits cover drafts only, so a deferred spec is outside them.
 - **Execute (state script):**
   - `deferred` joins `STATUSES`.
   - A deferred spec is never sent to the workflow.
   - It holds its dependents and later lane-mates, as a draft does. The output gains `heldBy: {SPEC-NNN: [deferred or blocked ids behind it]}`, so the summary names the deferred spec: "held behind deferred SPEC-009 (outbox not built)".
-  - A trailer commit on a deferred spec leaves it `deferred` and adds a `changes` note, as a draft does today (`skills/execute/SKILL.md:142`). `--write` never touches it.
+  - A trailer commit on a deferred spec leaves it `deferred` and adds a `changes` note, as a draft does today (`skills/execute/SKILL.md:142`). The reconcile branch at `:143-148` skips `deferred`, so `--write` never records its commits.
+  - `done_lane` (`:179`) counts `deferred` as finished, so a lane after a lane that ends in a deferred spec still runs its unheld specs. Dependents of the deferred spec stay held through `held()`.
+  - The §3 dirty-tree guard (`:173-174`) skips `deferred`, as it skips `draft` and `done`.
+  - Parallel lanes' unreachable-commit block, which moves statuses back to `approved`, excludes `deferred`, as it excludes draft and blocked.
+  - `deferred_reason` goes into the script's `specs` output (`:166-168`) and `item_state.reconcile`'s spec fields (`scripts/item_state.py:288-289`), so the views can show it.
+  - The §4 print line and the §7 summary say "held behind a blocked, draft or deferred spec".
 - **Item state:**
   - `approve` passes when every spec is approved, later, or `deferred`.
   - `execute` passes when every spec is `done` or `deferred` and at least one is `done`. Every spec deferred: `waiting-on-human`, "every spec is deferred: undefer one or drop the item".
-  - A spec held only behind deferred specs gives `waiting-on-human`, `why` naming each deferred spec and its reason ("SPEC-010 waits on deferred SPEC-009: outbox not built"), so the inbox shows it.
+  - A spec held only behind deferred specs gives `waiting-on-human`, `why` naming each deferred spec, its reason and the two ways out ("SPEC-010 waits on deferred SPEC-009 (outbox not built): defer SPEC-010 too, or undefer SPEC-009"), so the inbox shows it.
   - An item whose only unfinished specs are deferred moves on to `finalize`, so the inbox doesn't count deferred specs as waiting on you.
 - **Finalize:**
-  - The done gate passes a spec that is `deferred` with no trailer commit.
+  - The done gate passes a spec that is `deferred` with no trailer commit. A deferred spec with a trailer commit fails the gate, with the remedy: "SPEC-009 was deferred but has commits: undefer it, approve it, then execute".
   - Reviewer grouping and changed-file collection skip deferred specs.
   - The script's output gains `deferred: [{spec, reason}]`.
   - The validation report gets a `## Deferred specs` table (spec, title, reason).
@@ -219,6 +226,7 @@ Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `sta
   - Existing items are unaffected; none can contain `deferred` before this ships.
   - Parallel lanes' SPEC-009 is the first user: after this merges, `item_records.py defer .claude/work/items/parallel-lanes SPEC-009 --by human --reason "outbox writer not built (ADR-0005)"`.
   - That item's hand-scoped finalize report stays as it is.
+  - The runbook says: don't defer a spec while execute runs on that tree.
   - **Rollback:** an older plugin treats `deferred` as an unknown status (pre-flight error), so `undefer` deferred specs before rolling back. The runbook says so.
 **Rationale**: A deferral is a decision that should outlive one finalize run, and every reader (execute, item state, finalize, the views) has to agree on it. A status in the spec file, written by a script and committed, is the existing pattern for that (ADR-0003). Making it a user-only state keeps the lead from using it to step around a spec it can't finish.
 
@@ -311,10 +319,11 @@ approved_by: lead
 | SPEC-009 | Next lead path | P0 | SPEC-008 |
 | SPEC-010 | Next until finalize | P1 | SPEC-009 |
 | SPEC-011 | Lead mode docs | P1 | SPEC-010 |
-| SPEC-012 | Deferred status in reconcile | P0 | SPEC-011 |
-| SPEC-013 | Defer and undefer commands | P0 | SPEC-012 |
-| SPEC-014 | Finalize gate accepts deferred | P0 | SPEC-013 |
-| SPEC-015 | Deferred status docs and skill text | P1 | SPEC-014 |
+| SPEC-012 | Deferred status in execute's state script | P0 | SPEC-011 |
+| SPEC-013 | Deferred status in item state and views | P0 | SPEC-012 |
+| SPEC-014 | Defer and undefer commands | P0 | SPEC-013 |
+| SPEC-015 | Finalize gate accepts deferred | P0 | SPEC-014 |
+| SPEC-016 | Deferred status docs and skill text | P1 | SPEC-015 |
 
 ### Scope and acceptance criteria (what each spec's tests check)
 
@@ -392,29 +401,35 @@ approved_by: lead
   - ADR-0006 gains a dated note under Consequences: `reopen --lead` moves a lead-approved, uncommitted spec back to draft (your decision, 2026-12-08). ADR-0003 gets the same one-line note next to its ADR-0006 amendment.
   - `tests/run.sh` passes.
 
-- **SPEC-012 Deferred status in reconcile** — `skills/execute/SKILL.md` (state script, States table), `scripts/item_state.py`, `scripts/item_status.py`, tests.
-  - A spec with `status: deferred` passes pre-flight. It is never in the workflow input, and its dependents and later lane-mates are in `held`. `heldBy` names it.
-  - A trailer commit on a deferred spec leaves it `deferred` with a `changes` note; `--write` doesn't rewrite it.
-  - `item_state.py`: `approve` passes with approved plus deferred specs. `execute` passes with done plus deferred specs and at least one done. All deferred gives `waiting-on-human`, "every spec is deferred". A spec held only behind a deferred one gives `waiting-on-human` naming the deferred spec and its reason.
-  - An item whose unfinished specs are all deferred reports `phase: finalize`, `state: active`, so `--inbox` shows it as ready to run, not as waiting on you.
-  - `item_status.py` renders `deferred` with its own class and shows the reason. Existing `test_item_state.py`, `test_item_status.py` and execute harness tests pass unchanged.
-  - `tests/run.sh` passes.
-- **SPEC-013 Defer and undefer commands** — `scripts/item_records.py` (`defer`, `undefer`, docstring), tests.
-  - `defer <item> SPEC-009 --by human --reason "outbox not built"` on a draft (and on an approved spec) sets `status: deferred`, adds `deferred_reason`, keeps every other frontmatter line byte for byte, updates the README row, and commits those two files only.
+- **SPEC-012 Deferred status in execute's state script** — `skills/execute/SKILL.md` (state script, States table, §4 print line, §7 summary), tests in `tests/scripts/test_scripts.py`.
+  - A `deferred` spec with a `deferred_reason`, clean against HEAD, whose last `status:` change is a `chore(items): <slug> defer SPEC-NNN` commit, passes pre-flight. It is never in the workflow input. Its dependents and later lane-mates are in `held`, and `heldBy` names it.
+  - Pre-flight exits 1 for a `deferred` spec without `deferred_reason`, with uncommitted changes, or whose `status:` line was last changed by any other commit (a hand edit).
+  - A trailer commit on a deferred spec leaves it `deferred` with a `changes` note, and `--write` doesn't record the commits.
+  - A lane after a lane ending in a deferred spec gets its unheld specs in the input, not in `wouldSkip`.
+  - Uncommitted edits in a deferred spec's `## Files` don't trip the dirty-tree guard. The `specs` output carries `deferred_reason`.
+  - Existing execute harness and `test_scripts.py` cases pass unchanged; `tests/run.sh` passes.
+- **SPEC-013 Deferred status in item state and views** — `scripts/item_state.py`, `scripts/item_status.py`, tests.
+  - `approve` passes with approved plus deferred specs. `execute` passes with done plus deferred specs and at least one done. All deferred gives `waiting-on-human`, "every spec is deferred".
+  - A spec held only behind a deferred one gives `waiting-on-human`, naming the deferred spec, its reason and both ways out.
+  - An item whose unfinished specs are all deferred reports `phase: finalize`, `state: active`, so `--inbox` shows it as ready to run.
+  - `item_status.py` renders `deferred` with its own class and shows `deferred_reason`.
+  - Existing `test_item_state.py` and `test_item_status.py` cases pass unchanged; `tests/run.sh` passes.
+- **SPEC-014 Defer and undefer commands** — `scripts/item_records.py` (`defer`, `undefer`, docstring), tests.
+  - `defer <item> SPEC-009 --by human --reason "outbox not built"` on a draft (and on an approved spec) sets `status: deferred`, adds `deferred_reason`, removes any `approved_by`, keeps every other frontmatter line byte for byte, updates the README row, and commits those two files only.
   - `undefer <item> SPEC-009 --by human` sets `status: draft`, removes `deferred_reason`, updates the README row, and commits.
-  - `defer` refusals (exit 1, reason named, no file changed): no `--reason` or an empty one; no `--by human`; status `committed`, `done`, `blocked`, `skipped` or already `deferred`; a `Spec:` trailer on any branch; a `speclane/<item>/*` branch; `elsewhere` set; a `bug` or `chore` item; unknown id.
-  - `undefer` refuses a spec that isn't `deferred`. A reason containing `\n` or U+2028 is stored on one line.
+  - `defer` refusals (exit 1, reason named, no file changed): no `--reason` or an empty one; no `--by human`; status `committed`, `done`, `blocked`, `skipped` or already `deferred`; an exact `Spec: <item>/SPEC-009` trailer on any local or remote branch (a mention in a commit body doesn't count); a `speclane/<item>/*` branch; `elsewhere` set; a `bug` or `chore` item; unknown id.
+  - `undefer` refuses a spec that isn't `deferred`, and refuses after a finalize `pass` record. A reason containing `\n` or U+2028 is stored on one line.
   - After `defer`, `approve --lead` and `reopen --lead` refuse the spec.
   - `tests/run.sh` passes.
-- **SPEC-014 Finalize gate accepts deferred** — `skills/finalize/SKILL.md` (finalize script, report template), tests.
+- **SPEC-015 Finalize gate accepts deferred** — `skills/finalize/SKILL.md` (finalize script, report template), tests.
   - The finalize script exits 0 when every spec is `done` or `deferred` (no trailer commit), and its output lists `deferred: [{spec, reason}]`. It exits 1 when a deferred spec has a trailer commit, or when nothing is `done`.
   - Changed-file collection and reviewer groups exclude deferred specs.
   - The report template has a `## Deferred specs` table, filled from `deferred`, or omitted when it is empty.
-  - The finalize workflow harness (`tests/workflow/finalize.test.mjs`) passes, with a case for one deferred spec.
+  - The finalize script's gate tests in `tests/scripts/test_scripts.py` gain cases: one deferred spec, a deferred spec with a trailer commit (exit 1 with the undefer remedy), and nothing done.
   - `tests/run.sh` passes.
-- **SPEC-015 Deferred status docs and skill text** — `skills/next/SKILL.md`, `skills/init/SKILL.md`, `skills/init/spec-template.md`, `docs/runbook.md`, `CHANGELOG.md`, `tests/static_test.py`.
+- **SPEC-016 Deferred status docs and skill text** — `skills/next/SKILL.md`, `skills/init/SKILL.md`, `skills/init/spec-template.md`, `docs/runbook.md`, `CHANGELOG.md`, `tests/static_test.py`.
   - The `status:` comment in `spec-template.md` lists `deferred` (yours, via `item_records.py defer`).
-  - The runbook's State table and a "Deferring a spec" section cover the command, which specs can be deferred, what execute, `item_state` and finalize do, the migration (parallel lanes' SPEC-009) and the rollback (undefer first).
+  - The runbook's State table and a "Deferring a spec" section cover the command, which specs can be deferred, not deferring during a run, undefer after finalize, what execute, `item_state` and finalize do, the migration (parallel lanes' SPEC-009) and the rollback (undefer first).
   - `/speclane:next` and init's lead section each contain the exact sentence "Never run `item_records.py defer` or `undefer`: deferring a spec is yours." (static tests).
   - `/speclane:next`'s §4 report names deferred specs. `CHANGELOG.md` `## Unreleased` lists the status and both commands.
   - `tests/run.sh` passes.
@@ -428,12 +443,12 @@ approved_by: lead
 | A | SPEC-001, SPEC-002, SPEC-003, SPEC-004, SPEC-005, SPEC-006, SPEC-007 | default | — |
 | B | SPEC-008, SPEC-009, SPEC-010 | default | A |
 | C | SPEC-011 | default | B |
-| D | SPEC-012, SPEC-013, SPEC-014, SPEC-015 | default | C |
+| D | SPEC-012, SPEC-013, SPEC-014, SPEC-015, SPEC-016 | default | C |
 
 - **Rule 1:** in-lane order follows `depends_on`. **Rule 2:** B depends on A (SPEC-008 → SPEC-007), C on B (SPEC-011 → SPEC-010), D on C (SPEC-012 → SPEC-011). **Rule 3:** SPEC-007, SPEC-010 and SPEC-011 are last in A, B and C. **Rule 4:** A → B → C → D is acyclic. **Rule 5:** no lane is purely mechanical, so every worker is `default`.
-- **Shared files:** `scripts/item_state.py` (001-004, 010), `scripts/item_records.py` (002, 005, 006, 007), `tests/static_test.py` (008-010), `skills/next/SKILL.md` (009, 010, 015), `skills/init/` (008, 015), `docs/runbook.md` and `CHANGELOG.md` (011, 015). Lane D comes after C, so it builds on the lead specs and documents both. Each pair shares a lane or sits in dependent lanes.
+- **Shared files:** `scripts/item_state.py` (001-004, 010), `scripts/item_records.py` (002, 005, 006, 007), `tests/static_test.py` (008-010), `skills/next/SKILL.md` (009, 010, 016), `skills/init/` (008, 016), `docs/runbook.md` and `CHANGELOG.md` (011, 016), `skills/execute/SKILL.md` (012), `scripts/item_state.py` and `item_status.py` also in 013, `scripts/item_records.py` also in 014. Lane D comes after C, so it builds on the lead specs and documents both. Each pair shares a lane or sits in dependent lanes.
 - **Why lane D is last:** the deferred status doesn't need lead mode, but its files overlap lanes A-C. The whole item merges as one PR, so running D last costs nothing at release and keeps every shared file in one chain.
-- **Size:** each spec has at most 4 non-test files and at most 6 functional criteria, except SPEC-011 and SPEC-015. Both are docs-and-text sweeps over 6 files: SPEC-011 because two files get one-line ADR notes, SPEC-015 because it adds exact sentences to two skills. SPEC-004 and SPEC-005 split revision 1's heaviest specs.
+- **Size:** each spec has at most 4 non-test files and at most 6 functional criteria, except SPEC-011 and SPEC-016. Both are docs-and-text sweeps over 6 files: SPEC-011 because two files get one-line ADR notes, SPEC-016 because it adds exact sentences to two skills. SPEC-004 and SPEC-005 split revision 1's heaviest specs.
 
 ---
 
@@ -449,7 +464,7 @@ Lane B: SPEC-008 → 009 → 010
    ▼
 Lane C: SPEC-011
    ▼
-Lane D: SPEC-012 → 013 → 014 → 015
+Lane D: SPEC-012 → 013 → 014 → 015 → 016
 ```
 
 1. **Hard prerequisite: parallel lanes is merged to `main`.** It changes `skills/init/SKILL.md`, `scripts/item_state.py`, `schema/speclane.schema.json`, `docs/config.md`, `docs/runbook.md`, `README.md`, `CHANGELOG.md`, `tests/static_test.py` and `tests/check_examples.py`, all of which this plan edits. Do not run `/speclane:init` on this plan before it merges.
@@ -474,7 +489,8 @@ Lane D: SPEC-012 → 013 → 014 → 015
 | A non-lead project's output changes | Only added keys (`lead`, `board_answers`); existing tests unchanged; a `test_item_status.py` case covers rendering |
 | `--until` acts on a board answer once the importer lands | Stops run before §3c on every pass (Decision 14), and read the file marker ADR-0005 fixes |
 | Execute's state script gains `deferred`; parallel lanes also changes that script and adds heredocs | Lane D runs after the parallel-lanes merge (hard prerequisite) and adds no heredoc; `item_state.py` still finds the state script as the first `<<'PYEOF'` |
-| The lead defers a spec it can't finish | `defer` requires `--by human`; init and next forbid it in an exact sentence; the commit shows who; lead tools refuse deferred specs |
+| Lane D could ship sooner as its own item: it doesn't need lead mode | Kept in this plan as asked. If parallel lanes needs it first, SPEC-012 to SPEC-016 lift out as a unit; their only tie to lanes A-C is SPEC-014's check that lead commands refuse a deferred spec |
+| The lead defers a spec it can't finish | `defer` requires `--by human`; a hand-written `status: deferred` fails pre-flight; init and next forbid it in an exact sentence; the commit shows who; lead tools refuse deferred specs |
 | A deferred spec hides unfinished work at merge | The validation report lists every deferred spec with its reason; `item_status.py` shows them |
 | ADR-0006 decision 7 is marked Proposed | It is SPEC-010 alone; drop it without touching SPEC-001-009 |
 
@@ -482,7 +498,7 @@ Lane D: SPEC-012 → 013 → 014 → 015
 
 ## Success Criteria
 
-- [ ] All fifteen specs `done`, each one commit (plus fix rounds) under its `Spec:` trailer
+- [ ] All sixteen specs `done`, each one commit (plus fix rounds) under its `Spec:` trailer
 - [ ] `tests/run.sh` passes; `claude plugin validate .` passes
 - [ ] A scratch project without `flows.<type>.lead` behaves as before (existing tests unchanged)
 - [ ] **Live check** in a scratch repo with `flows.feature.lead: true` and `flows.refactor.lead: true`: (a) a refactor item with a hand-written decide record: `/speclane:next` runs `lead-check`, drafts through init `--lead`, and stops at `approve`, waiting on you; (b) a feature item with hand-written decide and review records and an accepted plan: drafts, approves with `approved_by: lead`, `reopen --lead` sends one spec back, the lead edits it, `handoff-record` runs and it is approved again, and `--until finalize` stops at finalize; (c) without the decide record, both stop at `spec`, waiting on you, with the acceptance hint
@@ -547,4 +563,25 @@ A fresh subagent reviewed only revision 3's changes (Decision 17, SPEC-006, the 
 | Renumbering | — | Checked out: chain, lanes, rules 1-5, shared files, references |
 
 **For you to confirm:** `reopen --lead` (a backward move ADR-0003 and execute don't know). Approving revision 4 keeps it and adds ADR notes. To drop it, remove `reopen` from SPEC-006 and Decision 17.
+
+## Review of revision 5 (2026-12-08)
+
+A fresh subagent reviewed only revision 5's changes (Decision 18, the deferred specs, lane D) against the code and the parallel-lanes branch. All findings were applied; the deferred specs now run SPEC-012 to SPEC-016.
+
+| Finding | Severity | Resolution |
+|---|---|---|
+| The lead could write `status: deferred` by hand under next's write exception | critical | Decision 18: pre-flight requires `deferred_reason`, a clean file and a `defer` commit as the last `status:` change; Decision 17: the lead never edits `status:` |
+| `done_lane` treats a lane ending in a deferred spec as unfinished | warning | Decision 18, SPEC-012 criterion |
+| `defer` keeps `approved_by: lead` | warning | `defer` removes `approved_by`; SPEC-014 |
+| Parallel lanes' unreachable-commit block could undefer silently | warning | Exclusion added (Decision 18) |
+| Deferring during a run leaves a deferred spec with commits | warning | Reconcile skips it; finalize names the remedy; runbook warns |
+| Dirty-tree guard doesn't skip deferred | warning | Decision 18, SPEC-012 |
+| Wrong test file for the finalize gate | warning | SPEC-015 points to `tests/scripts/test_scripts.py` |
+| SPEC-012 too big | warning | Split into SPEC-012 (state script) and SPEC-013 (item state, views) |
+| `git log --all --grep` is loose and reads `refs/stash` | warning | Exact trailer match over `--branches --remotes`, here and in Decision 17 |
+| Undefer after finalize passed | suggestion | `undefer` refuses after a finalize pass |
+| Hint should give the ways out | suggestion | Decision 18 hint |
+| `deferred_reason` needs a path to the views | suggestion | Named fields in the state script and `reconcile` |
+| Stale "blocked or draft" text in execute | suggestion | SPEC-012 |
+| Ship lane D as its own item | suggestion | Not taken: it was asked for in this plan; noted under Risks |
 
