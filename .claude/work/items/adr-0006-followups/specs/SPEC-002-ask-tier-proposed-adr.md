@@ -4,7 +4,7 @@ title: Lead path to a Proposed ADR for ask-tier decisions
 priority: P1
 lane: A
 depends_on: [SPEC-001]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

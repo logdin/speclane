@@ -4,7 +4,7 @@ title: Hand-approval baseline is the approval's first commit
 priority: P0
 lane: A
 depends_on: []
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

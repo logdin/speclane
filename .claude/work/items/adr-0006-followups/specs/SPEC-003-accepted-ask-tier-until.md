@@ -4,7 +4,7 @@ title: Accepted ask-tier ADRs don't stop until-finalize
 priority: P1
 lane: A
 depends_on: [SPEC-002]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0
