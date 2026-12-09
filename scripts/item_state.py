@@ -474,6 +474,154 @@ def lead_status(root, item_abs, cfg, typ, records):
     return out
 
 
+def plan_rows(plan_path):
+    """{'SPEC-001': 'Title', ...} from the plan's `## Specification Breakdown` table."""
+    text = read(plan_path) or ''
+    m = re.search(r'^## Specification Breakdown[ \t]*\n(.*?)(?=^## |\Z)', text, re.M | re.S)
+    rows = {}
+    for line in (m.group(1) if m else '').splitlines():
+        c = re.match(r'^\|\s*(SPEC-\d+)\s*\|\s*([^|]*?)\s*\|', line)
+        if c:
+            rows.setdefault(c.group(1), c.group(2))
+    return rows
+
+
+def plan_citations(plan_path, sid):
+    """The plan's text about one spec: its Breakdown row and its Scope bullet (with indented lines)."""
+    lines = (read(plan_path) or '').splitlines()
+    out = [l for l in lines if re.match(rf'^\|\s*{sid}\s*\|', l)]
+    for i, l in enumerate(lines):
+        if re.match(rf'^- \*\*{sid}\b', l):
+            out.append(l)
+            for nxt in lines[i + 1:]:
+                if not nxt.strip() or not nxt[:1].isspace():
+                    break
+                out.append(nxt)
+    return '\n'.join(out)
+
+
+HANDOFF = os.path.join('reports', 'handoff-check.md')
+
+
+def handoff(item_abs):
+    """reports/handoff-check.md, parsed: {'present', 'unparsed', 'clean', 'blockers', 'noted', 'checked', 'round'}.
+    `noted`: ids in Warnings or Notes. `checked`: {id: git hash-object of the spec when it was checked}."""
+    text = read(os.path.join(item_abs, HANDOFF))
+    out = dict(present=text is not None, unparsed=False, clean=set(), blockers=set(), noted=set(), checked={}, round=0)
+    if text is None:
+        return out
+    out['unparsed'] = re.search(r'^## Unparsed output', text, re.M) is not None
+    for name, key in (('Blockers', 'blockers'), ('Warnings', 'noted'), ('Notes', 'noted')):
+        m = re.search(rf'^## {name}[ \t]*\n(.*?)(?=^## |^\*\*Clean\*\*|\Z)', text, re.M | re.S)
+        for line in (m.group(1) if m else '').splitlines():
+            c = re.match(r'^\|([^|]*)\|', line)
+            if c:
+                out[key].update(re.findall(r'SPEC-\d+', c.group(1)))
+    m = re.search(r'^\*\*Clean\*\*:(.*)$', text, re.M)
+    out['clean'] = set(re.findall(r'SPEC-\d+', m.group(1))) if m else set()
+    m = re.search(r'^\*\*Checked\*\*:(.*)$', text, re.M)
+    out['checked'] = dict(re.findall(r'(SPEC-\d+)=([0-9a-f]+)', m.group(1))) if m else {}
+    m = re.search(r'\*\*Round\*\*:\s*(\d+)', text)
+    out['round'] = int(m.group(1)) if m else 0
+    return out
+
+
+def spec_files(item_abs):
+    """{spec id: path} for the item's spec files (by frontmatter id, else the file name)."""
+    d = os.path.join(item_abs, 'specs')
+    res = {}
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        m = re.match(r'^(SPEC-\d+)-.*\.md$', f)
+        if m:
+            path = os.path.join(d, f)
+            res.setdefault(parse_fm(read(path)).get('id') or m.group(1), path)
+    return res
+
+
+def _rel(root, path):
+    return os.path.relpath(path, root).replace(os.sep, '/')
+
+
+def cited_ask_tier(root, item_abs, sid, path, plan):
+    """Ask-tier ADRs a spec is under: cited in its text, in any committed version, or in its plan row/Scope bullet."""
+    text = read(path) or ''
+    _, hist = git(root, 'log', '--branches', '--remotes', '-p', '--format=', '--', f'{_rel(root, item_abs)}/specs/{sid}-*')
+    text += '\n' + hist + '\n' + (plan_citations(plan, sid) if plan else '')
+    ids = sorted(set(re.findall(r'\bADR-\d{4}\b', text)))
+    res, _ = resolve_entries(root, item_abs, ', '.join(ids))
+    return [e['entry'] for e in res if is_ask_tier(e['path'])]
+
+
+def lead_approvable(root, item_abs, lead, specs):
+    """{spec_id: reason | None} for the draft specs: None when `approve --lead` may approve it (plan Decision 5)."""
+    out = {}
+    drafts = [k for k, s in specs.items() if s.get('status') == 'draft']
+    if not drafts:
+        return out
+    if not lead.get('on'):
+        return {k: f'lead mode off ({lead.get("why") or "not opted in"})' for k in drafts}
+    acc, _ = resolve_entries(root, item_abs, ', '.join(lead.get('accepted') or []))
+    plan = accepted_plan(acc)
+    rows = plan_rows(plan) if plan else {}
+    ho = handoff(item_abs)
+    files = spec_files(item_abs)
+    norm = lambda s: ' '.join(str(s or '').split()).lower()
+    for sid in sorted(drafts):
+        path = files.get(sid)
+        reason = None
+        if sid not in rows:
+            reason = 'not a row of the accepted plan'
+        elif norm(specs[sid].get('title')) != norm(rows[sid]):
+            reason = f'title differs from the plan row ({rows[sid]})'
+        elif git(root, 'log', '--branches', '--remotes', '--diff-filter=D', '--format=%H', '--',
+                 f'{_rel(root, item_abs)}/specs/{sid}-*')[1].strip():
+            reason = 'its spec file was deleted before: untraced'
+        elif not ho['present']:
+            reason = 'no hand-off report'
+        elif ho['unparsed']:
+            reason = 'hand-off output unparsed'
+        elif sid in ho['blockers']:
+            reason = 'hand-off blocker'
+        elif sid not in ho['clean'] and sid not in ho['noted']:
+            reason = 'not in the hand-off report'
+        elif not path or git(root, 'hash-object', '--no-filters', path)[1].strip() != ho['checked'].get(sid):
+            reason = 'changed since its hand-off check'
+        else:
+            ask = cited_ask_tier(root, item_abs, sid, path, plan)
+            if ask:
+                reason = f'cites ask-tier {", ".join(ask)}'
+        out[sid] = reason
+    return out
+
+
+def _body(text):
+    return re.sub(r'^\ufeff?---[ \t]*\n.*?\n---[ \t]*(\n|$)', '', text or '', count=1, flags=re.S)
+
+
+def changed_hand_approvals(root, item_abs, specs):
+    """Specs you approved by hand whose body differs from the last committed version with status: approved."""
+    res = []
+    for sid, path in spec_files(item_abs).items():
+        fm = parse_fm(read(path))
+        if (specs.get(sid) or {}).get('status') != 'approved' or fm.get('status') != 'approved' or fm.get('approved_by'):
+            continue
+        rel = _rel(root, path)
+        _, shas = git(root, 'log', '--format=%H', '--', rel)
+        for sha in shas.split():
+            code, old = git(root, 'show', f'{sha}:{rel}')
+            if code == 0 and parse_fm(old).get('status') == 'approved':
+                if _body(old) != _body(read(path)):
+                    res.append(sid)
+                break
+    return res
+
+
+def lead_approved(item_abs, specs):
+    """Specs at status approved whose frontmatter says the lead approved them."""
+    return sorted(sid for sid, path in spec_files(item_abs).items()
+                  if (specs.get(sid) or {}).get('status') == 'approved' and parse_fm(read(path)).get('approved_by') == 'lead')
+
+
 # ----------------------------------------------------------------------------- spec state (execute's state script)
 def state_script():
     text = read(EXECUTE_SKILL)
@@ -577,13 +725,27 @@ def reconcile(root, item_abs, cfg):
     out['specs'] = {k: dict(status=v['status'], lane=v['lane'], converge=v.get('converge'), title=v.get('title') or '',
                             deps=v.get('deps') or [], blocked_reason=v.get('blocked_reason')) for k, v in specs.items()}
     out['lanes'] = lanes
+    guard = {}
+    if lead['on']:
+        files = spec_files(item_abs)
+        acc, _ = resolve_entries(root, item_abs, ', '.join(lead['accepted']))
+        plan = accepted_plan(acc)
+        for sid in sorted(specs):
+            if sid in files:
+                lead['ask_tier'] += [a for a in cited_ask_tier(root, item_abs, sid, files[sid], plan) if a not in lead['ask_tier']]
+        changed = changed_hand_approvals(root, item_abs, specs)
+        if changed:
+            guard['error'] = '; '.join(f'{k} changed after you approved it' for k in changed)
+        revoked = []
+    else:
+        revoked = lead_approved(item_abs, specs)   # acceptance gone: the lead's approvals wait on you
 
     for ph in FLOWS[typ]:
         if ph in waivers:
             continue
         p = PHASES[ph]
         if p['kind'] == 'derived':
-            if derived_pass(ph, typ, specs, lanes):
+            if derived_pass(ph, typ, specs, lanes) and not (p['check'] == 'all-approved' and revoked):
                 continue
         else:
             rec = it['records'].get(ph) or {}
@@ -596,7 +758,7 @@ def reconcile(root, item_abs, cfg):
             attempt = int(rec['attempt']) if str(rec.get('attempt') or '').isdigit() else 1
             if rec.get('exit') == 'fail' and p['actor'] == 'agent' and attempt >= MAX_ATTEMPTS:
                 out.update(phase=ph, state='blocked', why=f'{ph} failed {attempt} times: {rec.get("why") or "see its record"}')
-                return finish(out, specs, it)
+                return finish(out, specs, it, guard)
         out['phase'] = ph
         actor = (TYPES[typ].get('actors') or {}).get(ph, p['actor'])
         if lead['on'] and ph in lead['leadable'] and actor == 'human':
@@ -617,14 +779,43 @@ def reconcile(root, item_abs, cfg):
             out['state'] = 'active'
         if p['check'] == 'spec-shape' and specs:
             out['why'] = spec_shape_problem(typ, specs, lanes) or out['why']
-        return finish(out, specs, it)
+        if actor == 'lead' and p['check'] in ('spec-shape', 'all-approved'):
+            lead_row(root, item_abs, out, lead, specs, p['check'])
+        if p['check'] == 'all-approved' and revoked:
+            out.update(state='waiting-on-human',
+                       why=f'{", ".join(revoked)} approved by the lead without a current acceptance: '
+                           'approve by hand (remove approved_by) or restore the decide record')
+        return finish(out, specs, it, guard)
     out.update(state='done')
-    return finish(out, specs, it)
+    return finish(out, specs, it, guard)
 
 
-def finish(out, specs, it):
-    """States that override the walk: a blocked spec, open questions, untestable criteria."""
+def lead_row(root, item_abs, out, lead, specs, check):
+    """The spec and approve rows when the lead owns them: the round limit, then (approve) every draft approvable."""
+    ho = handoff(item_abs)
+    if ho['round'] >= 3 and ho['blockers']:
+        out.pop('actor', None)
+        out.update(state='waiting-on-human', why=f'hand-off blockers after {ho["round"]} rounds: {", ".join(sorted(ho["blockers"]))}')
+        return
+    if check != 'all-approved':
+        return
+    reasons = lead_approvable(root, item_abs, lead, specs)
+    held = {k: v for k, v in reasons.items() if v}
+    if held:
+        out.pop('actor', None)
+        out.update(state='waiting-on-human', why='approve by hand: ' + ', '.join(f'{k} ({v})' for k, v in sorted(held.items())))
+    else:
+        out['why'] = f'lead: run approve --lead {", ".join(sorted(reasons))}'
+
+
+def finish(out, specs, it, guard=None):
+    """States that override the walk: a spec changed after your approval, a blocked spec, open questions,
+    untestable criteria."""
     if out['state'] == 'done':
+        return out
+    if (guard or {}).get('error'):
+        out.pop('actor', None)
+        out.update(state='error', why=guard['error'])
         return out
     blocked = [k for k, s in specs.items() if s['status'] == 'blocked']
     if blocked:

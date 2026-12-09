@@ -525,6 +525,174 @@ class Lead(unittest.TestCase):
         self.assertEqual(r.state()[1]['why'], 'accept the ADRs and close the questions that block delivery')
 
 
+LEAD_TWO = [('A', ['SPEC-001', 'SPEC-002'], 'default', [])]
+LEAD_ROWS = (('SPEC-001', 'SPEC-001 title'), ('SPEC-002', 'SPEC-002 title'))
+
+
+def write_handoff(r, clean=(), blockers=(), warnings=(), notes=(), round_=1, unparsed=False, checked=None, commit=True):
+    """reports/handoff-check.md in handoff-record's format (SPEC-006), hashing every draft unless `checked` is given."""
+    if checked is None:
+        checked = [s for s in ('SPEC-001', 'SPEC-002', 'SPEC-003') if os.path.exists(r.p(r.item, 'specs', f'{s}-x.md'))]
+    hashes = ', '.join(f'{s}={sh(r.dir, "git", "hash-object", "--no-filters", r.p(r.item, "specs", f"{s}-x.md")).strip()}' for s in checked)
+    lines = [f'# Hand-off check: {r.slug}', '', '**Date**: 2026-12-09 · **Agent**: speclane:handoff-check (test)', '**Summary**: s', '']
+    if unparsed:
+        lines += ['## Unparsed output', '', 'garbage', '']
+    for name, ids in (('Blockers', blockers), ('Warnings', warnings), ('Notes', notes)):
+        if ids:
+            lines += [f'## {name}', '| Spec | Check | Detail | Ref |', '|------|-------|--------|-----|']
+            lines += [f'| {i} | size | d | r |' for i in ids] + ['']
+    lines += [f'**Clean**: {", ".join(clean)}', f'**Round**: {round_}', f'**Checked**: {hashes}', '']
+    os.makedirs(r.p(r.item, 'reports'), exist_ok=True)
+    open(r.p(r.item, 'reports', 'handoff-check.md'), 'w').write('\n'.join(lines))
+    if commit:
+        r.commit_all('handoff')
+
+
+def approvable_item(tc, typ='feature', specs=None, **kw):
+    specs = specs or [S('SPEC-001', 'A', status='draft'), S('SPEC-002', 'A', status='draft', deps=['SPEC-001'])]
+    return lead_item(tc, typ, specs, LEAD_TWO, rows=kw.pop('rows', LEAD_ROWS), **kw)
+
+
+class LeadApprove(unittest.TestCase):
+    """ADR-0006 SPEC-004: lead_approvable, the approve row, hand approvals and revoked acceptance."""
+
+    def setUp(self):
+        adr_text = '# ADR\n\n- **Status:** Proposed\n- **Tier:** ask\n\n## Context\n'
+        self.adr = lambda r: (os.makedirs(r.p('docs', 'adr'), exist_ok=True),
+                              open(r.p('docs', 'adr', '0009-ask.md'), 'w').write(adr_text))
+
+    def ready(self, **kw):
+        r = approvable_item(self, **kw)
+        self.adr(r)
+        r.commit_all('adr')
+        write_handoff(r, clean=('SPEC-001', 'SPEC-002'))
+        return r
+
+    def assert_held(self, r, sid, why):
+        out = r.state()[1]
+        self.assertEqual((out['phase'], out['state']), ('approve', 'waiting-on-human'), out)
+        self.assertNotIn('actor', out)
+        self.assertIn('approve by hand', out['why'])
+        self.assertIn(sid, out['why'])
+        self.assertIn(why, out['why'])
+
+    def test_feature_lead_approves_refactor_waits(self):
+        r = self.ready()
+        out = r.state()[1]
+        self.assertEqual((out['phase'], out['state'], out.get('actor')), ('approve', 'active', 'lead'), out)
+        r2 = self.ready(typ='refactor')
+        out = r2.state()[1]
+        self.assertTrue(out['lead']['on'])
+        self.assertEqual((out['phase'], out['state']), ('approve', 'waiting-on-human'))
+        self.assertNotIn('actor', out)
+
+    def test_each_reason_holds_approve(self):
+        r = self.ready(rows=(('SPEC-001', 'SPEC-001 title'),))
+        self.assert_held(r, 'SPEC-002', 'not a row of the accepted plan')
+        r = self.ready(rows=(('SPEC-001', 'SPEC-001 title'), ('SPEC-002', 'Something else')))
+        self.assert_held(r, 'SPEC-002', 'title differs')
+        r = approvable_item(self)
+        self.assert_held(r, 'SPEC-001', 'no hand-off report')
+        r = self.ready()
+        write_handoff(r, clean=('SPEC-001', 'SPEC-002'), unparsed=True)
+        self.assert_held(r, 'SPEC-001', 'unparsed')
+        r = self.ready()
+        write_handoff(r, clean=('SPEC-001',), blockers=('SPEC-002',))
+        self.assert_held(r, 'SPEC-002', 'hand-off blocker')
+        r = self.ready()
+        open(r.p(r.item, 'specs', 'SPEC-002-x.md'), 'a').write('edited after the check\n')
+        self.assert_held(r, 'SPEC-002', 'changed since its hand-off check')
+        r = approvable_item(self, specs=[S('SPEC-001', 'A', status='draft'),
+                                         S('SPEC-002', 'A', status='draft', deps=['SPEC-001'], extra='Under ADR-0009.\n')])
+        self.adr(r)
+        r.commit_all('adr')
+        write_handoff(r, clean=('SPEC-001', 'SPEC-002'))
+        self.assert_held(r, 'SPEC-002', 'cites ask-tier ADR-0009')
+        self.assertEqual(r.state()[1]['lead']['ask_tier'], ['ADR-0009'])
+
+    def test_title_match_ignores_case_and_spacing(self):
+        r = self.ready(rows=(('SPEC-001', 'spec-001   TITLE'), ('SPEC-002', 'SPEC-002 title')))
+        self.assertEqual(r.state()[1]['state'], 'active')
+
+    def test_warnings_and_notes_only_are_approvable(self):
+        r = self.ready()
+        write_handoff(r, warnings=('SPEC-001',), notes=('SPEC-002',))
+        out = r.state()[1]
+        self.assertEqual((out['state'], out.get('actor')), ('active', 'lead'), out)
+
+    def test_ask_tier_history_and_plan_row(self):
+        r = approvable_item(self, specs=[S('SPEC-001', 'A', status='draft'),
+                                         S('SPEC-002', 'A', status='draft', deps=['SPEC-001'], extra='Under ADR-0009.\n')])
+        self.adr(r)
+        r.commit_all('adr')
+        p = r.p(r.item, 'specs', 'SPEC-002-x.md')
+        text = open(p).read()
+        open(p, 'w').write(text.replace('Under ADR-0009.', 'No ADR here.'))
+        r.commit_all('edit the citation out')
+        write_handoff(r, clean=('SPEC-001', 'SPEC-002'))
+        self.assert_held(r, 'SPEC-002', 'ask-tier ADR-0009')
+        r = self.ready(plan_extra='- **SPEC-001 SPEC-001 title** — scope\n  - follows ADR-0009\n- **SPEC-002 x** — y\n')
+        self.assert_held(r, 'SPEC-001', 'ask-tier ADR-0009')
+        self.assertNotIn('SPEC-002', r.state()[1]['why'])
+
+    def test_deleted_then_re_added_spec_is_untraced(self):
+        r = approvable_item(self)
+        p = r.p(r.item, 'specs', 'SPEC-002-x.md')
+        text = open(p).read()
+        os.remove(p)
+        r.commit_all('delete SPEC-002')
+        open(p, 'w').write(text)
+        r.commit_all('re-add SPEC-002')
+        write_handoff(r, clean=('SPEC-001', 'SPEC-002'))
+        self.assert_held(r, 'SPEC-002', 'untraced')
+
+    def test_hand_approval_edited_afterwards_is_an_error_with_lead_on(self):
+        specs = [S('SPEC-001', 'A', status='approved'), S('SPEC-002', 'A', status='draft', deps=['SPEC-001'])]
+        r = approvable_item(self, specs=specs)
+        write_handoff(r, clean=('SPEC-002',), checked=['SPEC-002'])
+        self.assertEqual(r.state()[1]['state'], 'active')
+        r.set_fm('SPEC-001', 'rounds', '0 # unblocked')             # frontmatter only: fine
+        self.assertEqual(r.state()[1]['state'], 'active')
+        p = r.p(r.item, 'specs', 'SPEC-001-x.md')
+        open(p, 'a').write('a new criterion\n')
+        out = r.state()[1]
+        self.assertEqual(out['state'], 'error')
+        self.assertIn('SPEC-001 changed after you approved it', out['why'])
+        r2 = approvable_item(self, specs=specs, cfg=None)            # lead off: no check
+        open(r2.p(r2.item, 'specs', 'SPEC-001-x.md'), 'a').write('a new criterion\n')
+        self.assertNotEqual(r2.state()[1]['state'], 'error')
+
+    def test_round_limit_waits_on_you(self):
+        r = self.ready()
+        write_handoff(r, clean=('SPEC-001',), blockers=('SPEC-002',), round_=3)
+        out = r.state()[1]
+        self.assertEqual((out['phase'], out['state']), ('approve', 'waiting-on-human'))
+        self.assertIn('hand-off blockers after 3 rounds: SPEC-002', out['why'])
+        write_handoff(r, clean=('SPEC-001',), blockers=('SPEC-002',), round_=2)
+        self.assertNotIn('hand-off blockers after', r.state()[1]['why'])
+        r = lead_item(self)                                          # the spec row, too
+        write_handoff(r, blockers=('SPEC-001',), round_=3, checked=[])
+        out = r.state()[1]
+        self.assertEqual((out['phase'], out['state']), ('spec', 'waiting-on-human'))
+        self.assertIn('hand-off blockers after 3 rounds', out['why'])
+
+    def test_revoked_acceptance_holds_lead_approvals(self):
+        def by_lead(r, sid):
+            p = r.p(r.item, 'specs', f'{sid}-x.md')
+            text = open(p).read()
+            open(p, 'w').write(text.replace('status: approved\n', 'status: approved\napproved_by: lead\n', 1))
+        specs = [S('SPEC-001', 'A', status='approved'), S('SPEC-002', 'A', status='approved', deps=['SPEC-001'])]
+        r = approvable_item(self, specs=specs, cfg=None)
+        by_lead(r, 'SPEC-002')
+        r.commit_all('lead approval')
+        out = r.state()[1]
+        self.assertEqual((out['phase'], out['state']), ('approve', 'waiting-on-human'))
+        self.assertIn('SPEC-002 approved by the lead without a current acceptance', out['why'])
+        r.commit_spec('SPEC-002')                                    # committed: past approve, not reopened
+        r.commit_spec('SPEC-001')
+        self.assertEqual(r.state()[1]['phase'], 'execute')
+
+
 class StatusViewKeys(unittest.TestCase):
     """Plan phase 5: the status view needs titles and lanes, which reconcile now passes through."""
 
