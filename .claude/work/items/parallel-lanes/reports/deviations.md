@@ -20,3 +20,9 @@
 |------|------|-----|-------|
 | SPEC-007 | The wave loop treats a lane whose `lane create` fails (setup failed or no worktree) as a stop with result `setup-failed`. That value is not in the spec's result list (conflict, dirty-overlap, wrong-branch, check-failed, ambiguous). The §8 script accepts any result text, so it works without code changes. | The spec's §4 says to skip a lane whose setup failed 'as a stop' but names no result for it. Calling it check-failed or conflict would be misleading. | skills/execute/SKILL.md |
 | SPEC-007 | Additions beyond the spec text: (1) in a wave run, a lane listed in --merged that is not in this return (a pending unmerged lane merged before the first wave) has its committed specs with converge: pass made done; (2) passing --stopped without --merged also counts as a wave run, and a stopped lane never counts as merged; (3) a malformed option prints a JSON error and exits 1 without writing anything; (4) the wave-mode output adds a `stopped` key listing each stopped lane's result and new Q id; (5) after a failed post-merge check, no more lanes in that wave are merged, and they are merged first on the next run. | Decision 10 merges pending lanes before the first wave, and §8 needs a way to mark them done. The other points close gaps the spec left open without changing serial behaviour. | skills/execute/SKILL.md |
+
+## 2026-12-08 · decisions
+
+| Spec | Deviation | Decision | By |
+|------|-----------|----------|----|
+| SPEC-007 | Stop result `setup-failed` for a lane whose `lane create` fails | Accepted. A worktree-setup failure needs its own stop result, and the change is additive. The approved spec stays as written. For user review in the PR. | lead session |
