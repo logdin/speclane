@@ -352,8 +352,9 @@ class FlowsFile(unittest.TestCase):
                          {'spec': 'spec-shape', 'approve': 'all-approved', 'execute': 'all-done'})
         self.assertEqual(m.PHASES['diagnose']['keys'], ['observed', 'expected', 'root_cause', 'confidence', 'test_plan'])
         self.assertEqual(m.PHASES['spec']['keys'], [])
-        for t in ('feature', 'refactor'):
-            self.assertEqual(m.TYPES[t]['leadable'], ['spec', 'approve'])   # data only: ADR-0006 reads it
+        # Data only: ADR-0006 reads it. Decision 2's table: refactor approval stays yours.
+        self.assertEqual({t: v['leadable'] for t, v in m.TYPES.items() if 'leadable' in v},
+                         {'feature': ['review', 'spec', 'approve'], 'refactor': ['spec']})
 
     def test_type_phases_exist_and_follow_the_library_order(self):
         self.refused(lambda d: d['types']['chore'].update(phases=['intake', 'execute', 'spec']), 'must follow the library order')

@@ -89,11 +89,11 @@ ADR takes the format and not the freedom.
      ],
      "types": {
        "feature":  { "phases": ["intake", "decide", "review", "spec", "approve", "execute", "finalize", "deploy", "verify-deployed"],
-                     "actors": { "spec": "human" }, "leadable": ["spec", "approve"] },
+                     "actors": { "spec": "human" }, "leadable": ["review", "spec", "approve"] },
        "bug":      { "phases": ["intake", "diagnose", "spec", "approve", "execute", "finalize", "deploy", "verify-deployed"],
                      "specShape": { "count": 2, "rule": "test-first-lanes" } },
        "refactor": { "phases": ["intake", "decide", "spec", "approve", "execute", "finalize"],
-                     "actors": { "spec": "human" }, "leadable": ["spec", "approve"], "provisional": true },
+                     "actors": { "spec": "human" }, "leadable": ["spec"], "provisional": true },
        "chore":    { "phases": ["intake", "spec", "approve", "execute"],
                      "specShape": { "count": 1 }, "run": "until-waiting" },
        "spike":    { "phases": ["intake", "investigate", "report"], "provisional": true },
@@ -162,9 +162,14 @@ ADR takes the format and not the freedom.
    file with phases or types in it is still an error. The internal type is
    still refused both as a project `flows` key and as an item's written `type`.
 
-7. **`leadable` is how ADR-0006's lead mode plugs in.** `feature` and `refactor`
-   carry `"leadable": ["spec", "approve"]`: the phases a lead session may own
-   once a project opts in. It is data only. No code reads it yet, and the
+7. **`leadable` is how ADR-0006's lead mode plugs in.** It lists the phases a
+   lead session may own for a type once a project opts in, as ADR-0006
+   decision 2 sets them: `feature` carries `["review", "spec", "approve"]`, and
+   `refactor` carries `["spec"]` (a refactor's specs trace to no plan phase,
+   so you still approve them). The plugin says what may be led; the project's
+   `flows.<type>.lead` says whether it is. The condition that a passing
+   `decide` record has `accepted_by: human` stays in code, as a registered
+   rule, not in this field. It is data only. No code reads it yet, and the
    loader only checks that it names phases of the type's flow. When ADR-0006 is
    built, its `flows.<type>.lead` project setting and its actor changes read
    this field, so ADR-0006 adds no new shape to `flows.json`.

@@ -16,11 +16,11 @@
   ],
   "types": {
     "feature":  { "phases": ["intake", "decide", "review", "spec", "approve", "execute", "finalize", "deploy", "verify-deployed"],
-                  "actors": { "spec": "human" }, "leadable": ["spec", "approve"] },
+                  "actors": { "spec": "human" }, "leadable": ["review", "spec", "approve"] },
     "bug":      { "phases": ["intake", "diagnose", "spec", "approve", "execute", "finalize", "deploy", "verify-deployed"],
                   "specShape": { "count": 2, "rule": "test-first-lanes" } },
     "refactor": { "phases": ["intake", "decide", "spec", "approve", "execute", "finalize"],
-                  "actors": { "spec": "human" }, "leadable": ["spec", "approve"], "provisional": true },
+                  "actors": { "spec": "human" }, "leadable": ["spec"], "provisional": true },
     "chore":    { "phases": ["intake", "spec", "approve", "execute"],
                   "specShape": { "count": 1 }, "run": "until-waiting" },
     "spike":    { "phases": ["intake", "investigate", "report"], "provisional": true },
