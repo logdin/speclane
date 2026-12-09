@@ -157,6 +157,31 @@ class Static(unittest.TestCase):
         self.assertIn('byte for byte', init)
         self.assertIn('never by rewriting the file with `Write`', init)
 
+    def test_init_lead_mode(self):
+        # ADR-0006 SPEC-008: init's guarded `{item} --lead` mode.
+        fm = frontmatter(os.path.join(ROOT, 'skills/init/SKILL.md'))
+        self.assertRegex(fm, r'(?m)^disable-model-invocation: true$')
+        self.assertRegex(fm, r'(?m)^user-invocable: true$')
+        init = open(os.path.join(ROOT, 'skills/init/SKILL.md')).read()
+        sec = re.search(r'(?ms)^### Lead mode \(`--lead`\)\n(.*?)(?=^##)', init).group(1)
+        first = sec.index('item_records.py" lead-check')
+        self.assertLess(first, min(sec.index(w) for w in ('`Write`', '`Edit`')))
+        self.assertNotRegex(sec[:first], r'\b(Write|Edit)\b')
+        self.assertIn('the accepted plan', sec)
+        self.assertIn('handoff-record', sec)
+        self.assertIn('`**Checked**:`', sec)
+        self.assertIn('three rounds', sec)
+        self.assertIn('Never write `reports/handoff-check.md` with `Write` or `Edit`', sec)
+        self.assertRegex(sec, r'never changes a spec it approved[^\n]*--tier ask')
+        self.assertRegex(sec, r'when `approve` is in lead-check\'s `leadable`, run [^\n]*approve --lead')
+        self.assertIn('Otherwise stop at drafts', sec)
+        for typ in ('feature', 'refactor', 'bug', 'chore', 'spike'):
+            self.assertNotIn(typ, sec.lower(), typ)
+        self.assertIn('Never write `accepted_by`, `approved_by`, or any file under `phases/` yourself.', sec)
+        status = re.search(r'(?m)^status:.*$', open(os.path.join(ROOT, 'skills/init/spec-template.md')).read()).group(0)
+        self.assertIn('approved_by: lead', status)
+        self.assertIn('no key = you', status)
+
     def test_json_files_parse(self):
         for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'schema/speclane.schema.json'):
             json.load(open(os.path.join(ROOT, p)))

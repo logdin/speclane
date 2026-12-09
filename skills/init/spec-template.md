@@ -4,7 +4,7 @@ title: {Component Name}
 priority: P0                # P0 | P1 | P2
 lane: {A}                   # must match the lanes table in the work-item README
 depends_on: []              # spec IDs; a spec another lane depends on must be last in its lane
-status: draft               # draft → approved (you) → committed (trailer) → done (converge pass) | blocked | skipped
+status: draft               # draft → approved (you; approve --lead adds approved_by: lead, no key = you) → committed (trailer) → done (converge pass) | blocked | skipped
 commits: []                 # shas carrying `Spec: <item>/SPEC-NNN`, oldest first. Reconciled from git; don't hand-edit
 converge: null              # pass | manual | fail (n/m) | untestable (n/m), written by /speclane:execute (manual = checked by hand; untestable is not a pass)
 rounds: 0                   # failed converge rounds; 3 → blocked
