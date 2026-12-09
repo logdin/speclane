@@ -1,0 +1,413 @@
+# Implementation Plan: ADR-0006 lead ownership after doc-set acceptance
+
+> **Goal**: Build ADR-0006: a recorded doc-set acceptance lets a lead session own `spec` and `approve` on opted-in item types, behind script guards, with every lead decision logged.
+> **Status**: Draft (revision 2, after independent review; for your approval)
+> **Created**: 2026-12-08
+> **Base**: `origin/main` at `46d9704` (release 0.2.0). Line references below are at that commit (checked by the reviewers).
+> **Hard prerequisite**: the parallel-lanes work item (branch `claude/vigorous-raman-628493`) is merged to `main` before `/speclane:init` runs on this plan. See Execution Order and Risks.
+> **Inputs**: [ADR-0006](../../../docs/adr/0006-lead-owns-delivery-after-doc-set-acceptance.md) (Accepted 2026-12-08) · [ADR-0002](../../../docs/adr/0002-built-in-phases-configurable-flows.md) decision 3 · [ADR-0003](../../../docs/adr/0003-repo-is-the-system-of-record.md) decision 2 · [ADR-0005](../../../docs/adr/0005-board-is-a-view-and-an-answer-source.md) decision 5 · [design](../../../docs/work-item-flows/design.md) §3.2, §3.4, §3.5, §4.2, §5
+> **Review**: [`.claude/work/reviews/adr-0006-lead-ownership-review.md`](../reviews/adr-0006-lead-ownership-review.md); resolution at the end of this plan.
+
+---
+
+## Problem Statement
+
+### Current State
+
+- **Acceptance lives in conversation.** The `decide` record carries one key, `files` (`scripts/item_state.py:43`). Nothing in the repo says you accepted a doc set, so nothing can check it.
+- **`spec` is always yours for `feature`, `refactor` and legacy.** `SPEC_BY_HUMAN` (`scripts/item_state.py:67`) makes the phase `waiting-on-human` with the hint "run /speclane:init" (`:73`, `:311-314`). `/speclane:init` sets `disable-model-invocation: true` (`skills/init/SKILL.md:5`).
+- **`approve` is always yours.** Its actor is `human` (`scripts/item_state.py:46`). No spec records who approved it.
+- **Config refuses anything but `waive` and `run`** under `flows.<type>` (`scripts/item_state.py:166-175`; error texts at `:168` and `:173`). The schema matches (`schema/speclane.schema.json:219-241`, "Only waive and run for now").
+- **`/speclane:next` hands every human phase back** (`skills/next/SKILL.md:90`). It may not write item files (`:19`, `:98`) and has no `Write`, `Edit` or `Agent` tool (`:6-11`). It loops only under `run: until-waiting` (`:96`).
+- **`decide` and `review` are not built** (`skills/next/SKILL.md:94`); plan phase 6 brings them. A human `decide` record can be written by hand with `item_records.py write <item> decide --by human files=…` (`scripts/item_records.py:113-145`), the path ADR-0006 names. A `review` record can be written the same way.
+- **Board answers are not imported yet.** ADR-0005 decision 5 fixes the `source: board` continuation line; no code writes it.
+
+### Desired State
+
+On a project that sets `flows.feature.lead: true` (or `flows.refactor.lead: true`), once you have written a passing `decide` record with `accepted_by: human`:
+
+- `item_state.py` reports `spec` (feature, refactor) and `approve` (feature only) as `active`, owned by the lead, and says why lead mode is off when it is off.
+- `/speclane:next` runs `item_records.py lead-check`, stops on failure, follows `/speclane:init`'s guarded `--lead` mode, and approves traced, hand-off-clean specs with `item_records.py approve --lead`.
+- Each approval says who gave it (`approved_by: lead`; no key means you).
+- Each lead decision is in `{item}/decisions.md`, written by a script and committed; a change that is yours stops that phase with an open question.
+- `/speclane:next {item} --until finalize` loops the item and stops before finalize, at any gate of yours, on any board-imported answer before a phase acts on it, and on any ask-tier ADR.
+- Projects that don't opt in see no change in behaviour, and every existing test still passes.
+
+---
+
+## Design Decisions
+
+### Decision 1: Build all of ADR-0006 now; a feature needs a real `review` record
+
+**Context**: ADR-0006's Consequences say `decide` and `review` aren't built until plan phase 6, "so this ADR can't take effect before then". Revision 1 proposed waiving `review` to reach lead mode early. Both reviewers flagged that as policy the ADR doesn't make: row 5 moves blocker resolution to the lead, it doesn't drop review.
+**Options Considered**:
+1. **Build now; lead mode refuses a feature whose `review` is waived** - refactor (no review phase) is usable at once; a feature becomes usable when `review` is recorded, by hand today or by plan phase 6.
+2. **Build now and document waiving `review`** - usable on features today, but removes a check the ADR keeps.
+3. **Wait for plan phase 6** - nothing built twice, but the guards sit unbuilt while phase 6 waits on Q4.
+**Decision**: Option 1. `lead_status()` gives `on: false`, "lead mode needs a review record; review is waived for this item", for a feature with `review` waived (config or README).
+**Rationale**: It follows the ADR's text: lead mode takes effect for features once review exists. The guards, records and `approved_by` don't depend on how decide and review get automated. Row 5 (the lead resolves review blockers) has no review phase to attach to, so it is scoped into plan phase 6, not built here.
+
+### Decision 2: Acceptance keys are optional, validated when present
+
+**Context**: ADR-0006 decision 1 adds `accepted_by: human` and `accepted_files` to `decide`, and says non-opted projects see no change.
+**Decision**: Optional output keys. `item_records.py write` refuses, with nothing written: `accepted_by` with any value but `human`; `accepted_by` without `--by human`; either key on a `--fail` record; `accepted_by` without a non-empty `accepted_files` (or the reverse); either key on any phase but `decide`; an `accepted_files` or `files` entry that doesn't resolve (Decision 3); an accepted ADR whose `Status` line isn't `Accepted` (design §3.2 row 4's exit check).
+**Rationale**: Required keys (`LIBRARY` row) would change the decide record for every project. `--by human` keeps `checked_by` and `accepted_by` coherent; it's still a convention, backed by the commit (ADR-0006 decision 4).
+
+### Decision 3: `files` / `accepted_files` format and resolution
+
+**Context**: Record values are single quoted strings (`scripts/item_records.py:46-48`, `:140`). The doc set lives in the item's `docs/` (design §3.6); repo ADRs live in `docs/adr/`.
+**Decision**: Both keys are comma-separated lists. A path entry is relative to the item folder (as finalize's `report` is, design §3.5), normalised, and must be a file inside it. An `ADR-NNNN` entry resolves to the first match, in sorted order, of `{item}/docs/**/NNNN-*.md`, then `{root}/docs/adr/NNNN-*.md`. Entries compare by resolved path, so `docs/plan.md` and `./docs/plan.md` are one entry. One helper, `item_state.resolve_entries(root, item_abs, value) -> (resolved, unresolved)`, serves the writer and the checkers. It never raises.
+
+### Decision 4: Lead mode needs full acceptance until Q16 is settled
+
+**Context**: ADR-0006 Q16 leaves partial acceptance open.
+**Decision**: Lead mode is on only when every resolved entry of `files` is in `accepted_files`. `lead-check` names the unaccepted entries.
+**Rationale**: Decision 5 of the ADR sends a tie to the higher tier. When Q16 settles, this is one predicate in `lead_status()`.
+
+### Decision 5: Two shared functions in `item_state.py`
+
+**Context**: Reconcile, `lead-check` and `approve --lead` must agree. Revision 1 shared item-level qualification but left the per-spec checks unnamed, so reconcile could report `approve` active while `approve --lead` refused.
+**Decision**:
+- `lead_status(root, item_abs, cfg, typ, records) -> {on, why, accepted, ask_tier}`. Checks in order: the type's flow has `decide`; `flows.<type>.lead` is `true`; a feature's `review` is not waived (Decision 1); a `decide` record with `exit: pass`; `accepted_by: human`; full acceptance (Decision 4); every entry resolves. `ask_tier` lists the ask-tier ADRs among accepted entries and ADRs that specs cite (Decision 7). **Never raises**: any failure is `on: false` with a `why`.
+- `lead_approvable(root, item_abs, lead, specs) -> {spec_id: reason | None}`, for draft specs. Checks: status `draft`; trace (Decision 8); hand-off check (Decision 9); not under an ask-tier ADR.
+- `reconcile()` adds `lead` to its output and uses both. `lead-check` prints `lead_status()`; `approve --lead` refuses on any non-`None` reason from `lead_approvable()`.
+
+### Decision 6: What `item_state.py` reports
+
+**Decision**:
+- **Lead on, `spec`** (feature, refactor): `state: active`, `actor: lead`, `why: "lead: run lead-check, then init --lead"`.
+- **Lead on, `approve`** (feature): `active`, `actor: lead`, when every draft is approvable; otherwise `waiting-on-human`, `why` naming each spec and its reason ("approve by hand: SPEC-003 (cites ask-tier ADR-0009)").
+- **Refactor `approve`**: always `waiting-on-human` (ADR-0006 decision 2).
+- **Lead configured but off**: the human hint names why. `decide`: "write the decide record: `item_records.py write {item} decide --by human files=… accepted_by=human accepted_files=…`". `spec`: "lead mode off ({why}): run /speclane:init {slug}".
+- **Acceptance revoked:** with lead off, a spec still at `status: approved` with `approved_by: lead` holds `approve` at `waiting-on-human`: "approved by the lead without a current acceptance: approve by hand (remove approved_by) or restore the decide record". Specs past `approved` (committed, done) are not reopened.
+- **Output shape**: every item gains `lead` (`{on: false, why: "not opted in"}` when off) and `board_answers` (SPEC-009); lead-owned phases add `actor`. No other key or value changes for items with lead off and no `approved_by: lead` spec.
+**Rationale**: `/speclane:next` dispatches on `state` (`skills/next/SKILL.md:85-94`), so the lead path needs `active`. The inbox and `/speclane:status` then show it as ready to run, not as waiting on you.
+
+### Decision 7: Ask-tier detection
+
+**Context**: Until Q15 settles, an ADR is ask-tier only if its header says `- **Tier:** ask` (ADR-0006 Consequences).
+**Decision**: An ADR file is ask-tier when a line before its first `## ` matches `^- \*\*Tier:\*\* ask\b`. A spec is under an ADR when its text cites `ADR-NNNN` and the id resolves (Decision 3). An item touches an ask-tier ADR when an accepted ADR or a cited ADR is ask-tier.
+
+### Decision 8: In `--lead` mode init drafts from the accepted plan, and the trace checks id and title
+
+**Context**: Reviewers found the revision 1 trace nearly tautological: init's existing-item mode drafts from `docs/design.md` (`skills/init/SKILL.md:47`) and numbers specs itself, so any `SPEC-001..N` would match a plan table by id.
+**Decision**:
+- **The accepted plan** is the one `accepted_files` path whose file has a `## Specification Breakdown` table (the `/speclane:plan` template, `skills/plan/plan-template.md:49`). None, or more than one: lead mode is off ("no single accepted plan with a Specification Breakdown").
+- **In `--lead` mode, init's source is that plan** (plan-file mode), and init keeps the plan's spec ids and titles.
+- **Trace:** a spec traces when its `id` is a row of that table and its `title` equals the row's Title (case- and whitespace-insensitive).
+- **Reading of the ADR:** "trace to a phase of the accepted plan" is read as "a row of the accepted plan's Specification Breakdown". This is a lead decision under ADR-0006 decision 5's second tier; it is flagged in the PR for your approval.
+
+### Decision 9: The hand-off gate needs a positive, content-bound signal
+
+**Context**: Reviewers found two holes: a report with `## Unparsed output` has no Blockers table, so "no Blockers row" passed every spec; and mtime comparisons break after checkout, rebase, or a failed commit's rollback (`scripts/item_records.py:84-91` rewrites files).
+**Decision**: In `--lead` mode init's step 5 adds one line to `reports/handoff-check.md`: `**Checked**: SPEC-001=<git hash-object of the spec file>, …`, computed after the check returns. A spec passes the gate when: the report has no `## Unparsed output`; the spec id is on the `**Clean**:` line, or appears only in Warnings or Notes; and its current `git hash-object` equals its `**Checked**` hash. `approve --lead` writes `approved_by`, which changes the hash; that is fine, because the gate applies only to drafts.
+
+### Decision 10: `approve --lead` is a guarded, all-or-nothing writer
+
+**Decision**: `item_records.py approve --lead <item> <spec>...` refuses (exit 1, `errors[]`, no file changed) unless: `lead_status().on`; type `feature` (refactor: "approvals stay yours for refactor"); reconcile reports `phase: approve`, `state: active`; `st.elsewhere()` is `None` (as every existing writer checks, `scripts/item_records.py:178-181`, `:251`, `:266-268`); the branch is not under `speclane/` (parallel lanes' lane branches); and `lead_approvable()` gives `None` for every named spec. A bare `approve` without `--lead` is refused ("you approve by hand").
+Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `status: draft` becomes `status: approved`, and `approved_by: lead` is inserted after the `status:` line; every other line is kept byte for byte. The commit holds the approved specs, `README.md`, `context/PLAN.md` and `reports/handoff-check.md` (init leaves them uncommitted today). Message: `chore(items): <slug> approve (lead) SPEC-001, SPEC-002`.
+`main()` (`scripts/item_records.py:305-311`) is restructured so a subcommand can take flags before the item; the module docstring's Usage lists every command.
+
+### Decision 11: `decisions.md` has a script writer, and the third tier stops the phase
+
+**Context**: `/speclane:next` writes item files only through scripts (`skills/next/SKILL.md:19`). ADR-0006 decision 6 asks for a dated log; decision 5 row 3 says the lead writes a Proposed ADR and "only that phase waits".
+**Decision**: `item_records.py decision <item> --tier fits|extends|ask --adr ADR-NNNN|none --text TEXT`:
+- `fits` / `extends` append one line to `{item}/decisions.md` and commit it alone: `- 2026-12-08 · extends · ADR-0006 · [review] <text>`. `extends` and `--adr none` add `[review]`.
+- `ask` requires `--adr` to name a file the lead just wrote with `Status: Proposed`. It appends the entry with `[yours]`, appends an open question to `questions.md` ("Q7: accept or reject Proposed ADR-0009 (<text>) (decision, <date>)"), and commits the three files together. `finish()` already turns the open question into `waiting-on-human` (`scripts/item_state.py:335-337`), so only that item's current phase waits.
+- `--adr` must resolve (Decision 3), except `none`. The text is made one line as ADR-0005 decision 5 sanitises answers, and a leading `- [` is escaped.
+- Refused on a `speclane/` branch and when `st.elsewhere()` is set (same reason as Decision 10).
+- `item_records.py decisions <item>` prints a `### Decisions made` list (or `- none`) for PR bodies.
+
+### Decision 12: `/speclane:next`'s lead path may write through init, with prompts accepted
+
+**Context**: Both reviewers' critical finding: following init needs `Write`, `Edit` and `Agent`, which next lacks, and next's rules forbid writing item files. Under the default `workDir` (`.claude/work`), each `Write` or `Edit` asks for approval (design N6).
+**Options Considered**:
+1. **Add `Write`, `Edit`, `Agent` to next and scope its rules**: init's instructions run as written; you see approval prompts for the drafts unless your session allows them.
+2. **Route every init write through a new `item_records.py` writer**: no prompts, but init's drafting moves into a script interface that the user-run init doesn't use, so two drafting paths.
+**Decision**: Option 1. `allowed-tools` gains `Write`, `Edit`, `Agent`. `:19` and `:98` gain one exception: "while following init in `--lead` mode, and then only `specs/`, `README.md`, `context/PLAN.md` and `reports/handoff-check.md` of that item". The runbook says the drafts prompt under `.claude/` unless the session allows them.
+**Rationale**: Option 2 is a second drafting path for one opt-in mode. The prompts are the same ones you see when you run init yourself; the waiting the ADR removes is starting init and approving, not the write prompts. Revisit if live use shows the prompts are the main wait.
+- When next follows init, it treats `${CLAUDE_SKILL_DIR}` as `${CLAUDE_PLUGIN_ROOT}/skills/init` and `$ARGUMENTS` as `{item} --lead`.
+
+### Decision 13: Init's `--lead` mode
+
+**Decision**: `skills/init/SKILL.md` gains a "Lead mode (`--lead`)" section. Frontmatter is unchanged (`disable-model-invocation: true`, `user-invocable: true`).
+- **Entry:** only with `{item} --lead` on an existing item folder. First command: `item_records.py lead-check {item}`; on exit 1, print `why` and stop with nothing written.
+- **Source:** the accepted plan (Decision 8), plan-file mode, keeping its ids and titles.
+- **Hand-off check:** one dispatch; on blockers, the lead may fix the drafts and dispatch once more (two at most), logging each fix with `item_records.py decision`. This overrides step 5's "don't fix the specs yourself" for lead mode only; it is a plan-level lead decision, flagged in the PR. Blockers left: stop, waiting on you. Then add the `**Checked**:` line (Decision 9).
+- **Step 6:** for a feature, `item_records.py approve --lead {item} <approvable drafts>`; print refusals. For a refactor, stop at drafts.
+- The section states, verbatim: "Never write `accepted_by`, `approved_by`, or any file under `phases/` yourself."
+
+### Decision 14: `/speclane:next --until finalize` (ADR-0006 decision 7, marked Proposed in the ADR)
+
+**Context**: Decision 7 of the accepted ADR is labelled "Proposed". It is built in its own spec (SPEC-009) so you can drop it alone.
+**Decision**:
+- **Entry:** `/speclane:next {item} --until finalize`; refused unless `lead-check` passes. Other `--until` values are refused.
+- **Loop:** §3 a, b, then the stop checks, then c; repeated regardless of `run`.
+- **Stop checks run between b and c on every pass, including the first**, first match wins:
+  1. `phase: finalize`: "run `/speclane:finalize {item}` yourself" (the existing §3c row);
+  2. `state` is `waiting-on-human`, `blocked`, `error`, `done` or `dropped`, or `elsewhere` is set;
+  3. `board_answers` is non-empty and contains an answer not yet shown in this loop. At entry every listed answer counts as not shown. The loop prints each answer with its `answered_by` line and stops before §3c acts;
+  4. `lead.ask_tier` is non-empty;
+  5. no progress: phase and state are the same as after the previous pass.
+- `item_state.py` gains `board_answers`: ids of answered questions whose continuation line contains `source: board`.
+- The loop never pushes, opens a PR, merges, or rewrites history (ADR-0006 decision 7, ADR-0004).
+**Rationale**: When the ADR-0005 importer lands it runs inside step a/b of a pass; checking before c is what "before any phase acts on it" needs. Stop 3 reads the file marker ADR-0005 fixes, so it holds whatever code writes it.
+
+### Decision 15: Config: `lead` only for types with `decide`
+
+**Decision**: `flows.feature.lead` and `flows.refactor.lead` accept `true`/`false` (default `false`). `lead` on `bug`, `chore` or `spike` is a pre-flight error ("flows.bug.lead: only feature and refactor have a decide phase"); a non-boolean is an error. Error texts at `scripts/item_state.py:168` and `:173` name `waive, run and lead`. The schema adds `$defs.flowLead`, a full copy of `flow` plus `lead: boolean` (`tests/check_examples.py`'s validator has no `allOf`), used by `feature` and `refactor`.
+
+### Decision 16: Inbox copies can resolve repo ADRs
+
+**Context**: For a branch no worktree holds, `checkout_for_reading()` (`scripts/item_state.py:431-448`) puts only `.claude/` and `{workDir}/` on disk, so `{root}/docs/adr/` is missing and lead state would differ by branch.
+**Decision**: The keep list gains `docs/adr/`. The docstring (`:4-9`) and the function's comment say so. `lead_status()` never raises (Decision 5), so a missing ADR still gives `on: false`, not `state: error`.
+
+---
+
+## Architecture
+
+### File Structure
+
+```
+scripts/
+├── item_state.py      lead in load_config; resolve_entries(); lead_status(); lead_approvable(); reconcile() emits lead,
+│                      actor, board_answers; hints; checkout_for_reading keeps docs/adr/
+└── item_records.py    write validates accepted_*; lead-check; approve --lead; decision; decisions; main() dispatch
+skills/
+├── init/SKILL.md      Lead mode (--lead) section; frontmatter unchanged
+├── init/spec-template.md   status comment mentions approved_by
+└── next/SKILL.md      allowed-tools + lead exception; §3c lead rows; §5 --until finalize
+schema/speclane.schema.json   $defs.flowLead
+docs/  config.md · runbook.md · work-item-flows/design.md (§3.2, §3.4, §3.5, §4.2, §5)
+README.md · CHANGELOG.md (## Unreleased)
+tests/scripts/test_item_state.py · test_item_records.py · test_item_status.py · tests/static_test.py
+```
+
+```
+you: item_records.py write <item> decide --by human files=… accepted_by=human accepted_files=…
+                          │  (the commit shows who and when)
+/speclane:next ─► item_state.py ─► lead_status() + lead_approvable() ─► spec/approve: active (lead)
+      │                                   ▲              ▲
+      ├─► item_records.py lead-check ─────┘              │
+      ├─► Read init SKILL.md, follow `{item} --lead` ─► drafts from accepted plan, handoff-check, **Checked** hashes
+      ├─► item_records.py approve --lead ────────────────┘  (one commit, all or nothing)
+      └─► item_records.py decision ─► decisions.md (+ questions.md for tier ask) ─► PR "Decisions made"
+```
+
+### Key Interfaces
+
+```python
+# scripts/item_state.py
+def resolve_entries(root: str, item_abs: str, value: str) -> tuple[list[dict], list[str]]:
+    """'docs/plan.md, ADR-0007' -> ([{'entry', 'path'}...], [unresolved entries]). Never raises."""
+def is_ask_tier(adr_path: str) -> bool
+def accepted_plan(resolved: list[dict]) -> str | None      # the one file with '## Specification Breakdown'
+def plan_rows(plan_path: str) -> dict[str, str]            # {'SPEC-001': 'Title', ...}
+def handoff(item_abs: str) -> dict                         # {'unparsed': bool, 'clean': set, 'blockers': set, 'checked': {id: hash}}
+def lead_status(root, item_abs, cfg, typ, records) -> dict # {'on', 'why', 'accepted', 'ask_tier'}; never raises
+def lead_approvable(root, item_abs, lead, specs) -> dict   # {spec_id: reason | None}
+# reconcile() output gains: lead, board_answers ['Q3', ...]; lead-owned phases add actor: 'lead'
+
+# scripts/item_records.py  (CLI; JSON out; exit 0 ok, 1 refused/error with errors[])
+#   lead-check <item>
+#   approve --lead <item> <SPEC-NNN>...
+#   decision <item> --tier fits|extends|ask --adr ADR-NNNN|none --text TEXT
+#   decisions <item>
+```
+
+```yaml
+# phases/decide.md (written by you with --by human)
+phase: decide
+exit: pass
+checked_by: "human"
+files: "docs/prd.md, docs/design.md, docs/plan.md, ADR-0007"
+accepted_by: "human"
+accepted_files: "docs/prd.md, docs/design.md, docs/plan.md, ADR-0007"
+
+# spec frontmatter after approve --lead
+status: approved
+approved_by: lead
+```
+
+---
+
+## Specification Breakdown
+
+<!-- One spec = one commit. Acceptance commands run from the repo root; tests use the scratch-repo helpers in tests/scripts. -->
+
+| ID | Title | Priority | Depends On |
+|----|-------|----------|------------|
+| SPEC-001 | Config flows lead setting | P0 | — |
+| SPEC-002 | Decide acceptance keys | P0 | SPEC-001 |
+| SPEC-003 | Lead status and spec phase | P0 | SPEC-002 |
+| SPEC-004 | Lead approvable specs | P0 | SPEC-003 |
+| SPEC-005 | Lead-check and approve --lead commands | P0 | SPEC-004 |
+| SPEC-006 | Decisions log commands | P1 | SPEC-005 |
+| SPEC-007 | Init lead mode | P0 | SPEC-006 |
+| SPEC-008 | Next lead path | P0 | SPEC-007 |
+| SPEC-009 | Next until finalize | P1 | SPEC-008 |
+| SPEC-010 | Lead mode docs | P1 | SPEC-009 |
+
+### Scope and acceptance criteria (what each spec's tests check)
+
+- **SPEC-001 Config flows lead setting** — `scripts/item_state.py` (`load_config`), `schema/speclane.schema.json`, `docs/config.md`, tests.
+  - `{"flows": {"feature": {"lead": true}}}` and `{"refactor": {"lead": false}}` load; `item_state.py` exits 0.
+  - `flows.bug.lead: true` exits 1 with `flows.bug.lead: only feature and refactor have a decide phase`; `flows.feature.lead: "yes"` exits 1 naming `must be true or false`.
+  - `flows.feature.foo` exits 1 with an error naming `waive, run and lead`.
+  - `tests/check_examples.check()` run on an inline config accepts `lead` under `feature`/`refactor` and rejects it under `bug`.
+  - `docs/config.md` documents `lead` in the `flows` table with the ADR-0006 link; `git grep -n "Only waive and run" schema docs` prints nothing.
+  - `tests/run.sh` passes.
+- **SPEC-002 Decide acceptance keys** — `scripts/item_state.py` (`resolve_entries`, `is_ask_tier`), `scripts/item_records.py` (`write`), tests.
+  - `write <item> decide --by human files=docs/a.md accepted_by=human accepted_files=docs/a.md` passes and the record has both keys.
+  - Refused (exit 1, no record on disk, nothing staged): `accepted_by=lead`; `accepted_by=human` without `--by human`; with `--fail`; without `accepted_files`; `accepted_files` without `accepted_by`; `accepted_by` on `intake`; an unresolved entry (`docs/missing.md`, `ADR-9999`) in either key; `../x.md`; an accepted ADR whose Status is `Proposed`.
+  - `ADR-0007` resolves to `{item}/docs/adr/0007-x.md` before `docs/adr/0007-y.md` at the root; with only the root one, to that. `./docs/a.md` and `docs/a.md` resolve to one entry.
+  - `is_ask_tier` is true for a header line `- **Tier:** ask`, false when the line sits below the first `## `.
+  - A decide record with only `files` still passes.
+  - `tests/run.sh` passes.
+- **SPEC-003 Lead status and spec phase** — `scripts/item_state.py` (`lead_status`, `accepted_plan`, reconcile `spec` row, hints, `checkout_for_reading` keep list), tests.
+  - Lead on: a feature item (review recorded, no specs) reports `phase: spec`, `state: active`, `actor: lead`, `lead.on: true`; a refactor item likewise.
+  - `lead.on` is false, with a `why` naming the missing piece, for: no config; `lead: false`; feature with `review` waived in config, and in README; no decide record; `exit: fail`; no `accepted_by`; `files` entry not accepted; unresolved entry; no single accepted plan. bug/chore/spike/legacy: `lead.on: false`. `lead_status` raises for none of these.
+  - Lead configured but off: `decide`'s `why` contains `accepted_by=human`; `spec`'s `why` contains `lead mode off`.
+  - `--inbox` reports the same `lead.on` for an item on a branch no worktree holds as in its worktree, with an `ADR-NNNN` entry resolved from the root `docs/adr/`.
+  - Existing `test_item_state.py` and `test_item_status.py` cases pass unchanged; a new `test_item_status.py` case renders an item carrying `lead`.
+  - `tests/run.sh` passes.
+- **SPEC-004 Lead approvable specs** — `scripts/item_state.py` (`plan_rows`, `handoff`, `lead_approvable`, reconcile `approve` row, revocation), tests.
+  - Drafts whose id and title match the accepted plan, listed on `**Clean**:` with matching `**Checked**` hashes, citing no ask-tier ADR: feature `approve` is `active`, `actor: lead`; refactor `approve` is `waiting-on-human`.
+  - Each of these makes `approve` `waiting-on-human` with the spec id and reason in `why`: id not in the plan table; title differs; report missing; `## Unparsed output`; spec in Blockers; hash differs (spec edited after the check); spec cites an ask-tier ADR.
+  - Warnings-only and Notes-only specs are approvable.
+  - With lead off, a spec at `approved` with `approved_by: lead` holds `approve` at `waiting-on-human`; a `committed` one does not reopen it.
+  - `tests/run.sh` passes.
+- **SPEC-005 Lead-check and approve --lead commands** — `scripts/item_records.py` (`main` dispatch, docstring, `lead-check`, `approve --lead`), tests.
+  - `lead-check` exits 0 with `lead_status()` on a qualifying item and 1 with the same `why` for each SPEC-003 failure case.
+  - `approve --lead <item> SPEC-001 SPEC-002` sets `status: approved` and `approved_by: lead`, keeps every other frontmatter line byte for byte, and makes one commit containing only the two specs, `README.md`, `context/PLAN.md` and `reports/handoff-check.md`.
+  - Each refusal exits 1, names its reason, and changes no file: refactor; lead off; item not at `approve`/`active`; `elsewhere` set; on a `speclane/x/A` branch; any `lead_approvable` reason; unknown spec id; bare `approve` without `--lead`. One refused spec among several refuses the call.
+  - A commit rejected by a hook leaves every spec as it was, and a retry after fixing the hook succeeds.
+  - After `approve --lead`, execute's state script with `--write` keeps `approved_by: lead` (regression for parallel lanes' SPEC-003 promise).
+  - `git grep -n "approved_by: lead" -- scripts` matches only `item_records.py`. `tests/run.sh` passes.
+- **SPEC-006 Decisions log commands** — `scripts/item_records.py` (`decision`, `decisions`), tests.
+  - `decision <item> --tier fits --adr ADR-0006 --text x` appends `- <today> · fits · ADR-0006 · x` and commits only `decisions.md`.
+  - `--tier extends` and `--adr none` add `[review]`; an unresolved `--adr` exits 1.
+  - `--tier ask --adr ADR-0009` (a Proposed ADR) appends a `[yours]` entry and an open question, commits `decisions.md`, `questions.md` and the ADR file together, and the item reads `waiting-on-human`; with an `Accepted` ADR it exits 1.
+  - `--text` with `\n`, `\r`, `\x85`, U+2028 becomes one line; a leading `- [` is escaped.
+  - Refused on a `speclane/` branch and when `elsewhere` is set. `decisions <item>` prints `### Decisions made` and the entries, or `- none`.
+  - `tests/run.sh` passes.
+- **SPEC-007 Init lead mode** — `skills/init/SKILL.md`, `skills/init/spec-template.md`, `tests/static_test.py`.
+  - Init's frontmatter keeps `disable-model-invocation: true` and `user-invocable: true` (static test).
+  - The lead-mode section runs `item_records.py lead-check` before any `Write`/`Edit` (static test checks order), uses the accepted plan as source, allows two hand-off dispatches at most, writes the `**Checked**:` line, calls `approve --lead`, and says refactor stops at drafts (static test greps each).
+  - The section contains the exact sentence "Never write `accepted_by`, `approved_by`, or any file under `phases/` yourself." (static test).
+  - The template's `status:` comment names `approved_by: lead` and "no key = you".
+  - `tests/run.sh` passes.
+- **SPEC-008 Next lead path** — `skills/next/SKILL.md`, `tests/static_test.py`.
+  - `allowed-tools` includes `Write`, `Edit` and `Agent`; `:19`'s and `:98`'s rules carry the `--lead` exception naming exactly `specs/`, `README.md`, `context/PLAN.md` and `reports/handoff-check.md` (static tests).
+  - §3c row for `active`, `spec`, `actor: lead`: run `lead-check`, stop on exit 1, then `Read` `${CLAUDE_PLUGIN_ROOT}/skills/init/SKILL.md` and follow it with `${CLAUDE_SKILL_DIR}` as `${CLAUDE_PLUGIN_ROOT}/skills/init` and `$ARGUMENTS` as `{item} --lead` (static test: `lead-check` precedes the init read).
+  - Row for `active`, `approve`, `actor: lead`: run `approve --lead` on the approvable drafts; print refusals.
+  - The skill forbids writing `accepted_by`, names `item_records.py decision` (with `--tier ask` for a change that is yours) and `decisions` for PR bodies.
+  - The "not built yet" row still names `decide` and `review` (phase 6).
+  - `tests/run.sh` passes.
+- **SPEC-009 Next until finalize** — `skills/next/SKILL.md`, `scripts/item_state.py` (`board_answers`), tests.
+  - `item_state.py` reports `board_answers: ["Q3"]` when answered Q3 has a `source: board` continuation line, `[]` otherwise; an open question never counts.
+  - The skill documents `--until finalize`: refused unless `lead-check` passes; other values refused; stop checks between §3b and §3c on every pass including the first; the five stops in Decision 14's order (static test asserts order).
+  - `argument-hint` includes `--until finalize`; the section says the loop never pushes, opens a PR, merges or rewrites history.
+  - `tests/run.sh` passes.
+- **SPEC-010 Lead mode docs** — `docs/work-item-flows/design.md`, `docs/runbook.md`, `README.md`, `CHANGELOG.md`.
+  - Design §3.2 rows 4-7 name the opted-in actors and the decide keys; §3.4 lists `decisions.md`; §3.5 shows the decide record from Key Interfaces; §4.2 describes the lead path and `--until finalize`; §5 shows `flows.feature.lead`.
+  - The runbook has a "Lead mode" section: opt-in; the full decide command with `--by human`; adding acceptance to an existing decide record needs `redo decide` (which deletes later records); a feature needs a review record; drafts prompt under `.claude/`; `decisions.md` and PR "Decisions made"; a hand-unblocked lead-approved spec keeps `approved_by: lead`; run `decision` from the session worktree; what stays yours (finalize, merge, ask-tier, refactor approval).
+  - `README.md` lists lead mode; `CHANGELOG.md` `## Unreleased` names every new command and key.
+  - `tests/run.sh` passes.
+
+### Lanes (advisory)
+
+<!-- /speclane:init re-derives lanes. Specs that share files sit in one lane or in dependent lanes, so parallel lanes' rule 6 never puts two of them in one wave. -->
+
+| Lane | Specs (in order) | Worker | Depends on lanes |
+|------|------------------|--------|------------------|
+| A | SPEC-001, SPEC-002, SPEC-003, SPEC-004, SPEC-005, SPEC-006 | default | — |
+| B | SPEC-007, SPEC-008, SPEC-009 | default | A |
+| C | SPEC-010 | default | B |
+
+- **Rule 1:** in-lane order follows `depends_on`. **Rule 2:** B depends on A (SPEC-007 → SPEC-006), C on B (SPEC-010 → SPEC-009). **Rule 3:** SPEC-006 and SPEC-009 are last in A and B. **Rule 4:** A → B → C is acyclic. **Rule 5:** no lane is purely mechanical, so every worker is `default`.
+- **Shared files:** `scripts/item_state.py` (001-004, 009), `scripts/item_records.py` (002, 005, 006), `tests/static_test.py` (007-009), `skills/next/SKILL.md` (008, 009). Each pair shares a lane or sits in dependent lanes.
+- **Size:** each spec has at most 4 non-test files and at most 6 functional criteria. SPEC-004 and SPEC-005 split revision 1's heaviest specs.
+
+---
+
+## Execution Order
+
+```
+Prerequisite: parallel-lanes merged to main (claude/vigorous-raman-628493)
+   │  bring this branch up to main; re-check line refs; then /speclane:init
+   ▼
+Lane A: SPEC-001 → 002 → 003 → 004 → 005 → 006
+   ▼
+Lane B: SPEC-007 → 008 → 009
+   ▼
+Lane C: SPEC-010
+```
+
+1. **Hard prerequisite: parallel lanes is merged to `main`.** It changes `skills/init/SKILL.md`, `scripts/item_state.py`, `schema/speclane.schema.json`, `docs/config.md`, `docs/runbook.md`, `README.md`, `CHANGELOG.md`, `tests/static_test.py` and `tests/check_examples.py`, all of which this plan edits. Do not run `/speclane:init` on this plan before it merges.
+2. After the merge, bring this plan's branch up to `main`, re-check every line reference here against the merged files (parallel lanes changes `scan()`, adds lane-helper heredocs to `skills/execute/SKILL.md`, and edits init), and fix the plan in its own commit.
+3. `/speclane:init .claude/work/plans/adr-0006-lead-ownership.md` (you run it: this item has no `type`, so it follows the `legacy` flow and ADR-0006 doesn't apply to its own delivery). You approve the specs.
+4. `/speclane:execute adr-0006-lead-ownership`, then `/speclane:finalize`. The lanes are a chain, so waves run one lane at a time.
+5. Live check (Success Criteria), then one PR, merged with `git merge --no-ff`.
+
+---
+
+## Risks & Mitigations
+
+| Risk | Mitigation |
+|------|------------|
+| **Parallel lanes (branch `claude/vigorous-raman-628493`, executing now) edits the same files**: init `SKILL.md`, `item_state.py`, schema, `docs/config.md`, runbook, README, CHANGELOG, `tests/static_test.py`, `tests/check_examples.py` | Hard prerequisite (Execution Order 1-2): build starts only after parallel lanes merges; line references are re-checked then. This plan's PR changes only the plan and its review, so it doesn't conflict |
+| Parallel lanes' SPEC-003 changes `scan()` (skips `refs/heads/speclane/`) and execute's state script | This plan doesn't touch `scan()` or the state script; Decision 16 touches only `checkout_for_reading()`'s keep list. SPEC-005 adds a regression test that `approved_by: lead` survives `--write` |
+| `item_state.py` finds execute's state script as the first `<<'PYEOF'` heredoc (`scripts/item_state.py:193`) | No spec here adds a heredoc to `skills/execute/SKILL.md` |
+| Lane worktrees (after parallel lanes) append to `decisions.md` and conflict at merge | `decision` refuses on `speclane/` branches; the runbook says to run it from the session worktree |
+| The lead writes `accepted_by: human` itself | Not preventable by a script (ADR-0006 decision 4). `write` requires `--by human`; init and next forbid it in an exact sentence (static tests); the record's commit shows who and when; the runbook says to check it |
+| Lead drafting prompts for approval under `.claude/` (design N6) | Decision 12 accepts and documents it; revisit if it is the main wait in live use |
+| Acceptance is revoked (`redo decide`) after the lead approved specs | Decision 6: an `approved` spec with `approved_by: lead` holds `approve` for you while lead is off. Specs already committed stay (their code exists; the merge is still yours) |
+| A non-lead project's output changes | Only added keys (`lead`, `board_answers`); existing tests unchanged; a `test_item_status.py` case covers rendering |
+| `--until` acts on a board answer once the importer lands | Stops run before §3c on every pass (Decision 14), and read the file marker ADR-0005 fixes |
+| ADR-0006 decision 7 is marked Proposed | It is SPEC-009 alone; drop it without touching SPEC-001-008 |
+
+---
+
+## Success Criteria
+
+- [ ] All ten specs `done`, each one commit (plus fix rounds) under its `Spec:` trailer
+- [ ] `tests/run.sh` passes; `claude plugin validate .` passes
+- [ ] A scratch project without `flows.<type>.lead` behaves as before (existing tests unchanged)
+- [ ] **Live check** in a scratch repo with `flows.feature.lead: true` and `flows.refactor.lead: true`: (a) a refactor item with a hand-written decide record: `/speclane:next` runs `lead-check`, drafts through init `--lead`, and stops at `approve`, waiting on you; (b) a feature item with hand-written decide and review records and an accepted plan: drafts, approves with `approved_by: lead`, and `--until finalize` stops at finalize; (c) without the decide record, both stop at `spec`, waiting on you, with the acceptance hint
+- [ ] Rollback: revert the merge commit. Opted-in projects then fail pre-flight on `flows.<type>.lead` until they remove it; `approved_by: lead` and `decisions.md` stay as inert text
+- [ ] Code review passed; `CHANGELOG.md` `## Unreleased` updated (the version bump is the release PR's)
+
+---
+
+## Review resolution (revision 1 → 2)
+
+Independent review on 2026-12-08: `/speclane:review-plan` with two `general-purpose` reviewers (architecture: APPROVE_WITH_CHANGES; code quality: REQUEST_CHANGES). Report: `.claude/work/reviews/adr-0006-lead-ownership-review.md`.
+
+| Finding | Severity | Resolution |
+|---|---|---|
+| next's lead path can't follow init: no `Write`/`Edit`/`Agent`, and `:19`/`:98` forbid item writes | critical (both) | Decision 12, SPEC-008 |
+| Inbox copies lack `docs/adr/`; `resolve_accepted` raised | critical | Decision 16; `lead_status`/`resolve_entries` never raise; SPEC-003 criterion |
+| Building before phase 6 by waiving `review` is invented policy | warning (both) | Decision 1: feature needs a review record; no waiver advice |
+| Trace by bare id is tautological; init drafts from `docs/design.md` | warning (both) | Decision 8: init `--lead` drafts from the accepted plan; id + title trace; reading flagged for you |
+| Hand-off gate passes an unparsed report; mtime unreliable | warning (both) | Decision 9: positive Clean signal + content hash |
+| No shared per-spec predicate | warning (both) | Decision 5: `lead_approvable()` |
+| `approve --lead`/`decision` skip `elsewhere` and phase checks | warning | Decisions 10, 11 |
+| Board/ask-tier stops after the pass; answers at entry hidden | warning (both) | Decision 14: stops before §3c, every pass, entry answers count |
+| Third tier ("only that phase waits") has no mechanism | warning (both) | Decision 11: `--tier ask` opens a question |
+| SPEC-002 criterion contradicted Decision 3 on paths | warning | Fixed (`docs/a.md`); `files` resolved too; sorted globs |
+| Decide command needs `files` and `--by human` | suggestion | Decision 2, runbook in SPEC-010 |
+| `main()` can't parse `approve --lead <item>` | suggestion | Decision 10, SPEC-005 |
+| `${CLAUDE_SKILL_DIR}` / `$ARGUMENTS` don't resolve when read raw | suggestion | Decision 12, SPEC-008 |
+| Lead fixing drafts is unstated policy | suggestion (both) | Decision 13: kept, flagged for your approval |
+| Hints don't say why lead mode is off | suggestion (both) | Decision 6, SPEC-003 |
+| Revoked acceptance leaves lead approvals | suggestion | Decision 6, SPEC-004 |
+| Weak criteria (status ignores keys, grep for "never", schema check) | suggestion | SPEC-003, SPEC-007 exact sentence, SPEC-001 names `check()` |
+| `decisions.md` in lane worktrees; `approved_by` after hand unblock; `--write` regression | suggestion | Decision 11 refusal; runbook; SPEC-005 test |
+| design §3.4; risk table missing static_test/check_examples; output-shape wording | suggestion | SPEC-010; Risks; Decision 6 |
+| Accepted ADRs must have Status Accepted | suggestion | Decision 2 |
+
+**For you to decide (the ADR doesn't settle these):**
+1. **ADR-0006 decision 7 (`--until finalize`) is labelled Proposed** inside the accepted ADR. Approving this plan builds it as SPEC-009; to wait, drop SPEC-009.
+2. **The reading of "trace to a phase of the accepted plan"** as a row of the plan's Specification Breakdown, with init `--lead` drafting from that plan (Decision 8).
+3. **The lead may fix drafts and run the hand-off check a second time** (Decision 13), overriding init's "don't fix the specs yourself" in lead mode only.
