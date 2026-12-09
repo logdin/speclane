@@ -160,6 +160,27 @@ class Typed(unittest.TestCase):
         self.assertEqual(r2.state()[1]['state'], 'dropped')
 
 
+class BoardAnswers(unittest.TestCase):
+    # ADR-0006 SPEC-010: board-imported answers are reported so `--until finalize` stops on them.
+    def test_board_answers(self):
+        r = Item(self, [S('SPEC-001', 'A')], ONE)
+        self.assertEqual(r.state()[1]['board_answers'], [])
+        q = r.p(r.item, 'questions.md')
+        open(q, 'w').write('- [x] Q1: Which zone? → utc\n'
+                           '- [x] Q3: Which region? (spec, 2026-12-07) → us-west\n'
+                           '  answered_by: oidc:x:sub · answered_at: 2026-12-07T21:04Z · source: board · https://b/t\n'
+                           '- [X] Q4: Retry? → yes\n'
+                           '  answered_by: me · source: board\n')
+        self.assertEqual(r.state()[1]['board_answers'], ['Q3', 'Q4'])
+        open(q, 'w').write('- [x] Q3: Which region? → us-west\n  answered_by: me · source: cli\n')
+        self.assertEqual(r.state()[1]['board_answers'], [])
+        open(q, 'w').write('- [ ] Q5: Which region?\n  answered_by: x · source: board\n'
+                           '- [x] Q6: Plain → a\nsource: board\n')
+        out = r.state()[1]
+        self.assertEqual(out['board_answers'], [])
+        self.assertIn('Q5', out['why'])
+
+
 class Errors(unittest.TestCase):
     def test_waiver_without_reason_or_for_a_missing_phase(self):
         r = Item(self, [], [], cfg={'flows': {'chore': {'waive': {'diagnose': 'n/a'}}}})

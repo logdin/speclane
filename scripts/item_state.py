@@ -659,7 +659,25 @@ def load_item(root, item_abs):
     body = re.sub(r'^\ufeff?---[ \t]*\n.*?\n---[ \t]*(\n|$)', '', readme, count=1, flags=re.S)   # not a frontmatter comment
     title = re.search(r'^#\s+(.+?)\s*$', body, re.M)
     return dict(fm=fm, records=records, validated=validated, title=title.group(1) if title else None,
-                open_questions=re.findall(r'^\s*- \[ \] (Q\d+)\b', questions, re.M))
+                open_questions=re.findall(r'^\s*- \[ \] (Q\d+)\b', questions, re.M), board_answers=board_answers(questions))
+
+
+def board_answers(questions):
+    """Ids of answered questions (`- [x]`/`- [X]`) whose continuation lines carry `source: board` (ADR-0005 decision 5).
+
+    Continuation lines are the indented lines under the entry, up to the next entry or unindented line.
+    Open questions never count."""
+    out, cur = [], None
+    for line in questions.splitlines():
+        m = re.match(r'^\s*- \[([ xX])\] (Q\d+)\b', line)
+        if m:
+            cur = m.group(2) if m.group(1) in 'xX' else None
+        elif cur and re.match(r'^[ \t]+\S', line):
+            if re.search(r'(?:^|[\s·])source:[ \t]*board\b', line) and cur not in out:
+                out.append(cur)
+        else:
+            cur = None
+    return out
 
 
 def spec_shape_problem(typ, specs, lanes):
@@ -697,9 +715,10 @@ def reconcile(root, item_abs, cfg):
     fm = it['fm']
     typ = fm.get('type') or INTERNAL
     out = dict(item=slug, path=os.path.relpath(item_abs, root), title=it['title'] or slug, type=typ, phase=None, state=None, why='',
-               waived={}, run=None, specs={}, lanes={}, errors=[], dirty=[])
+               waived={}, run=None, specs={}, lanes={}, errors=[], dirty=[], board_answers=[])
     if typ not in FLOWS or typ == INTERNAL and fm.get('type'):   # the internal type is never written
         raise Error(f'{slug}: unknown type {typ!r}')
+    out['board_answers'] = it['board_answers']
     out['run'] = (cfg['flows'].get(typ) or {}).get('run') or TYPES[typ].get('run', 'one-phase')
     out['lead'] = lead = lead_status(root, item_abs, cfg, typ, it['records'])
 

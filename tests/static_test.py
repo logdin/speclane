@@ -215,6 +215,33 @@ class Static(unittest.TestCase):
         self.assertIn('Not built yet', later)
         self.assertIn('`decide` and `review`', later)
 
+    def test_next_until_finalize(self):
+        # ADR-0006 SPEC-010: `--until finalize` loops the item and stops at every gate of yours.
+        fm = frontmatter(os.path.join(ROOT, 'skills/next/SKILL.md'))
+        self.assertIn('--until finalize', re.search(r'(?m)^argument-hint: (.*)$', fm).group(1))
+        nxt = open(os.path.join(ROOT, 'skills/next/SKILL.md')).read()
+        sec = re.search(r'(?ms)^### §3e Until finalize \(`--until finalize`\)\n(.*?)(?=^## )', nxt).group(1)
+        self.assertRegex(sec, r'item_records\.py" lead-check [^\n]*unless it exits 0, refuse')
+        self.assertIn('Any other `--until` value is refused', sec)
+        self.assertIn('§3a, §3b, the stop checks below, then §3c', sec)
+        self.assertIn('regardless of `run`', sec)
+        self.assertIn('between §3b and §3c on every pass, including the first', sec)
+        self.assertIn('first match wins', sec)
+        stops = dict(re.findall(r'(?m)^(\d)\. (.*)$', sec))
+        self.assertEqual(sorted(stops), ['1', '2', '3', '4', '5'])
+        self.assertIn('`phase: finalize`', stops['1'])
+        self.assertIn('/speclane:finalize {item}` yourself', stops['1'])
+        for s in ('`waiting-on-human`', '`blocked`', '`error`', '`done`', '`dropped`', '`elsewhere`'):
+            self.assertIn(s, stops['2'])
+        self.assertIn('`board_answers`', stops['3'])
+        self.assertIn('not yet shown', stops['3'])
+        self.assertIn('at entry, every one counts as not shown', stops['3'])
+        self.assertIn('`answered_by`', stops['3'])
+        self.assertIn('`lead.ask_tier` is non-empty', stops['4'])
+        self.assertIn('No progress', stops['5'])
+        self.assertIn('same as after the previous pass', stops['5'])
+        self.assertIn('never pushes, opens a PR, merges, or rewrites history', sec)
+
     def test_json_files_parse(self):
         for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'schema/speclane.schema.json'):
             json.load(open(os.path.join(ROOT, p)))
