@@ -4,9 +4,9 @@ title: Decisions log commands
 priority: P1
 lane: A
 depends_on: [SPEC-006]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [9e81451db8349798b364e22301bf2629fc885fcd]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -55,3 +55,11 @@ item_records.py decisions <item>     # prints '### Decisions made' then entries,
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: decision --tier fits --adr ADR-0006 --text x appends the dated entry and commits only decisions.md (scripts/item_records.py:575-588 (mark is empty for fits+named ADR; commit_writes writes only dp with empty extra); test test_fits_appends_and_commits_only_the_log passes)
+- [x] PASS: --tier extends and --adr none add [review]; an unresolved --adr exits 1 (scripts/item_records.py:575 (mark='[review] ' when tier=='extends' or adr=='none'); lines 561-564 raise Error on unresolved ADR; test test_review_marks_and_unresolved_adr passes)
+- [x] PASS: --tier ask --adr ADR-0009 (Proposed) appends [yours] entry and open question, commits decisions.md+questions.md+ADR, item_state reads waiting-on-human; Accepted ADR exits 1 (scripts/item_records.py:575 (mark='[yours] ' for ask); lines 581-587 write questions.md and add adr_path to extra; lines 566-570 reject non-Proposed; test test_ask_opens_a_question_and_waits passes)
+- [x] PASS: --text containing \n, \r, \x85 or U+2028 is stored on one line; leading '- [' is escaped (scripts/item_records.py:543-546 one_line() substitutes line breaks and escapes leading '- ['; test test_text_is_one_line_and_a_checkbox_is_escaped passes)
+- [x] PASS: Refused on speclane/ branch and when elsewhere is set; decisions prints ### Decisions made and entries or '- none' (scripts/item_records.py:558-559 (lane branch check), 571-573 (elsewhere check), 592-595 (decisions output); tests test_refused_on_a_lane_branch_and_elsewhere and test_decisions_prints_the_list pass)
+- [x] PASS: tests/run.sh exits 0 (tests/run.sh output: 210 tests OK, 39+9 workflow tests passed, 13 static tests OK, all examples pass)
+- [x] PASS: claude plugin validate . exits 0 (claude plugin validate . output: 'Validation passed with warnings' (exit 0))

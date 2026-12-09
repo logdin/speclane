@@ -4,9 +4,9 @@ title: Decide acceptance keys
 priority: P0
 lane: A
 depends_on: [SPEC-001]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [c5b14567d85817f43e676fb840c1ea54fa18a25f]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -58,3 +58,11 @@ def is_ask_tier(adr_path: str) -> bool   # a line before the first '## ' matches
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: Given item with docs/a.md, write decide with acceptance keys exits 0 and phases/decide.md has both keys (scripts/item_records.py:132-161 (check_acceptance validates then write commits); tests/scripts/test_item_records.py:172-177 (test_acceptance_keys_are_written passes))
+- [x] PASS: Each refusal (accepted_by=lead; no --by human; --fail; without accepted_files; accepted_files without accepted_by; on intake; unresolved entries; ../x.md; Proposed ADR; provisional Accepted ADR accepted) exits 1 with no record on disk and nothing staged (scripts/item_records.py:136-161 (each sub-case raises st.Error before any write); scripts/item_records.py:86-111 (commit_writes rollback ensures nothing on disk/staged); item_state.py:360-363 (adr_status returns first word 'Accepted' for 'Accepted, provisional'); tests/scripts/test_item_records.py:179-197 (test_refusals_write_and_stage_nothing) and 199-201 (test_provisional_accepted_adr_is_accepted))
+- [x] PASS: ADR-0007 resolves to item's file when both exist, to root file when only root; ./docs/a.md and docs/a.md resolve to one entry (scripts/item_state.py:324-343 (_resolve_entry walks item/docs first, then root/docs/adr); item_state.py:318-320 (seen set deduplicates by resolved path); tests/scripts/test_item_state.py:361-373 (test_adr_prefers_the_item_then_the_repo and test_paths_normalise_and_collapse))
+- [x] PASS: is_ask_tier is true for header line '- **Tier:** ask', false when that line sits below the first ## heading (scripts/item_state.py:353-368 (_header returns text before first '## ', is_ask_tier searches only that); tests/scripts/test_item_state.py:382-388 (test_ask_tier_reads_the_header_only))
+- [x] PASS: A decide record with only files (no acceptance keys) still writes and passes (scripts/item_records.py:135-148 (given is empty so acceptance checks are skipped, files is validated via resolve_entries); tests/scripts/test_item_records.py:203-207 (test_files_only_still_writes exits 0 and advances to review))
+- [x] PASS: tests/run.sh exits 0 (tests/run.sh output: 210 tests OK, all examples PASS, workflow harness 48 passed)
+- [x] PASS: claude plugin validate . exits 0 (Validation passed with warnings (only an icon warning, not a failure))

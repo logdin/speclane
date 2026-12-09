@@ -4,7 +4,7 @@ title: Deferred status docs and skill text
 priority: P1
 lane: D
 depends_on: [SPEC-015]
-status: approved
+status: skipped
 commits: []
 converge: null
 rounds: 0

@@ -4,7 +4,7 @@ title: Defer and undefer commands
 priority: P0
 lane: D
 depends_on: [SPEC-013]
-status: approved
+status: skipped
 commits: []
 converge: null
 rounds: 0

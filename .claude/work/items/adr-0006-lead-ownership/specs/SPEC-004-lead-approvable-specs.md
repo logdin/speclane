@@ -4,9 +4,9 @@ title: Lead approvable specs
 priority: P0
 lane: A
 depends_on: [SPEC-003]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [8f80144999a5f9f2237852726437245aed6caa01]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -62,3 +62,14 @@ def lead_approvable(root, item_abs, lead, specs) -> dict  # {spec_id: reason | N
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: Drafts matching the plan by id/title, clean with matching hashes, no ask-tier ADR: feature approve is active/lead; refactor approve is waiting-on-human (scripts/item_state.py:764-768 (actor='lead' only when ph in leadable; refactor leadable=['spec'] excludes approve); test_feature_lead_approves_refactor_waits at tests/scripts/test_item_state.py:579-587)
+- [x] PASS: Each reason (id not in plan, title differs, report missing, unparsed, in blockers, hash differs, cites ask-tier ADR) makes feature approve waiting-on-human with spec id and reason in why (scripts/item_state.py:571-593 (lead_approvable checks each condition in order); test_each_reason_holds_approve at tests/scripts/test_item_state.py:589-611 covers all 7 reasons)
+- [x] PASS: Warnings-only and Notes-only specs are approvable (scripts/item_state.py:514-519 (Warnings and Notes parsed into 'noted' set); line 585 (sid in ho['noted'] passes); test_warnings_and_notes_only_are_approvable at tests/scripts/test_item_state.py:617-621)
+- [x] PASS: A spec whose committed history cited ask-tier ADR stays under it after citation edited out; plan row citation also caught (scripts/item_state.py:546-552 (cited_ask_tier unions current text, git log -p history, and plan_citations); test_ask_tier_history_and_plan_row at tests/scripts/test_item_state.py:623-636)
+- [x] PASS: A draft for a plan row whose spec file was deleted in history is untraced (scripts/item_state.py:576-577 (git log --diff-filter=D detects deletion); test_deleted_then_re_added_spec_is_untraced at tests/scripts/test_item_state.py:638-647)
+- [x] PASS: With lead on, hand-approved spec whose body changed gives state: error; frontmatter-only change does not; with lead off neither does a body change (scripts/item_state.py:601-616 (changed_hand_approvals compares _body, skips approved_by set); line 729-737 (only called when lead.on); line 816-819 (finish sets error from guard); test_hand_approval_edited_afterwards_is_an_error_with_lead_on at tests/scripts/test_item_state.py:649-663)
+- [x] PASS: Lead on + report Round>=3 + Blockers row: waiting-on-human with 'hand-off blockers after 3 rounds'; at Round 2 it is not (scripts/item_state.py:795-799 (lead_row checks ho['round']>=3 and ho['blockers']); test_round_limit_waits_on_you at tests/scripts/test_item_state.py:665-677)
+- [x] PASS: With lead off, approved spec with approved_by: lead holds approve at waiting-on-human; committed does not (scripts/item_state.py:619-622 (lead_approved finds specs by parsing frontmatter, not literal string); line 741 (called when lead off); line 748,784-787 (revoked specs hold approve); test_revoked_acceptance_holds_lead_approvals at tests/scripts/test_item_state.py:679-693)
+- [x] PASS: tests/run.sh exits 0 (tests/run.sh exited 0: ALL PASS (210 embedded-script tests, 13 static, 48 workflow harness, examples all pass))
+- [x] PASS: claude plugin validate . exits 0 (claude plugin validate . output: 'Validation passed with warnings' (exit 0; warnings are about missing author/icon, not errors))

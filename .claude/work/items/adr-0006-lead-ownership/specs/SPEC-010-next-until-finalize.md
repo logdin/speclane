@@ -4,7 +4,7 @@ title: Next until finalize
 priority: P1
 lane: B
 depends_on: [SPEC-009]
-status: approved
+status: skipped
 commits: []
 converge: null
 rounds: 0

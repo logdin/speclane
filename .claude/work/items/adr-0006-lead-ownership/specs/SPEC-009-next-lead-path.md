@@ -4,7 +4,7 @@ title: Next lead path
 priority: P0
 lane: B
 depends_on: [SPEC-008]
-status: approved
+status: skipped
 commits: []
 converge: null
 rounds: 0
