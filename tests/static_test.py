@@ -128,6 +128,17 @@ class Static(unittest.TestCase):
         types = [t for t, v in flows['types'].items() if not v.get('internal')]
         self.assertEqual(list(schema['properties']['flows']['properties']), types)
 
+    def test_schema_flow_lead_matches_leadable(self):
+        # ADR-0006 SPEC-001: `lead` (the flowLead definition) is allowed exactly for the types with `leadable`.
+        flows = json.load(open(os.path.join(ROOT, 'flows.json')))
+        schema = json.load(open(os.path.join(ROOT, 'schema/speclane.schema.json')))
+        props = schema['properties']['flows']['properties']
+        uses = {t for t, v in props.items() if v.get('$ref') == '#/$defs/flowLead'}
+        self.assertEqual(uses, {t for t, v in flows['types'].items() if v.get('leadable')})
+        flow, lead = schema['$defs']['flow'], schema['$defs']['flowLead']
+        self.assertEqual({k: v for k, v in lead['properties'].items() if k != 'lead'}, flow['properties'])
+        self.assertEqual(lead['properties']['lead']['type'], 'boolean')
+
     def test_status_skill_is_read_only(self):
         # Plan phase 5: the status view writes nothing in the repo, so its skill may not edit files.
         fm = frontmatter(os.path.join(ROOT, 'skills/status/SKILL.md'))

@@ -117,12 +117,13 @@ Set it when `claude-opus-4-6` isn't available to you or has been retired, or whe
 
 ### `flows` (default `{}`)
 
-Per work-item type settings for work-item flows ([design](work-item-flows/design.md), [ADR-0002](adr/0002-built-in-phases-configurable-flows.md)). Keys are the types the plugin defines in [`flows.json`](../flows.json) (ADR-0007): today `feature`, `bug`, `refactor`, `chore`, `spike`. The file is plugin data: a project can't add or change types or phases. Each type takes only two settings here:
+Per work-item type settings for work-item flows ([design](work-item-flows/design.md), [ADR-0002](adr/0002-built-in-phases-configurable-flows.md)). Keys are the types the plugin defines in [`flows.json`](../flows.json) (ADR-0007): today `feature`, `bug`, `refactor`, `chore`, `spike`. The file is plugin data: a project can't add or change types or phases. Each type takes these settings here:
 
 | Setting | Value | Effect |
 |---|---|---|
 | `waive` | phase → reason | The phase counts as passed for every item of the type. A waiver without a text reason, or for a phase the type's flow doesn't have, is an error. Items can add their own waivers in their README frontmatter; they add to these, and can't remove one. Waivers name whole phases for now. |
 | `run` | `one-phase` or `until-waiting` | How much one `/speclane:next` call does. Default: `until-waiting` for `chore`, `one-phase` for the rest. |
+| `lead` | `true` or `false` (default `false`) | Lead mode ([ADR-0006](adr/0006-lead-owns-delivery-after-doc-set-acceptance.md)): once you accept the doc set in the `decide` record, the lead owns the type's `leadable` phases in `flows.json`. Only types with a non-empty `leadable` list take it (today `feature` and `refactor`); on any other type, or with a value that isn't `true` or `false`, it is an error. |
 
 ```json
 "flows": {
@@ -130,7 +131,7 @@ Per work-item type settings for work-item flows ([design](work-item-flows/design
 }
 ```
 
-`/speclane:next` and `/speclane:status` read this through `scripts/item_state.py`, which checks it on every run: an unknown type, setting, `run` value or waived phase is an error. Items without a `type`, which includes every item `/speclane:init` creates today, follow the built-in `legacy` flow, and `flows` doesn't apply to them.
+`/speclane:next` and `/speclane:status` read this through `scripts/item_state.py`, which checks it on every run: an unknown type, setting, `run` value, waived phase or misplaced `lead` is an error. Items without a `type`, which includes every item `/speclane:init` creates today, follow the built-in `legacy` flow, and `flows` doesn't apply to them.
 
 ## Not in the config
 

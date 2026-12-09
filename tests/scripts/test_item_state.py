@@ -294,6 +294,44 @@ class ReviewFixes(unittest.TestCase):
             self.assertIn(msg, out['errors'][0], cfg)
 
 
+class LeadConfig(unittest.TestCase):
+    """ADR-0006 SPEC-001: flows.<type>.lead, allowed only for types with `leadable` in flows.json."""
+
+    def test_lead_loads_for_leadable_types(self):
+        for cfg in ({'flows': {'feature': {'lead': True}}}, {'flows': {'refactor': {'lead': False}}}):
+            r = Item(self, [], [], cfg=cfg)
+            code, out = r.state()
+            self.assertEqual(code, 0, (cfg, out))
+
+    def test_lead_refused_without_leadable_or_not_boolean(self):
+        r = Item(self, [], [], cfg={'flows': {'bug': {'lead': True}}})
+        code, out = r.state()
+        self.assertEqual(code, 1)
+        self.assertEqual(out['errors'], ['flows.bug.lead: bug has no leadable phases (flows.json)'])
+        r2 = Item(self, [], [], cfg={'flows': {'feature': {'lead': 'yes'}}})
+        code, out = r2.state()
+        self.assertEqual(code, 1)
+        self.assertIn('must be true or false', out['errors'][0])
+
+    def test_unknown_setting_names_lead(self):
+        r = Item(self, [], [], cfg={'flows': {'feature': {'foo': 1}}})
+        code, out = r.state()
+        self.assertEqual(code, 1)
+        self.assertIn('waive, run and lead', out['errors'][0])
+        r2 = Item(self, [], [], cfg={'flows': {'feature': 5}})
+        self.assertIn('waive, run and/or lead', r2.state()[1]['errors'][0])
+
+    def test_schema_accepts_lead_only_where_leadable(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('check_examples', os.path.join(ROOT, 'tests', 'check_examples.py'))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        for typ in ('feature', 'refactor'):
+            self.assertEqual(m.check({'flows': {typ: {'lead': True}}}, m.SCHEMA, '$', []), [], typ)
+        self.assertTrue(m.check({'flows': {'feature': {'lead': 'yes'}}}, m.SCHEMA, '$', []))
+        self.assertTrue(m.check({'flows': {'bug': {'lead': True}}}, m.SCHEMA, '$', []))
+
+
 class StatusViewKeys(unittest.TestCase):
     """Plan phase 5: the status view needs titles and lanes, which reconcile now passes through."""
 

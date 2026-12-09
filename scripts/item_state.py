@@ -260,14 +260,20 @@ def load_config(root):
         raise Error('flows: must map type -> settings')
     for typ, f in flows.items():
         if not isinstance(f, dict):
-            raise Error(f'flows.{typ}: must be an object with waive and/or run')
+            raise Error(f'flows.{typ}: must be an object with waive, run and/or lead')
         if typ not in FLOWS or typ == INTERNAL:
             raise Error(f'flows.{typ}: unknown type (one of {", ".join(t for t in FLOWS if t != INTERNAL)})')
         for k in f:
-            if k not in ('waive', 'run'):
-                raise Error(f'flows.{typ}.{k}: unknown setting (only waive and run)')
+            if k not in ('waive', 'run', 'lead'):
+                raise Error(f'flows.{typ}.{k}: unknown setting (only waive, run and lead)')
         if f.get('run') not in (None, 'one-phase', 'until-waiting'):
             raise Error(f'flows.{typ}.run: must be one-phase or until-waiting')
+        if 'lead' in f:
+            # ADR-0006: which types may be led is plugin data (flows.json `leadable`), never named here.
+            if not TYPES[typ].get('leadable'):
+                raise Error(f'flows.{typ}.lead: {typ} has no leadable phases (flows.json)')
+            if not isinstance(f['lead'], bool):
+                raise Error(f'flows.{typ}.lead: must be true or false')
         check_waivers(f.get('waive') or {}, typ, f'flows.{typ}.waive')
     return dict(workDir=work_dir, flows=flows)
 
