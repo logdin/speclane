@@ -1,7 +1,7 @@
 # Implementation Plan: ADR-0006 follow-ups (hand-approval guard, ask-tier path, accepted ask-tier ADRs)
 
 > **Goal**: Close the three spec-level gaps the independent review of logdin/speclane#17 found, before any project turns lead mode on.
-> **Status**: Revision 2, waiting for your approval. Revision 1 went through `/speclane:review-plan` (architecture and code-quality, both APPROVE_WITH_CHANGES, no critical findings; report in `.claude/work/reviews/adr-0006-followups-review.md`). Revision 2 takes in every warning. See "Changes from review".
+> **Status**: Revision 2, approved by you on 2026-12-09, together with both points under "Needs your decision". Revision 1 went through `/speclane:review-plan` (architecture and code-quality, both APPROVE_WITH_CHANGES, no critical findings; report in `.claude/work/reviews/adr-0006-followups-review.md`). Revision 2 takes in every warning. See "Changes from review".
 > **Created**: 2026-12-09
 > **Base**: `origin/main` at b54a2a5 (merge of logdin/speclane#17)
 
