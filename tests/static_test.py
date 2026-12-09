@@ -242,6 +242,32 @@ class Static(unittest.TestCase):
         for k in ('`deferred`', 'item_records.py defer', 'item_records.py undefer'):
             self.assertIn(k, unreleased)
 
+    def test_lead_ask_tier_adr_path(self):
+        # adr-0006-followups SPEC-002: the lead writes the Proposed ADR that `decision --tier ask` needs.
+        init = open(os.path.join(ROOT, 'skills/init/SKILL.md')).read()
+        nxt = open(os.path.join(ROOT, 'skills/next/SKILL.md')).read()
+        step4 = re.search(r'(?ms)^4\. \*\*Hands off\*\*(.*?)(?=^5\. )', init).group(1)
+        lead = re.search(r'(?ms)^\*\*Lead decisions\*\*(.*?)(?=^\*\*d\. )', nxt).group(1)
+        for name, sec in (('init', step4), ('next', lead)):
+            for k in ('${CLAUDE_PLUGIN_ROOT}/skills/init/adr-template.md', 'docs/adr/', 'Proposed',
+                      "anywhere under the item's `docs/`", 'delete the ADR file you just wrote', 'Never edit an existing ADR',
+                      '`Accepted` or `Rejected`'):
+                self.assertIn(k, sec, (name, k))
+        rules = [l for l in nxt.splitlines() if l.count('Exception, the lead path')]
+        self.assertEqual(len(rules), 2)
+        for rule in rules:
+            self.assertIn('a new Proposed ADR under `docs/adr/`', rule[rule.index('Exception, the lead path'):])
+        tpl = open(os.path.join(ROOT, 'skills/init/adr-template.md')).read()
+        lines = tpl.splitlines()
+        self.assertTrue(lines[0].startswith('# ADR-{NNNN}:'))
+        self.assertIn('- **Status:** Proposed', lines)
+        self.assertIn('Rejected', tpl)
+        self.assertIn('- **Tier:** ask', tpl)
+        self.assertNotRegex(tpl, r'ADR-\{NNN\}|ADR-XXX')
+        head = tpl.split('\n## ', 1)[0]
+        self.assertEqual([l for l in head.splitlines() if l.startswith(('- **Tier:**', '- **Status:**'))],
+                         ['- **Status:** Proposed'])
+
     def test_next_until_finalize(self):
         # ADR-0006 SPEC-010: `--until finalize` loops the item and stops at every gate of yours.
         fm = frontmatter(os.path.join(ROOT, 'skills/next/SKILL.md'))

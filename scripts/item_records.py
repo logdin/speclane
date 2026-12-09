@@ -577,9 +577,11 @@ def decision(root, item_abs, tier, adr, text):
         adr_path = res[0]['path']
     if tier == 'ask':
         status = st.adr_status(adr_path) if adr_path else None
+        if adr_path and status is None:
+            raise st.Error(f'--tier ask needs a Proposed ADR for you to accept or reject; {adr} has no '
+                           f'`- **Status:**` header line')
         if status != 'Proposed':
-            raise st.Error(f'--tier ask needs a Proposed ADR for you to accept or reject; {adr} is '
-                           f'{status or "not a file" if adr_path else "none"}')
+            raise st.Error(f'--tier ask needs a Proposed ADR for you to accept or reject; {adr} is {status or "none"}')
     far = st.elsewhere(root, st.reconcile(root, item_abs, st.load_config(root)))
     if far:
         raise st.Error(f'{slug} has got further on branch {far["branch"]}: log the decision there')

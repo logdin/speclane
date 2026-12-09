@@ -59,7 +59,14 @@ Everything else (steps 3–6) runs as for a new item.
 1. **Check first**: before anything else, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" lead-check "{workDir}/items/{item}"`. On exit 1, print its `why` and stop with nothing written.
 2. **Source**: the accepted plan, the single plan in lead-check's `accepted` list, in plan-file mode. Keep its spec ids and titles exactly. The existing-item rules above apply otherwise.
 3. **Rounds**: the lead may update its drafts in rounds. Each round ends with one `speclane:handoff-check` dispatch over all drafts (as in step 5). Save the agent's final JSON block to a temp file outside the repo and record it with `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" handoff-record "{workDir}/items/{item}" --json <file>`: it writes the report, rewrites its `**Checked**:` line and commits it with the drafts. Never write `reports/handoff-check.md` with `Write` or `Edit`. After three rounds that still have blockers, stop: the item is waiting on you. In lead mode only, this overrides step 5's "don't fix the specs yourself".
-4. **Hands off**: the lead never changes a spec it approved, or a draft waiting on you. When one needs a change, log it with `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" decision "{workDir}/items/{item}" --tier ask --adr ADR-NNNN --text "<the change>"` and stop.
+4. **Hands off**: the lead never changes a spec it approved, or a draft waiting on you. When one needs a change, log it as a `--tier ask` decision, which needs a new Proposed ADR:
+   1. Pick `NNNN`: one more than the highest four-digit number of any `NNNN-*.md` in the repo's `docs/adr/` or anywhere under the item's `docs/`.
+   2. Copy `${CLAUDE_PLUGIN_ROOT}/skills/init/adr-template.md` to `docs/adr/NNNN-<slug>.md` at the repo root, creating the folder if it's missing. Fill it in, keeping `- **Status:** Proposed`.
+   3. Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" decision "{workDir}/items/{item}" --tier ask --adr ADR-NNNN --text "<the change>"`. It commits the ADR with the decision and the question.
+   4. Stop. If `decision` refuses, delete the ADR file you just wrote, print the refusal and stop.
+   5. Never edit an existing ADR.
+
+   You answer by setting the ADR's status to `Accepted` or `Rejected`.
 5. **Step 6**: when `approve` is in lead-check's `leadable`, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" approve --lead "{workDir}/items/{item}" <approvable drafts>` and print any refusals. Otherwise stop at drafts: you approve them.
 
 Never write `accepted_by`, `approved_by`, or any file under `phases/` yourself. Never run `item_records.py defer` or `undefer`: deferring a spec is yours.

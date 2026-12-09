@@ -19,7 +19,7 @@ allowed-tools:
 Next: **$ARGUMENTS**
 
 > **Project config**: first `Read` `${CLAUDE_PROJECT_DIR}/.claude/speclane.json`. Take `workDir` from it (default `.claude/work`); below, `{workDir}` means that value. The scripts read the same file themselves.
-> **State model**: the phase is never worked out by memory. `${CLAUDE_PLUGIN_ROOT}/scripts/item_state.py` computes it (read-only) from the item's README `type`, its `phases/*.md` records and its spec statuses, which execute's state script reconciles from `Spec:` trailers. `${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py` is the only writer of records, and commits each one at once. **Never write or edit anything under `{workDir}/items/` yourself**: run the scripts. Exception, the lead path (init `--lead`, or a lead spec update): only that item's draft spec files under `specs/`, the README `## Specifications` and lanes tables, and `context/PLAN.md`; never `reports/handoff-check.md` (only `handoff-record` writes it) and never the README frontmatter.
+> **State model**: the phase is never worked out by memory. `${CLAUDE_PLUGIN_ROOT}/scripts/item_state.py` computes it (read-only) from the item's README `type`, its `phases/*.md` records and its spec statuses, which execute's state script reconciles from `Spec:` trailers. `${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py` is the only writer of records, and commits each one at once. **Never write or edit anything under `{workDir}/items/` yourself**: run the scripts. Exception, the lead path (init `--lead`, or a lead spec update): only that item's draft spec files under `specs/`, the README `## Specifications` and lanes tables, and `context/PLAN.md`, and a new Proposed ADR under `docs/adr/` for a `--tier ask` decision; never `reports/handoff-check.md` (only `handoff-record` writes it) and never the README frontmatter.
 > **Design**: `${CLAUDE_PLUGIN_ROOT}/docs/work-item-flows/design.md`. Items without a `type` (every item `/speclane:init` makes today, and every v5 item) follow the `legacy` flow: spec → approve → execute → finalize. They are never converted to another type.
 
 ## Modes
@@ -101,11 +101,19 @@ Exit 1 or `state: error`: print `errors` and stop.
 
 **Lead spec updates**: on the lead path, edit only drafts the lead owns, and end each round with `item_records.py handoff-record` (init's lead mode says how). Never edit a draft waiting on you or an approved spec.
 
-**Lead decisions**: never write `accepted_by` (or `approved_by`) yourself. Log a decision the lead made with `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" decision "{workDir}/items/{item}" --tier fits|extends|ask --adr ADR-NNNN|none --text "…"`; a change that is yours to make (an approved spec, a draft waiting on you) is `--tier ask`, and the item then waits on you. For a PR body, print the log with `item_records.py decisions "{workDir}/items/{item}"`.
+**Lead decisions**: never write `accepted_by` (or `approved_by`) yourself. Log a decision the lead made with `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" decision "{workDir}/items/{item}" --tier fits|extends|ask --adr ADR-NNNN|none --text "…"`; a change that is yours to make (an approved spec, a draft waiting on you) is `--tier ask`, and the item then waits on you. For a PR body, print the log with `item_records.py decisions "{workDir}/items/{item}"`. A `--tier ask` decision needs a new Proposed ADR, which the lead writes:
+
+1. Pick `NNNN`: one more than the highest four-digit number of any `NNNN-*.md` in the repo's `docs/adr/` or anywhere under the item's `docs/`.
+2. Copy `${CLAUDE_PLUGIN_ROOT}/skills/init/adr-template.md` to `docs/adr/NNNN-<slug>.md` at the repo root, creating the folder if it's missing. Fill it in, keeping `- **Status:** Proposed`.
+3. Run `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" decision "{workDir}/items/{item}" --tier ask --adr ADR-NNNN --text "<the change>"`. It commits the ADR with the decision and the question.
+4. Stop. If `decision` refuses, delete the ADR file you just wrote, print the refusal and stop.
+5. Never edit an existing ADR.
+
+You answer by setting the ADR's status to `Accepted` or `Rejected`.
 
 **d. After a phase ran**, run b again. Go round the loop once more only if `run` is `until-waiting` and the state is `active` with a different phase. Otherwise stop. With `--until finalize`, §3e decides instead.
 
-Never pass `--write` to anything, never edit spec frontmatter or records by hand, and never run `git add`/`git commit` on item files yourself: execute, finalize and the scripts do that. Exception, the lead path (init `--lead`, or a lead spec update): only that item's draft spec files under `specs/`, the README `## Specifications` and lanes tables, and `context/PLAN.md`; never `reports/handoff-check.md` (only `handoff-record` writes it) and never the README frontmatter.
+Never pass `--write` to anything, never edit spec frontmatter or records by hand, and never run `git add`/`git commit` on item files yourself: execute, finalize and the scripts do that. Exception, the lead path (init `--lead`, or a lead spec update): only that item's draft spec files under `specs/`, the README `## Specifications` and lanes tables, and `context/PLAN.md`, and a new Proposed ADR under `docs/adr/` for a `--tier ask` decision; never `reports/handoff-check.md` (only `handoff-record` writes it) and never the README frontmatter.
 
 Never run `item_records.py defer` or `undefer`: deferring a spec is yours. A deferred spec never runs; when deferred specs leave nothing runnable, the state is `waiting-on-human` and `why` names the ways out.
 
