@@ -388,6 +388,143 @@ class Entries(unittest.TestCase):
         self.assertEqual(self.m.adr_status(ask), 'Proposed')
 
 
+LEAD_CFG = {'flows': {'feature': {'lead': True}, 'refactor': {'lead': True}}}
+
+
+def plan_text(rows, extra=''):
+    lines = ['# Plan', '', '## Specification Breakdown', '', '| ID | Title | Priority | Depends On |', '|----|-------|----------|------------|']
+    lines += [f'| {i} | {title} | P0 | — |' for i, title in rows]
+    return '\n'.join(lines) + '\n\n### Scope and acceptance criteria\n\n' + extra + '\n## Risks\n'
+
+
+def lead_item(tc, typ='feature', specs=(), lanes=(), cfg=LEAD_CFG, rows=(('SPEC-001', 'SPEC-001 title'),), plan_extra='',
+              files='docs/plan.md', accepted='docs/plan.md', review=True, decide=True, readme=None, commit=True):
+    """A feature/refactor item with lead mode on: plan accepted by hand in a committed decide record."""
+    r = Item(tc, list(specs), list(lanes), cfg=cfg)
+    if not specs:
+        r.no_specs()
+    r.set_readme_fm(readme or {'type': typ})
+    os.makedirs(r.p(r.item, 'docs'), exist_ok=True)
+    open(r.p(r.item, 'docs', 'plan.md'), 'w').write(plan_text(rows, plan_extra))
+    r.record('intake', type=typ, ask='x', source='chat')
+    if decide:
+        keys = dict(files=f'"{files}"')
+        if accepted is not None:
+            keys.update(accepted_by='human', accepted_files=f'"{accepted}"')
+        r.record('decide', **keys)
+    if review and 'review' in FLOWS_OF.get(typ, ()):
+        r.record('review', report='reports/review.md')
+    if commit:
+        r.commit_all('lead item')
+    return r
+
+
+FLOWS_OF = {'feature': ('intake', 'decide', 'review'), 'refactor': ('intake', 'decide')}
+
+
+class Lead(unittest.TestCase):
+    """ADR-0006 SPEC-003: lead_status, the lead actor and the hints."""
+
+    def test_lead_on_feature_and_refactor_at_spec(self):
+        flows = json.load(open(os.path.join(ROOT, 'flows.json')))
+        for typ in ('feature', 'refactor'):
+            r = lead_item(self, typ)
+            code, out = r.state()
+            self.assertEqual(code, 0, out)
+            self.assertEqual((out['phase'], out['state'], out.get('actor')), ('spec', 'active', 'lead'), (typ, out))
+            self.assertTrue(out['lead']['on'], out['lead'])
+            self.assertEqual(out['lead']['leadable'], flows['types'][typ]['leadable'])
+            self.assertEqual(out['lead']['accepted'], ['docs/plan.md'])
+            self.assertEqual(out['why'], 'lead: run lead-check, then init --lead')
+
+    def test_rule_registry_and_an_extra_rule_runs(self):
+        m = load_module()
+        self.assertEqual(list(m.LEAD_RULES), ['decide-accepted-by-human', 'full-acceptance', 'single-accepted-plan',
+                                              'review-not-waived', 'readme-pinned'])
+        r = lead_item(self)
+        root = sh(r.dir, 'git', 'rev-parse', '--show-toplevel').strip()
+        item = os.path.join(root, r.item)
+        cfg = dict(workDir='.claude/work', flows=LEAD_CFG['flows'])
+        recs = m.load_item(root, item)['records']
+        cwd = os.getcwd()
+        os.chdir(root)
+        self.addCleanup(os.chdir, cwd)
+        self.assertTrue(m.lead_status(root, item, cfg, 'feature', recs)['on'])
+        m.LEAD_RULES['extra'] = lambda ctx: 'the extra rule says no'
+        self.assertEqual(m.lead_status(root, item, cfg, 'feature', recs)['why'], 'the extra rule says no')
+
+    def test_readme_changed_since_the_decide_commit(self):
+        for fm in ({'type': 'feature', 'waivers': {'deploy': 'library'}}, {'type': 'refactor'}):
+            r = lead_item(self)
+            p = r.p(r.item, 'README.md')
+            body = open(p).read().split('---\n', 2)[2]
+            open(p, 'w').write(fm_block(fm) + body)
+            out = r.state()[1]
+            self.assertFalse(out['lead']['on'], fm)
+            self.assertIn('README type or waivers changed', out['lead']['why'])
+
+    def test_feature_at_review_keeps_the_agent(self):
+        r = lead_item(self, review=False)
+        out = r.state()[1]
+        self.assertTrue(out['lead']['on'])
+        self.assertEqual((out['phase'], out['state']), ('review', 'active'))
+        self.assertNotIn('actor', out)
+
+    def test_off_cases_name_the_missing_piece(self):
+        W = {'review': 'none'}
+        cases = [
+            (dict(cfg=None), 'not opted in'),
+            (dict(cfg={'flows': {'feature': {'lead': False}}}), 'not opted in'),
+            (dict(cfg={'flows': {'feature': {'lead': True, 'waive': W}}}), 'review is waived'),
+            (dict(readme={'type': 'feature', 'waivers': W}), 'review is waived'),
+            (dict(decide=False), 'no decide record'),
+            (dict(accepted=None), 'no accepted_by: human'),
+            (dict(files='docs/plan.md, docs/other.md'), 'docs/other.md'),
+            (dict(accepted='docs/plan.md, docs/missing.md'), 'unresolved'),
+            (dict(rows=()), 'no single accepted plan'),
+        ]
+        for kw, why in cases:
+            r = lead_item(self, **kw)
+            if 'files' in kw:
+                open(r.p(r.item, 'docs', 'other.md'), 'w').write('x\n')
+                r.commit_all('other doc')
+            if kw.get('rows') == ():
+                open(r.p(r.item, 'docs', 'plan.md'), 'w').write('# no breakdown\n')
+                r.commit_all('no breakdown')
+            code, out = r.state()
+            self.assertEqual(code, 0, (kw, out))
+            self.assertFalse(out['lead']['on'], kw)
+            self.assertIn(why, out['lead']['why'], kw)
+        r = lead_item(self)
+        r.record('decide', exit_='fail', why='no')
+        r.commit_all('fail')
+        self.assertIn('exit: fail', r.state()[1]['lead']['why'])
+
+    def test_other_types_are_never_led(self):
+        for typ in ('bug', 'chore', 'spike'):
+            r = Item(self, [], [], cfg=LEAD_CFG)
+            r.no_specs()
+            r.set_readme_fm({'type': typ})
+            out = r.state()[1]
+            self.assertFalse(out['lead']['on'], typ)
+        r = Item(self, [S('SPEC-001', 'A', status='draft')], ONE, cfg=LEAD_CFG)
+        out = r.state()[1]
+        self.assertEqual((out['type'], out['lead']['on']), ('legacy', False))
+
+    def test_configured_but_off_hints(self):
+        r = lead_item(self, decide=False)
+        out = r.state()[1]
+        self.assertEqual((out['phase'], out['state']), ('decide', 'waiting-on-human'))
+        self.assertIn('accepted_by=human', out['why'])
+        r = lead_item(self, accepted=None)
+        out = r.state()[1]
+        self.assertEqual((out['phase'], out['state']), ('spec', 'waiting-on-human'))
+        self.assertIn('lead mode off (the decide record has no accepted_by: human)', out['why'])
+        self.assertIn('/speclane:init fx', out['why'])
+        r = lead_item(self, decide=False, cfg=None)            # not configured: today's hint, unchanged
+        self.assertEqual(r.state()[1]['why'], 'accept the ADRs and close the questions that block delivery')
+
+
 class StatusViewKeys(unittest.TestCase):
     """Plan phase 5: the status view needs titles and lanes, which reconcile now passes through."""
 

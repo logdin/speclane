@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 from test_scripts import ROOT, S, sh
-from test_item_state import DIAG, ONE, Item
+from test_item_state import DIAG, ONE, Item, lead_item
 
 RECORDS = os.path.join(ROOT, 'scripts', 'item_records.py')
 ITEM_STATE = os.path.join(ROOT, 'scripts', 'item_state.py')
@@ -554,6 +554,28 @@ class Inbox(unittest.TestCase):
         self.assertEqual((row['state'], row['why']), ('waiting-on-human', 'answer Q1 in questions.md'))
         open(r.p(r.item, 'questions.md'), 'w').write('- [x] Q1: Which time zone? (execute, 2026-12-07) → UTC\n')
         self.assertEqual((inbox()['phase'], inbox()['state']), ('execute', 'active'))
+
+
+class LeadInbox(unittest.TestCase):
+    def test_lead_state_is_the_same_on_a_branch_no_worktree_holds(self):
+        # ADR-0006 SPEC-003 / plan Decision 16: the temporary copy keeps docs/adr/, so ADR-NNNN resolves there.
+        r = lead_item(self, commit=False, files='docs/plan.md, ADR-0007', accepted='docs/plan.md, ADR-0007')
+        adr(r.p('docs', 'adr', '0007-flows.md'))
+        r.commit_all('lead item')
+        base = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+        code, here = run(r.dir, ITEM_STATE, r.item)
+        self.assertTrue(here['lead']['on'], here['lead'])
+        self.assertEqual(here['lead']['accepted'], ['docs/plan.md', 'ADR-0007'])
+        sh(r.dir, 'git', 'switch', '-q', '--orphan', 'empty')
+        open(r.p('x.txt'), 'w').write('x\n')
+        sh(r.dir, 'git', 'add', 'x.txt')
+        sh(r.dir, 'git', 'commit', '-qm', 'empty')
+        code, out = run(r.dir, ITEM_STATE, '--inbox')
+        self.assertEqual(code, 0, out)
+        rows = {i['item']: i for i in out['items']}
+        self.assertEqual((rows['fx']['branch'], rows['fx']['worktree']), (base, None))
+        self.assertEqual(rows['fx']['lead'], here['lead'])
+        self.assertEqual((rows['fx']['phase'], rows['fx']['actor']), ('spec', 'lead'))
 
 
 if __name__ == '__main__':

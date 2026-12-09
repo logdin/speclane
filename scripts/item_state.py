@@ -5,10 +5,11 @@ Read-only: it writes nothing in a working tree, the index, refs or commits, and 
 checks. The only commands it runs are git and execute's state script without --write (extracted
 at runtime from skills/execute/SKILL.md, so the spec rules live in one place). --inbox, and the
 other-branch check for one item, read a branch that no worktree holds through a temporary
-detached worktree with only .claude/ and {workDir}/ on disk, no hooks and no LFS smudge, created and
-removed again (git's worktree metadata is the only write). Such copies report `worktree: null`.
+detached worktree with only .claude/, {workDir}/ and docs/adr/ on disk (docs/adr/ so lead mode resolves
+repo ADRs the same way there), no hooks and no LFS smudge, created and removed again (git's worktree
+metadata is the only write). Such copies report `worktree: null`.
 
-Design: docs/work-item-flows/design.md §3-§4 and ADR-0001..0003.
+Design: docs/work-item-flows/design.md §3-§4, ADR-0001..0003 and ADR-0006 (lead mode).
 - A flow is an ordered subset of the phase library in flows.json (ADR-0007), chosen by the item's `type` (README frontmatter).
   An item with no type uses the internal `legacy` profile (every v5 item, and items made by
   /speclane:init until /speclane:new exists).
@@ -45,8 +46,10 @@ class Error(Exception):
 
 
 # ----------------------------------------------------------------------------- flows.json (ADR-0007)
-# The phase library and the flows are data in flows.json. Behaviour stays here, in three registries
-# that flows.json names; a name no registry knows is a load error, so a new check is a plugin change.
+# The phase library and the flows are data in flows.json. Behaviour stays here, in four registries.
+# flows.json names entries of three of them (CHECKS, SHAPE_RULES, TYPE_RULES); a name no registry knows
+# is a load error, so a new check is a plugin change. The fourth, LEAD_RULES (ADR-0006), is never named
+# by flows.json: every lead rule runs for every type with `leadable` phases.
 # Exit checks of derived phases: (type, specs, lanes) -> passed.
 CHECKS = {
     'spec-shape':   lambda typ, specs, lanes: spec_shape_problem(typ, specs, lanes) is None,
@@ -365,6 +368,112 @@ def is_ask_tier(adr_path):
     return re.search(r'^- \*\*Tier:\*\* ask\b', _header(adr_path), re.M) is not None
 
 
+# ----------------------------------------------------------------------------- lead mode (ADR-0006)
+def accepted_plan(resolved):
+    """The one accepted file with a `## Specification Breakdown` table, or None (none, or several)."""
+    plans = [e['path'] for e in resolved if re.search(r'^## Specification Breakdown[ \t]*$', read(e['path']) or '', re.M)]
+    return plans[0] if len(plans) == 1 else None
+
+
+def _decide(ctx):
+    rec = ctx['records'].get('decide')
+    if not rec:
+        return 'no decide record'
+    if rec.get('exit') != 'pass':
+        return f'the decide record is exit: {rec.get("exit")}, not pass'
+    if rec.get('accepted_by') != 'human':
+        return 'the decide record has no accepted_by: human'
+    return None
+
+
+def _full_acceptance(ctx):
+    rec = ctx['records'].get('decide') or {}
+    files, bad_f = ctx['files']
+    acc, bad_a = ctx['accepted']
+    bad = bad_f + [b for b in bad_a if b not in bad_f]
+    if bad:
+        return f'unresolved entries in the decide record: {", ".join(bad)}'
+    if not acc:
+        return 'the decide record has no accepted_files'
+    paths = {e['path'] for e in acc}
+    missing = [e['entry'] for e in files if e['path'] not in paths]
+    if missing or not rec.get('files'):
+        return f'not every file is accepted: {", ".join(missing) or "files is empty"} (lead mode needs full acceptance)'
+    return None
+
+
+def _single_plan(ctx):
+    if accepted_plan(ctx['accepted'][0]) is None:
+        return 'no single accepted plan with a Specification Breakdown'
+    return None
+
+
+def _review_not_waived(ctx):
+    if 'review' in FLOWS[ctx['typ']] and 'review' in ctx['waivers']:
+        return 'lead mode needs a review record; review is waived for this item'
+    return None
+
+
+def _readme_pinned(ctx):
+    root, item_abs = ctx['root'], ctx['item_abs']
+    rel = os.path.relpath(item_abs, root).replace(os.sep, '/')
+    code, sha = git(root, 'log', '-1', '--format=%H', '--', f'{rel}/phases/decide.md')
+    if code or not sha.strip():
+        return 'the decide record is not committed'
+    code, then = git(root, 'show', f'{sha.strip()}:{rel}/README.md')
+    if code:
+        return 'README.md is missing at the decide commit'
+    now, was = ctx['fm'], parse_fm(then)
+    if (now.get('type'), now.get('waivers') or {}) != (was.get('type'), was.get('waivers') or {}):
+        return 'README type or waivers changed since your acceptance'
+    return None
+
+
+# Every rule runs, in this order (never named by flows.json). (ctx) -> None, or why lead mode is off.
+LEAD_RULES = {
+    'decide-accepted-by-human': _decide,
+    'full-acceptance': _full_acceptance,
+    'single-accepted-plan': _single_plan,
+    'review-not-waived': _review_not_waived,
+    'readme-pinned': _readme_pinned,
+}
+
+
+def lead_configured(cfg, typ):
+    return bool(TYPES.get(typ, {}).get('leadable')) and (cfg.get('flows') or {}).get(typ, {}).get('lead') is True
+
+
+def lead_status(root, item_abs, cfg, typ, records):
+    """{'on', 'why', 'leadable', 'accepted', 'ask_tier'}. Never raises: any failure is on: false with a why."""
+    leadable = list(TYPES.get(typ, {}).get('leadable') or [])
+    out = dict(on=False, why='', leadable=leadable, accepted=[], ask_tier=[])
+    try:
+        rec = (records or {}).get('decide') or {}
+        acc = resolve_entries(root, item_abs, rec.get('accepted_files'))
+        out['accepted'] = [e['entry'] for e in acc[0]]
+        out['ask_tier'] = [e['entry'] for e in acc[0] if is_adr(e) and is_ask_tier(e['path'])]
+        if not leadable:
+            out['why'] = f'{typ} has no leadable phases'
+            return out
+        if not lead_configured(cfg, typ):
+            out['why'] = 'not opted in'
+            return out
+        fm = parse_fm(read(os.path.join(item_abs, 'README.md')))
+        waivers = dict(((cfg.get('flows') or {}).get(typ) or {}).get('waive') or {})
+        waivers.update(fm.get('waivers') or {})
+        ctx = dict(root=root, item_abs=item_abs, cfg=cfg, typ=typ, records=records or {}, fm=fm, waivers=waivers,
+                   files=resolve_entries(root, item_abs, rec.get('files')), accepted=acc)
+        for name, rule in LEAD_RULES.items():
+            why = rule(ctx)
+            if why:
+                out['why'] = why
+                return out
+        out.update(on=True, why='')
+    except Exception as e:                      # never raises (plan Decision 5)
+        out.update(on=False, why=f'lead check failed: {e}')
+    return out
+
+
 # ----------------------------------------------------------------------------- spec state (execute's state script)
 def state_script():
     text = read(EXECUTE_SKILL)
@@ -444,6 +553,7 @@ def reconcile(root, item_abs, cfg):
     if typ not in FLOWS or typ == INTERNAL and fm.get('type'):   # the internal type is never written
         raise Error(f'{slug}: unknown type {typ!r}')
     out['run'] = (cfg['flows'].get(typ) or {}).get('run') or TYPES[typ].get('run', 'one-phase')
+    out['lead'] = lead = lead_status(root, item_abs, cfg, typ, it['records'])
 
     waivers = dict((cfg['flows'].get(typ) or {}).get('waive') or {})
     item_w = fm.get('waivers') or {}
@@ -489,9 +599,20 @@ def reconcile(root, item_abs, cfg):
                 return finish(out, specs, it)
         out['phase'] = ph
         actor = (TYPES[typ].get('actors') or {}).get(ph, p['actor'])
-        if actor == 'human':
+        if lead['on'] and ph in lead['leadable'] and actor == 'human':
+            actor = 'lead'                      # the lead replaces only a human (plan Decision 6)
+        if actor == 'lead':
+            out.update(state='active', actor='lead',
+                       why='lead: run lead-check, then init --lead' if p['check'] == 'spec-shape' else f'lead: {ph}')
+        elif actor == 'human':
             drafts = ', '.join(k for k, s in specs.items() if s['status'] == 'draft')
             out.update(state='waiting-on-human', why=p['hint'].format(slug=slug, ids=drafts or '-'))
+            if lead_configured(cfg, typ):       # configured but off: say why, around the flows.json hint
+                if ph == 'decide':
+                    out['why'] = (f'{out["why"]}; write the decide record: item_records.py write {out["path"]} decide '
+                                  '--by human files=… accepted_by=human accepted_files=…')
+                elif p['check'] == 'spec-shape':
+                    out['why'] = f'lead mode off ({lead["why"]}): {out["why"]}'
         else:
             out['state'] = 'active'
         if p['check'] == 'spec-shape' and specs:
@@ -613,7 +734,8 @@ def scan(root, only=None):
 
 
 def checkout_for_reading(root, tmp, ref, work_dir):
-    """A detached worktree of `ref` at `tmp` with only `.claude/` and `{workDir}/` on disk.
+    """A detached worktree of `ref` at `tmp` with only `.claude/`, `{workDir}/` and `docs/adr/` on disk
+    (`docs/adr/`: lead_status resolves repo ADRs there, so a copy's lead state matches its worktree's).
 
     No hooks run (core.hooksPath), and no file outside those folders is written, so no smudge
     filter (git-lfs ...) runs on the rest of the tree; GIT_LFS_SKIP_SMUDGE covers LFS files inside
@@ -625,7 +747,7 @@ def checkout_for_reading(root, tmp, ref, work_dir):
     if git(tmp, 'read-tree', 'HEAD')[0]:
         return False
     _, files = git(tmp, 'ls-files', '-z')
-    keep = ('.claude/', work_dir.rstrip('/') + '/')
+    keep = ('.claude/', work_dir.rstrip('/') + '/', 'docs/adr/')
     skip = [f for f in files.split('\0') if f and not f.startswith(keep)]
     if skip and git(tmp, 'update-index', '--skip-worktree', '-z', '--stdin', stdin='\0'.join(skip) + '\0')[0]:
         return False

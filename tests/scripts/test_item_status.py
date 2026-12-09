@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 from test_scripts import ROOT, S, sh
-from test_item_state import DIAG, ONE, TWO, Item
+from test_item_state import DIAG, ONE, TWO, Item, lead_item
 
 STATUS = os.path.join(ROOT, 'scripts', 'item_status.py')
 ITEM_STATE = os.path.join(ROOT, 'scripts', 'item_state.py')
@@ -128,6 +128,18 @@ class Rows(Base):
         code, text, _ = run(r.dir, '--html', self.html)
         header = next(l for l in text.splitlines() if l.startswith('| Item'))
         self.assertEqual(header, '| Item | Branch | spec | approve | execute | final | State | What to do |')
+
+
+class LeadRows(Base):
+    def test_an_item_carrying_lead_renders(self):
+        # ADR-0006 SPEC-003: reconcile adds `lead` (and `actor` on lead-owned phases); the view takes them in its stride.
+        r = lead_item(self)
+        it = self.by(self.status(r))['fx']
+        self.assertEqual((it['phase'], it['state'], it['why']), ('spec', 'active', 'lead: run lead-check, then init --lead'))
+        self.assertEqual(it['cells']['spec'], 'current')
+        code, text, _ = run(r.dir, '--html', self.html, 'fx')
+        self.assertEqual(code, 0, text)
+        self.assertIn('lead: run lead-check, then init --lead', open(self.html).read())
 
 
 class ItemMode(Base):
