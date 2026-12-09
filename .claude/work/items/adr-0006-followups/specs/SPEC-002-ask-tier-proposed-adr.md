@@ -48,7 +48,7 @@ agents:
 **Template**:
 - line 1 is `# ADR-{NNNN}: {Title}`;
 - header lines `- **Status:** Proposed`, `- **Date:** {YYYY-MM-DD}`, `- **Spec:** {SPEC-ID or N/A}`;
-- below them, an HTML comment naming `Accepted`, `Rejected`, `Superseded by ADR-NNNN`, `Deprecated`, and the optional `- **Tier:** ask` line;
+- below them, an HTML comment naming `Accepted`, `Rejected`, `Superseded by ADR-NNNN`, `Deprecated`, and the optional tier line. No line of the comment may *start* with `- **Tier:**` or `- **Status:**`. `is_ask_tier()` and `adr_status()` match at line start anywhere before the first `## `, so such a line would make every ADR written from the template ask-tier. Write it inline, for example "add the line `- **Tier:** ask` …";
 - no `ADR-{NNN}` or `ADR-XXX` left.
 
 **Message**: when `--adr` resolves but `adr_status()` is `None`: `--tier ask needs a Proposed ADR for you to accept or reject; ADR-NNNN has no \`- **Status:**\` header line`.
@@ -58,6 +58,7 @@ agents:
 ### Functional
 - [ ] **Given** a repo with `docs/adr/0009-x.md` copied from `skills/init/adr-template.md`, with only its `{…}` placeholders replaced, **When** `decision <item> --tier ask --adr ADR-0009 --text t` runs, **Then** it exits 0, and its commit holds exactly the ADR, `decisions.md` and `questions.md`.
 - [ ] **Given** an ADR whose header is `> **Status**: Proposed`, **Then** `decision --tier ask` exits 1 with `has no \`- **Status:**\` header line` in the error. A non-Proposed status still gives the existing message (`test_ask_opens_a_question_and_waits` passes unchanged).
+- [ ] A `tests/scripts` test loads `item_state.py` and gets `adr_status('skills/init/adr-template.md') == 'Proposed'` and `is_ask_tier('skills/init/adr-template.md')` false.
 - [ ] `skills/init/adr-template.md` has `# ADR-{NNNN}:` on line 1, a line exactly `- **Status:** Proposed`, and the words `Rejected` and `- **Tier:** ask`. `git grep -nE "ADR-\{NNN\}|ADR-XXX" skills/init/adr-template.md` finds nothing.
 - [ ] Static test: init lead step 4 and next "Lead decisions" each name `${CLAUDE_PLUGIN_ROOT}/skills/init/adr-template.md`, `docs/adr/`, `Proposed`, the item's `docs/` in the numbering rule, and deleting the file on refusal.
 - [ ] Static test: both next allow-list sentences contain `a new Proposed ADR under \`docs/adr/\``, and `test_next_lead_path`'s existing assertions still pass.

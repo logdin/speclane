@@ -38,7 +38,8 @@ With lead mode on, `changed_hand_approvals()` (`scripts/item_state.py:604-619`) 
   - Versions at `committed`, `done` or `skipped` continue the run.
   - The run ends at the first version that is not hand-approved and not one of those three: `draft`, `blocked`, `deferred`, `approved_by: lead`, any other or unparseable status, or the file missing at that commit.
 - **Baseline**: the oldest hand-approved version in the run. **Empty run** (no hand-approved version before the run ends) → not flagged.
-- **Flagged** when the body (text after the frontmatter) of the working file differs from the baseline's body.
+- **Compared text**: the body (text after the frontmatter) up to, not including, a `### Converge Checklist` heading line, with trailing whitespace stripped. Execute writes that section (`skills/execute/SKILL.md`, the converge-result script). A spec that execute moves `committed`/`done` → `approved` (the unreachable-sha move) carries a checklist that the hand-approved baseline lacks. That must not read as your edit. Today's guard doesn't trip on it either: its baseline is the latest approved version, which already has the checklist.
+- **Flagged** when the working file's compared text differs from the baseline's.
 - **Error `why`**, per flagged spec: `SPEC-NNN changed after you approved it: revert the edit, or set it to draft and approve it again`. Multiple specs are joined with `; `, as today.
 - Lead off: not called, no `git log` (unchanged).
 
@@ -47,9 +48,10 @@ With lead mode on, `changed_hand_approvals()` (`scripts/item_state.py:604-619`) 
 ### Functional
 - [ ] **Given** lead on and a hand-approved spec committed, **When** a body edit is left uncommitted, **Then** `state: error` and `why` contains `SPEC-001 changed after you approved it`.
 - [ ] **Given** the same, **When** the body edit is committed with `status: approved` kept, **Then** the same error. Also when the spec carries `approved_by: human`.
-- [ ] **Given** approve (commit), then status `skipped` plus a body edit (commit), then `approved` (commit), **Then** the error. With `committed` in place of `skipped`, also the error.
+- [ ] **Given** approve (commit), then status `skipped` plus a body edit (commit), then `approved` (commit), **Then** the error. With `committed` in place of `skipped`, also the error. **Given** `approved_by: lead` (commit), then the line removed (commit), then a body edit (commit), **Then** the error.
 - [ ] No error for each of these:
   - a frontmatter-only commit after approval;
+  - approve (commit), then `committed` plus a `### Converge Checklist` section appended (commit), then `approved` again (commit), the unreachable-sha move;
   - approve (commit), then `draft` plus a body edit (commit), then `approved` (commit);
   - the same through `blocked`;
   - `approved_by: lead` (commit), then the line removed with no body change (commit);

@@ -32,11 +32,14 @@ agents:
 
 ## Interfaces
 
-**`lead_status(...)`** returns `{on, why, leadable, accepted, ask_tier, ask_tier_open}`. `ask_tier_open` is a list on every return path, including `on: false` and the exception path.
+**`lead_status(...)`** returns `{on, why, leadable, accepted, ask_tier, ask_tier_open}`. `ask_tier_open` is computed right after `ask_tier`, before the leadable and opt-in checks, so it holds the same rule on every path. It defaults to `[]`, which is what the exception path returns if it fails first.
 
-**Settled ADR**: an ask-tier ADR is settled when both hold:
+**Settled ADR**: an ask-tier ADR is settled when all three hold:
 - its resolved path equals the resolved path of an `accepted_files` entry;
-- the file is unchanged since the commit that last touched `{item}/phases/decide.md`. That means `git diff --quiet <sha> HEAD -- <path>` exits 0 and the working-tree file equals its HEAD version.
+- the commit that last touched `{item}/phases/decide.md` exists (`<sha>`), and the file exists in it (`git cat-file -e <sha>:<rel>`);
+- `git diff --quiet <sha> -- <rel>` exits 0. That compares `<sha>` with the working tree, so committed and uncommitted edits both count as changes.
+
+With no such commit (decide record not committed), no ADR is settled. The calls run in the checkout being read. Inbox copies of other branches keep `docs/adr/` and `{workDir}/` on disk and mark every other file skip-worktree (`checkout_for_reading`), so the diff stays accurate there.
 
 **`ask_tier_open`** is the `ask_tier` entries that aren't settled, in `ask_tier` order. `reconcile()` extends it with cited ADRs by the same rule.
 
@@ -47,7 +50,7 @@ agents:
 ## Acceptance
 
 ### Functional
-- [ ] **Given** lead on and an ask-tier ADR in `accepted_files`, unchanged, **Then** `lead.ask_tier` contains it and `lead.ask_tier_open` is `[]`. With lead off (not opted in) `ask_tier_open` is `[]`.
+- [ ] **Given** lead on and an ask-tier ADR in `accepted_files`, unchanged, **Then** `lead.ask_tier` contains it and `lead.ask_tier_open` is `[]`. With the same decide record and lead not opted in, `ask_tier_open` is still a list (`[]`). With the decide record not committed, the ADR is in `ask_tier_open`.
 - [ ] **Given** that ADR edited and committed after the decide commit, **Then** it is in `ask_tier_open`. Edited and left uncommitted, it is also in `ask_tier_open`.
 - [ ] **Given** a spec that cites an ask-tier ADR not in `accepted_files`, **Then** the ADR is in both `ask_tier` and `ask_tier_open`.
 - [ ] **Given** an ADR accepted by path (`docs/adr/0009-x.md`) and cited by id (`ADR-0009`), unchanged, **Then** it is not in `ask_tier_open`.
