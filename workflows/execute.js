@@ -34,6 +34,7 @@
 //
 // args: {
 //   workItem: string,                          // e.g. 'search-filters' (the work-item folder name)
+//   mode?: 'wave',                             // unset = serial (default)
 //   settings?: {                               // from .claude/speclane.json, embedded by the skill's state script
 //     workDir: string,                         // default '.claude/work'
 //     contractFile: string,                    // absolute path of the execute SKILL.md (its "Worker contract" section)
@@ -42,6 +43,7 @@
 //     contextFiles: string[],                  // read first
 //     mcpTools: string[],                      // preferred MCP tools for fix/format/analyze/test
 //     graderModel?: string,                    // overrides converge's frontmatter pin (claude-opus-4-6) when set
+//     maxParallelLanes?: number,               // wave mode: lanes running at once (unset: the whole wave)
 //   },
 //   lanes: Array<{                             // any order; the script orders them
 //     lane: string,                            // 'A'
@@ -60,7 +62,7 @@
 // }
 //
 // returns: {
-//   lanes: Array<{                             // one per lane that ran, in run order
+//   lanes: Array<{                             // one per lane that ran, in run order (wave mode: input order)
 //     lane, finished: boolean,                 // every spec converged `pass`
 //     completed: string[],                     // specIds with commits (pre-existing or new)
 //     commits: { [specId]: string[] },         // all known shas, incl. fix-round commits
@@ -89,6 +91,16 @@
 // argument: its frontmatter pins claude-opus-4-6 (generator/verifier split).
 // If a run's journal ever shows converge on another model, pass
 // model: 'claude-opus-4-6' in that call and record the reason here.
+//
+// Wave mode (args.mode === 'wave', parallel-lanes): the skill plans waves of independent lanes, each in
+// its own git worktree (lane.workspace), and calls this workflow once per wave. The lanes then run
+// through parallel(), at most settings.maxParallelLanes at a time (chunked in input order), and results
+// come back in input order. A lane with a non-empty dependsOn is skipped ("wave lanes must be
+// independent"). No merging here: merges, checks and state stay in the skill. Without `mode`, the
+// serial scheduler below runs exactly as before.
+//
+// Identity checks (both modes): a WORKER result for another lane is treated like a dead worker; a
+// CONVERGE or FIX result for another spec is treated like a missing result for the dispatched spec.
 //
 // Resume: a killed run is safe to re-run from the skill. The skill's
 // reconcile marks committed specs; they're converged first here, and workers
@@ -359,8 +371,11 @@ async function convergeSpecs(l, ids, r, rounds) {
       ...(S.graderModel ? { model: S.graderModel } : {}),
       schema: CONVERGE,
     })
-    if (!g) {
-      block(r, s.specId, 'converge agent returned no result; re-run /speclane:execute to grade it again')
+    if (!g || g.specId !== s.specId) {
+      // A result for another spec (a confused agent, a positional resume cache) is no result for this one.
+      block(r, s.specId, g
+        ? `converge result names ${g.specId}, not ${s.specId}; re-run /speclane:execute to grade it again`
+        : 'converge agent returned no result; re-run /speclane:execute to grade it again')
       return false
     }
     const failed = g.criteria.filter((c) => c.status === 'fail')
@@ -414,8 +429,9 @@ async function convergeSpecs(l, ids, r, rounds) {
       ...sonnetOpt(l),
       schema: FIX,
     })
-    if (!fx || !fx.ok) {
-      block(r, resp.specId, `fix round ${rounds[resp.specId]} failed: ${fx?.failure || 'no result'}`)
+    if (!fx || fx.specId !== resp.specId || !fx.ok) {
+      const why = !fx ? 'no result' : fx.specId !== resp.specId ? `result names ${fx.specId}, not ${resp.specId}` : fx.failure || 'no result'
+      block(r, resp.specId, `fix round ${rounds[resp.specId]} failed: ${why}`)
       return false
     }
     r.commits[resp.specId] = [...(r.commits[resp.specId] || []), ...fx.commits]
@@ -460,9 +476,12 @@ async function runLane(l) {
       ...sonnetOpt(l),
       schema: WORKER,
     })
-    if (!w) {
+    if (!w || w.lane !== l.lane) {
+      // A result for another lane is treated like a dead worker: none of its claimed commits are recorded.
       r.failedAt = todo[0].specId
-      r.failure = 'worker returned no result (agent died); re-run /speclane:execute to reconcile and resume'
+      r.failure = w
+        ? `worker result names lane ${w.lane}, not lane ${l.lane} (lane mismatch); re-run /speclane:execute to reconcile and resume`
+        : 'worker returned no result (agent died); re-run /speclane:execute to reconcile and resume'
       log(`Lane ${l.lane} stopped at ${r.failedAt}: ${r.failure}`)
       return r
     }
@@ -485,6 +504,39 @@ async function runLane(l) {
   r.finished = !r.failedAt && r.blocked.length === 0 &&
     l.specs.every((s) => r.converge[s.specId]?.result === 'pass')
   return r
+}
+
+// --- Wave scheduler: independent lanes, parallel(), at most maxParallelLanes at a time, input order.
+if (args?.mode === 'wave') {
+  const skipped = []
+  const runnable = []
+  for (const l of lanes) {
+    if ((l.dependsOn || []).length) {
+      const reason = 'wave lanes must be independent'
+      skipped.push({ lane: l.lane, reason })
+      log(`Skip lane ${l.lane}: ${reason} (depends on ${l.dependsOn.join(', ')})`)
+    } else runnable.push(l)
+  }
+  const cap = Number.isInteger(S.maxParallelLanes) && S.maxParallelLanes >= 1 ? S.maxParallelLanes : Math.max(runnable.length, 1)
+  log(`Lanes for ${workItem}: ${runnable.map((l) => l.lane).join(', ') || '(none)'} (wave, at most ${cap} at a time)`)
+  const results = []
+  for (let i = 0; i < runnable.length; i += cap) {
+    const chunk = runnable.slice(i, i + cap)
+    const out = await parallel(chunk.map((l) => () => runLane(l)))
+    // parallel() preserves input order; a lane whose run threw comes back null.
+    out.forEach((res, k) => {
+      const l = chunk[k]
+      if (res) return results.push(res)
+      const failure = 'lane run failed with no result; re-run /speclane:execute to reconcile and resume'
+      log(`Lane ${l.lane} stopped: ${failure}`)
+      results.push({
+        lane: l.lane, finished: false, completed: [], failedAt: l.specs[0]?.specId ?? null, failure,
+        commits: Object.fromEntries(l.specs.filter((x) => x.commits.length).map((x) => [x.specId, [...x.commits]])),
+        deviations: [], converge: {}, untestable: [], blocked: [], notRun: [],
+      })
+    })
+  }
+  return { lanes: results, skipped }
 }
 
 // --- Serial scheduler.
