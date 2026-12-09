@@ -4,9 +4,9 @@ title: execute.js wave mode and identity checks
 priority: P0
 lane: B
 depends_on: [SPEC-005]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [1849dab5c3851fea5fbd821f3b77ef2832dd5791]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -57,3 +57,12 @@ The skill calls `execute-lanes` once per wave (plan Decision 2). A wave's lanes 
 - [ ] `python3 -m unittest tests/static_test.py` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-08, round 0 -->
+- [x] PASS: Wave mode with lanes A and B, maxParallelLanes 2, lane A delayed: harness records B starting before A ends, maxActive counts both (Test wave/1 (execute.test.mjs:320-330) passes. Code: wave scheduler at execute.js:510-539 uses parallel() for the chunk; harness.mjs:34-35 records start/end monotonic counters and tracks maxActive. With lane:A delayed 30ms, B.start < A.end holds.)
+- [x] PASS: Wave mode with 3 lanes, maxParallelLanes 2: no more than 2 workers active at once; results in input order (Test wave/2 (execute.test.mjs:332-340) passes. Chunking at execute.js:523 (i += cap) produces chunks [A,B] then [C]. parallel() (Promise.all) runs each chunk, so at most 2 active. Results pushed per chunk in input order.)
+- [x] PASS: WORKER reply {lane:'B'} to lane A: lane A not finished, failure names lane mismatch, none of B's commits recorded for A (Test identity/1 (execute.test.mjs:349-355) passes. Code at execute.js:479-487: w.lane !== l.lane triggers failedAt = todo[0].specId, failure includes 'lane mismatch', returns r before recording any commits from w.)
+- [x] PASS: Converge reply whose specId differs from dispatched spec: that spec is not graded pass (Test identity/2 (execute.test.mjs:357-362) passes. Code at execute.js:374-379: g.specId !== s.specId triggers block(), returns false. The spec is blocked, never graded pass.)
+- [x] PASS: No mode (serial): every existing scenario passes unchanged, log says (serial) (Test 'serial: no mode -> log still says (serial)' (execute.test.mjs:372-375) passes. All SPEC-004 serial tests (lines 47-105) pass. Serial scheduler at execute.js:564 logs '(serial)'. Wave scheduler only triggers when args.mode === 'wave' (line 510).)
+- [x] PASS: node tests/workflow/execute.test.mjs prints summary line ending 0 failed (Output: 'execute.test.mjs: 39 passed, 0 failed')
+- [x] PASS: node tests/workflow/finalize.test.mjs prints summary line ending 0 failed (Output: 'finalize.test.mjs: 9 passed, 0 failed')
+- [x] PASS: python3 -m unittest tests/static_test.py exits 0 (Output: 'Ran 10 tests in 0.039s / OK' with exit code 0)

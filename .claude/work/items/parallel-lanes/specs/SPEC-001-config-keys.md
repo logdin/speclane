@@ -4,9 +4,9 @@ title: Config keys maxParallelLanes, worktreeDir, commands.setup
 priority: P0
 lane: A
 depends_on: []
-status: approved
-commits: []
-converge: null
+status: done
+commits: [208864a4e609c7355c90f68ada596227a55c48f1]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -56,3 +56,11 @@ Parallel lanes are opt-in (plan Decision 1). This spec adds the three config key
 - [ ] `python3 -m unittest tests/static_test.py` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-08, round 0 -->
+- [x] PASS: Schema rejects maxParallelLanes of 0, 1.5, and true; accepts {maxParallelLanes:2, worktreeDir:"wt", commands:{setup:"pnpm install"}} with no errors (Verified by running check() directly: 0 -> 'below minimum 1', 1.5 -> 'expected integer', true -> 'expected integer', valid config -> []. Schema at schema/speclane.schema.json:222-227. Validator at tests/check_examples.py:22-25.)
+- [x] PASS: Without .claude/speclane.json, state script's input.settings has no maxParallelLanes/worktreeDir and keys are exactly workDir, contractFile, commands, derivedFiles, contextFiles, mcpTools, graderModel (skills/execute/SKILL.md:76 conditionally adds keys only when in cfg. Test test_no_new_keys_without_config (tests/scripts/test_scripts.py:371-379) asserts exact key list and absence of both keys in single-spec output. All 142 tests pass.)
+- [x] PASS: With maxParallelLanes:2 and worktreeDir:"wt" in config, both state and single-spec scripts carry those values in settings (skills/execute/SKILL.md:76 and :490 both use settings.update({k: cfg[k] for k in ('maxParallelLanes', 'worktreeDir') if k in cfg}). Test test_new_keys_passed_through_when_set (tests/scripts/test_scripts.py:381-388) asserts both outputs have (2, 'wt'). All 142 tests pass.)
+- [x] PASS: docs/config.md has sections for maxParallelLanes, worktreeDir, commands.setup; worktreeDir warns about test runners/linters not honouring .gitignore and --exclude-dir=.speclane; all three link to runbook.md#parallel-runs (docs/config.md:55-65 (maxParallelLanes), :59-65 (worktreeDir with warning at line 63), :51-53 (commands.setup). Each section contains 'runbook.md#parallel-runs'. worktreeDir section contains '--exclude-dir=.speclane', '.gitignore', and 'Test runners and linters'.)
+- [x] PASS: python3 -m unittest discover -s tests/scripts exits 0 (Ran 142 tests in 80.150s, OK, exit 0.)
+- [x] PASS: python3 tests/check_examples.py exits 0 (PASS for all 4 examples (docs-only, mobile-app, python-service, web-monorepo), exit 0.)
+- [x] PASS: python3 -m unittest tests/static_test.py exits 0 (Ran 10 tests in 0.043s, OK, exit 0.)

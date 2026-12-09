@@ -4,9 +4,9 @@ title: Lane helper heredoc and its tests
 priority: P0
 lane: A
 depends_on: [SPEC-001]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [12bc3d928e2152f4d370159d2ea98416260079bb]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -67,3 +67,13 @@ compare  <item>                 -> { ok, changed: [{ path, lane }] }     # lane 
 - [ ] `python3 -m unittest tests/static_test.py` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-08, round 0 -->
+- [x] PASS: create returns reused:true on second call, re-runs setup when marker removed, returns merged:true for already-merged branch (skills/execute/SKILL.md:719-739 (merged check, reused check, marker logic); tests/scripts/test_lanes.py:42-96 (test_create_then_reuse_and_exclude_once, test_setup_runs_once_and_reruns_without_marker, test_already_merged_branch_creates_nothing))
+- [x] PASS: merge returns conflict with no merge in progress afterwards; dirty-overlap returns without MERGE_HEAD ever existing (skills/execute/SKILL.md:747-755 (dirty-overlap check before merge, conflict abort with MERGE_HEAD guard); tests/scripts/test_lanes.py:126-150 (test_conflict_is_aborted, test_dirty_overlap_attempts_no_merge))
+- [x] PASS: merge returns wrong-branch when main tree is on a different branch; ff when lane is descendant of HEAD; merge with no Spec trailer otherwise (skills/execute/SKILL.md:743-758 (wrong-branch guard, ff vs merge result, merge message without Spec trailer); tests/scripts/test_lanes.py:107-124,152-160 (test_fast_forward, test_real_merge_has_no_spec_trailer, test_wrong_branch))
+- [x] PASS: remove refuses unmerged branch without --force (branch and worktree remain); --force removes both and lists affected spec in cleared (skills/execute/SKILL.md:678-697 (remove function: ahead check, force logic, cleared computation); tests/scripts/test_lanes.py:164-176 (test_remove_refuses_unmerged_then_force_clears))
+- [x] PASS: compare attributes a changed path listed in lane B's ## Files to lane B, and an unlisted path to lane null (skills/execute/SKILL.md:783-787 (owners dict built from specs' files with normpath, attribution picks single-owner lane or null); tests/scripts/test_lanes.py:202-214 (test_compare_attributes_changes_to_lanes))
+- [x] PASS: compare reports neither item README.md nor specs changes; item_state.state_script() still returns the state script starting with 'import json, os, re, subprocess, sys' (skills/execute/SKILL.md:706 (snapshot skips item_rel); tests/scripts/test_lanes.py:210-214 (README and spec edits excluded from compare output); tests/scripts/test_lanes.py:233-241 (test_state_script_is_still_the_first_pyeof_heredoc confirms state_script starts correctly and LANEEOF comes after PYEOF heredocs))
+- [x] PASS: python3 -m unittest discover -s tests/scripts -p test_lanes.py exits 0 and runs at least 8 tests (Ran 18 tests in 7.835s, OK, exit 0)
+- [x] PASS: python3 -m unittest discover -s tests/scripts exits 0 (Ran 142 tests in 77.755s, OK, exit 0)
+- [x] PASS: python3 -m unittest tests/static_test.py exits 0 (Ran 10 tests in 0.046s, OK, exit 0)

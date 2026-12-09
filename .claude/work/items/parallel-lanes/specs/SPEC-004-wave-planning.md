@@ -4,9 +4,9 @@ title: Rule 6 and wave planning in the state script
 priority: P0
 lane: A
 depends_on: [SPEC-003]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [9efeb8152a42af2fa2cebef00a34f76be3111c11]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -54,3 +54,11 @@ waves: [["A", "B"], ["C"]]   # only when maxParallelLanes >= 2; lanes from input
 - [ ] `python3 -m unittest tests/static_test.py` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-08, round 0 -->
+- [x] PASS: Two independent lanes sharing a ## Files path (including ./src/x.py vs src/x.py after normpath) are placed in different waves when maxParallelLanes: 2 (skills/execute/SKILL.md:251 uses os.path.normpath; line 257 checks lane_files[n] & used for intersection; test_shared_file_splits_waves_after_normpath covers both exact match and ./src/x.py vs src/x.py)
+- [x] PASS: Lane C depending on lane A is never in the same wave as A, and C's wave comes after A's (skills/execute/SKILL.md:258 requires all(d in placed for d in l['dependsOn'] if d in planned) — placed only contains lanes from earlier waves; test_dependent_lane_comes_in_a_later_wave confirms waves=[['A','B'],['C']] with maxParallelLanes:3)
+- [x] PASS: Three independent lanes with disjoint files and maxParallelLanes:2 produce waves [["A","B"],["C"]] in input order A, B, C (skills/execute/SKILL.md:253-261 greedy loop fills waves up to par; test_three_independent_lanes asserts waves==[['A','B'],['C']])
+- [x] PASS: With maxParallelLanes unset or 1, output has no waves key and order is unchanged (skills/execute/SKILL.md:247 guard: isinstance(par, int) and not isinstance(par, bool) and par >= 2 — skipped when None or 1; test_serial_config_has_no_waves_and_same_order confirms assertNotIn('waves', ...) for both cases and identical order)
+- [x] PASS: execute SKILL.md §4 tells the skill to print waves in --dry-run when present; init SKILL.md names rule 6 (lanes sharing a ## Files path never run in the same wave) (skills/execute/SKILL.md:306 (after §4 heading) mentions printing waves and --dry-run; skills/init/SKILL.md:126 has 'Rule 6 (advisory)' paragraph with 'share a `## Files` path never run in the same wave'; test_skill_text verifies both)
+- [x] PASS: python3 -m unittest discover -s tests/scripts exits 0 (Ran 142 tests in 81.883s — OK (exit 0))
+- [x] PASS: python3 -m unittest tests/static_test.py exits 0 (Ran 10 tests in 0.042s — OK (exit 0))

@@ -4,9 +4,9 @@ title: Docs, plugin description and CHANGELOG
 priority: P1
 lane: D
 depends_on: [SPEC-007]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [cb10247bf214f72e190b635cc08b3181c812fef7]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -46,3 +46,12 @@ Several user-facing texts say lanes always run one at a time: `README.md` (lines
 - [ ] `claude plugin validate .` exits 0 and prints `Validation passed` (warnings allowed)
 
 ### Converge Checklist
+<!-- converge 2026-12-08, round 0 -->
+- [x] PASS: README.md has no 'one lane at a time' or 'run lanes serially' and mentions maxParallelLanes in lanes paragraph and /speclane:execute row (git grep returns nothing; README.md:5 and README.md:18 both mention maxParallelLanes)
+- [x] PASS: No 'serial lanes' in .claude-plugin/; plugin.json description matches marketplace plugins[0].description; marketplace root description unchanged (git grep returns nothing; python3 comparison shows Match: True; marketplace root description is 'The speclane plugin, served from its own repository.' unchanged from parent commit)
+- [x] PASS: Both plugin.json and marketplace.json still have version 0.2.0 (.claude-plugin/plugin.json:2 version 0.2.0; .claude-plugin/marketplace.json:14 version 0.2.0)
+- [x] PASS: Runbook has heading '## Parallel runs' and names maxParallelLanes, .speclane/worktrees, stop results (conflict, dirty-overlap, wrong-branch, check-failed), questions.md entry, lane prune --force, git revert -m 1, and says not to edit main tree (docs/runbook.md:63 (heading), :65 (maxParallelLanes), :67 (.speclane/worktrees), :79-84 (stop results table), :75 (questions.md entry), :91 (lane prune --force), :82,:92 (git revert -m 1), :71 (Don't edit the main tree))
+- [x] PASS: Rollback text says set maxParallelLanes to 1 only once no lane branch holds unmerged work, and pre-flight names merge-or-prune commands otherwise (docs/runbook.md:93 'set maxParallelLanes to 1 (or remove it) only once no lane branch holds unmerged work ... Otherwise pre-flight refuses ... and names the merge-or-prune commands')
+- [x] PASS: CHANGELOG: ## Unreleased is first ## heading, directly above ## 0.2.0 (2026-12-08), mentions maxParallelLanes, default (1) keeps today's behaviour, and notes older pinned schema URLs reject new keys (additionalProperties: false) (CHANGELOG.md:3 (## Unreleased first heading), :7 (## 0.2.0 next heading, no intervening ##), :5 mentions maxParallelLanes, 'The default (1) keeps today’s behaviour', 'a config pinned to an older schema URL rejects them (additionalProperties: false)')
+- [x] PASS: bash tests/run.sh prints ALL PASS (tests/run.sh output ends with 'ALL PASS')
+- [x] PASS: claude plugin validate . exits 0 and prints Validation passed (Output includes 'Validation passed with warnings' (warnings allowed per criterion))

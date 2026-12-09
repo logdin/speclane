@@ -4,9 +4,9 @@ title: Skill wave loop, merge gating and stop questions
 priority: P0
 lane: C
 depends_on: [SPEC-004, SPEC-006]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [e9e5a2a857a457c589909c3d39deee391223fd8a]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -58,3 +58,13 @@ This spec connects the pieces: the state script's `waves` (SPEC-004), the lane h
 - [ ] `bash tests/run.sh` prints `ALL PASS`
 
 ### Converge Checklist
+<!-- converge 2026-12-08, round 0 -->
+- [x] PASS: Given --merged A --stopped B:conflict, A's specs are done, B's stay committed with blocked_reason conflict, B's specs in unmerged (skills/execute/SKILL.md:626-649 (§8 script: merged set gates done; stopped lane's specs get blocked_reason; unmerged list populated). Confirmed by test_merged_done_stopped_committed_with_reason in tests/scripts/test_scripts.py:752-761.)
+- [x] PASS: questions.md gains exactly one new line matching the pattern, numbered one above highest Q; re-running adds no second line (skills/execute/SKILL.md:650-657 (dedup check for existing open entry, max Q + 1 numbering, single line append). Confirmed by test_question_line_numbered_once_and_not_duplicated in tests/scripts/test_scripts.py:777-792 (Q6 after Q3 and Q5, idempotent).)
+- [x] PASS: Given --stopped 'B:conflict x', the inserted entry is still one line (skills/execute/SKILL.md:582-583 (one_line function: every line terminator becomes a space). Confirmed by test_line_terminators_become_spaces in tests/scripts/test_scripts.py:802-811.)
+- [x] PASS: item_state.py reports waiting-on-human with the Q id after a stop (Confirmed by test_item_state_waits_on_the_question in tests/scripts/test_scripts.py:821-828 (runs scripts/item_state.py, checks state=waiting-on-human and Q id in why).)
+- [x] PASS: Without --merged and --stopped, every existing ConvergeScript case passes unchanged (test_serial_output_has_no_wave_keys (test_scripts.py:720-722) verifies no wave keys in serial mode. All 151 script tests pass (exit 0), including the original ConvergeScript.test_results and test_idempotent.)
+- [x] PASS: §4 says a stop keeps worktree/branch, no later wave; check only after real merge (not ff); failed check prints git revert without running it; §7 lists kept workspaces with recovery; skill never passes resumeFromRunId (skills/execute/SKILL.md wave loop section: 'keeps the lane's worktree and branch' (line ~342), 'no later wave' (line ~342), 'only after a real merge commit, never after a fast-forward' (line ~337), 'git revert -m 1 <merge sha>' + 'do not run it' (line ~337), 'never pass resumeFromRunId' (line ~321) with no other occurrence. §7 has 'Kept workspaces' and 'remove {X} --force'. Confirmed by test_execute_wave_loop in tests/static_test.py:88-112.)
+- [x] PASS: python3 -m unittest discover -s tests/scripts exits 0 (Ran 151 tests in ~86s, OK, exit 0.)
+- [x] PASS: python3 -m unittest tests/static_test.py exits 0 (Ran 11 tests in 0.046s, OK, exit 0.)
+- [x] PASS: bash tests/run.sh prints ALL PASS (Output ends with 'ALL PASS', exit 0. All four sections passed: static (11 OK), workflow harness (39+9), embedded scripts (151 OK), examples (4 PASS).)

@@ -53,14 +53,14 @@ Lets `/speclane:execute` run independent lanes at the same time, each in its own
 
 | ID | Title | Lane | Depends on | Status |
 |----|-------|------|------------|--------|
-| [SPEC-001](specs/SPEC-001-config-keys.md) | Config keys maxParallelLanes, worktreeDir, commands.setup | A | — | draft |
-| [SPEC-002](specs/SPEC-002-lane-helper.md) | Lane helper heredoc and its tests | A | SPEC-001 | draft |
-| [SPEC-003](specs/SPEC-003-reconcile-lane-branches.md) | Reconcile across lane branches, refusals, inbox exclusion | A | SPEC-002 | draft |
-| [SPEC-004](specs/SPEC-004-wave-planning.md) | Rule 6 and wave planning in the state script | A | SPEC-003 | draft |
-| [SPEC-005](specs/SPEC-005-workspace-prompts.md) | Workspace-aware prompts and §5 worktree rules | B | — | draft |
-| [SPEC-006](specs/SPEC-006-workflow-wave-mode.md) | execute.js wave mode and identity checks | B | SPEC-005 | draft |
-| [SPEC-007](specs/SPEC-007-skill-wave-loop.md) | Skill wave loop, merge gating and stop questions | C | SPEC-004, SPEC-006 | draft |
-| [SPEC-008](specs/SPEC-008-docs.md) | Docs, plugin description and CHANGELOG | D | SPEC-007 | draft |
+| [SPEC-001](specs/SPEC-001-config-keys.md) | Config keys maxParallelLanes, worktreeDir, commands.setup | A | — | done |
+| [SPEC-002](specs/SPEC-002-lane-helper.md) | Lane helper heredoc and its tests | A | SPEC-001 | done |
+| [SPEC-003](specs/SPEC-003-reconcile-lane-branches.md) | Reconcile across lane branches, refusals, inbox exclusion | A | SPEC-002 | done |
+| [SPEC-004](specs/SPEC-004-wave-planning.md) | Rule 6 and wave planning in the state script | A | SPEC-003 | done |
+| [SPEC-005](specs/SPEC-005-workspace-prompts.md) | Workspace-aware prompts and §5 worktree rules | B | — | done |
+| [SPEC-006](specs/SPEC-006-workflow-wave-mode.md) | execute.js wave mode and identity checks | B | SPEC-005 | done |
+| [SPEC-007](specs/SPEC-007-skill-wave-loop.md) | Skill wave loop, merge gating and stop questions | C | SPEC-004, SPEC-006 | done |
+| [SPEC-008](specs/SPEC-008-docs.md) | Docs, plugin description and CHANGELOG | D | SPEC-007 | done |
 | [SPEC-009](specs/SPEC-009-lane-events.md) | Emit lane events to the outbox (ADR-0005) | E | SPEC-007 | draft |
 
 ---

@@ -4,9 +4,9 @@ title: Reconcile across lane branches, refusals, inbox exclusion
 priority: P0
 lane: A
 depends_on: [SPEC-002]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [ed8ee0f740b6e57435d6acfee65ccdda39557918]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -65,3 +65,12 @@ unreachable: { "SPEC-NNN": ["<sha>", ...] }    # recorded shas no ref contains
 - [ ] `python3 -m unittest tests/static_test.py` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-08, round 0 -->
+- [x] PASS: Spec on lane branch only: unmerged reports it, status committed; serial config exits 1 naming lane prune (skills/execute/SKILL.md:145-184 — lane_refs + unmerged computation (lines 145-152), reconcile moves approved->committed when add is non-empty (lines 158-164), serial config exits 1 with lane prune message (lines 178-184). Tests test_commit_only_on_lane_branch_is_unmerged_and_committed and test_unmerged_lane_with_serial_config_is_a_preflight_error confirm.)
+- [x] PASS: MERGE_HEAD present -> errors[] and exit 1 (skills/execute/SKILL.md:130-134 — checks MERGE_HEAD, CHERRY_PICK_HEAD, REVERT_HEAD, rebase-merge, rebase-apply; appends to errors and exits 1. Test test_merge_in_progress_is_a_preflight_error confirms.)
+- [x] PASS: Unreachable sha listed in unreachable; --write clears it, status back to approved, changes says so (skills/execute/SKILL.md:167-177 — unreachable detection (gone list), out['unreachable'] set (line 173), commits cleared (line 174), status set to approved unless draft/blocked (line 175), changes appended (line 177). Lines 264-269 write on --write. Test test_unreachable_sha_is_cleared_and_spec_goes_back_to_approved confirms both dry and write modes.)
+- [x] PASS: Lane branch speclane/fx/B in inbox: item fx appears once, copies name no speclane/ branch, elsewhere null (scripts/item_state.py:410-412 — refs loop skips refs/heads/speclane/ so lane branches (with or without worktrees) are never scanned as copies. Test test_lane_branches_are_never_copies confirms: copies list only the base branch; elsewhere is None.)
+- [x] PASS: item_state.py --inbox from lane worktree refuses; single-spec refuses unmerged lane (scripts/item_state.py:402-404 — scan() raises Error('run this from the session worktree, not a lane worktree') when current branch starts with 'speclane/'. skills/execute/SKILL.md:508-511 — single-spec checks for unmerged trailer commits on lane branch. Tests test_refuses_inside_a_lane_worktree and test_single_spec_refuses_unmerged_lane confirm both.)
+- [x] PASS: approved_by: lead survives --write when status changes (skills/execute/SKILL.md:266-268 — write uses re.sub on status: and commits: lines only, so approved_by: is untouched. Test test_approved_by_survives_write confirms: after write that changes status to committed, approved_by remains 'lead'.)
+- [x] PASS: python3 -m unittest discover -s tests/scripts exits 0 (Ran 142 tests in 78.854s — OK)
+- [x] PASS: python3 -m unittest tests/static_test.py exits 0 (Ran 10 tests in 0.042s — OK)
