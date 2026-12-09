@@ -4,7 +4,7 @@ title: Workspace-aware prompts and §5 worktree rules
 priority: P0
 lane: B
 depends_on: []
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

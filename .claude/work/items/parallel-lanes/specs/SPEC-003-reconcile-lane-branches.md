@@ -4,7 +4,7 @@ title: Reconcile across lane branches, refusals, inbox exclusion
 priority: P0
 lane: A
 depends_on: [SPEC-002]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

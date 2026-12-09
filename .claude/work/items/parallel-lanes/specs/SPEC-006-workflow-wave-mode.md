@@ -4,7 +4,7 @@ title: execute.js wave mode and identity checks
 priority: P0
 lane: B
 depends_on: [SPEC-005]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

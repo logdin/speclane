@@ -4,7 +4,7 @@ title: Rule 6 and wave planning in the state script
 priority: P0
 lane: A
 depends_on: [SPEC-003]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

@@ -4,7 +4,7 @@ title: Skill wave loop, merge gating and stop questions
 priority: P0
 lane: C
 depends_on: [SPEC-004, SPEC-006]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

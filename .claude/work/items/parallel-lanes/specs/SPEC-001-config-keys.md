@@ -4,7 +4,7 @@ title: Config keys maxParallelLanes, worktreeDir, commands.setup
 priority: P0
 lane: A
 depends_on: []
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0
