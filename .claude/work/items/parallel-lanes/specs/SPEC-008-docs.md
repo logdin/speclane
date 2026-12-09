@@ -43,6 +43,6 @@ Several user-facing texts say lanes always run one at a time: `README.md` (lines
 - [ ] `bash tests/run.sh` prints `ALL PASS`
 
 ### Quality
-- [ ] `python3 -c "import json; json.load(open('.claude-plugin/plugin.json')); json.load(open('.claude-plugin/marketplace.json'))"` exits 0
+- [ ] `claude plugin validate .` exits 0 and prints `Validation passed` (warnings allowed)
 
 ### Converge Checklist
