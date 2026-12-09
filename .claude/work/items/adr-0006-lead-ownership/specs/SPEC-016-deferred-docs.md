@@ -4,9 +4,9 @@ title: Deferred status docs and skill text
 priority: P1
 lane: D
 depends_on: [SPEC-015]
-status: skipped
-commits: []
-converge: null
+status: done
+commits: [4e00ba5eec25e77dc0a0a9308612758dc6188017]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -46,3 +46,11 @@ The last spec documents `deferred` and fences it off from the lead: init's lead 
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: spec-template.md status comment lists deferred as yours, via item_records.py defer (skills/init/spec-template.md:7 — `deferred (yours: item_records.py defer --by human; undefer → draft)`)
+- [x] PASS: docs/runbook.md lists deferred in State statuses and has a Deferring a spec section covering defer/undefer with --by human, eligible specs, execute warning, undefer refusal, execute/item_state/finalize behavior, migration, rollback (docs/runbook.md:68 (Statuses line), docs/runbook.md:77-95 (### Deferring a spec section with all required keys verified by static test at tests/static_test.py:234-238))
+- [x] PASS: Static tests: skills/next/SKILL.md and lead-mode section of skills/init/SKILL.md each contain exact sentence about never running defer or undefer (skills/next/SKILL.md:110 and skills/init/SKILL.md:65 contain the exact sentence; tests/static_test.py:218-225 (test_deferred_docs) verifies both and passes)
+- [x] PASS: /speclane:next §4 report text names deferred specs (skills/next/SKILL.md:133 (Deferred template line) and :136 (instruction to name every deferred spec))
+- [x] PASS: CHANGELOG.md ## Unreleased lists the deferred status, defer and undefer (CHANGELOG.md:22 (`deferred` status), :23 (`defer` and `undefer` commands); static test at tests/static_test.py:241-243 verifies all three)
+- [x] PASS: tests/run.sh exits 0 (Background task completed with exit code 0; 17 static, 50 workflow harness, 236 embedded script tests all passed)
+- [x] PASS: claude plugin validate . exits 0 (Output: 'Validation passed with warnings' (only author and icon warnings, no errors))

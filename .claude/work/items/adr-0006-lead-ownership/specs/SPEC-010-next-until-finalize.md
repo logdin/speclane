@@ -4,9 +4,9 @@ title: Next until finalize
 priority: P1
 lane: B
 depends_on: [SPEC-009]
-status: skipped
-commits: []
-converge: null
+status: done
+commits: [e29509192cd6ef7cf3ce5b054fa6baf3a9cdc6aa]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -49,3 +49,9 @@ ADR-0006 decision 7 (marked Proposed in the accepted ADR) lets the lead loop an 
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: board_answers reports answered Q with source: board, [] without, open questions never count (scripts/item_state.py:665-680 (board_answers function); tests/scripts/test_item_state.py:163-181 (BoardAnswers.test_board_answers); reconcile includes board_answers at item_state.py:721)
+- [x] PASS: Static tests: skill documents --until finalize, refused unless lead-check passes and for other values; stop checks between §3b and §3c on every pass including first; five stops in order (tests/static_test.py:218-243 (test_next_until_finalize); skills/next/SKILL.md:110-122 (§3e section))
+- [x] PASS: Static test: argument-hint includes --until finalize; section says loop never pushes, opens a PR, merges or rewrites history (tests/static_test.py:221 (argument-hint check), :243 (never pushes check); skills/next/SKILL.md:4 (argument-hint), :122 (never pushes statement))
+- [x] PASS: tests/run.sh exits 0 (16 static, 50 workflow, 212 embedded script tests passed; 4 example validations passed)
+- [x] PASS: claude plugin validate . exits 0 (Validation passed with warnings (missing author and icon only))

@@ -14,3 +14,10 @@
 | Spec | What | Why | Paths |
 |------|------|-----|-------|
 | SPEC-001 | The `git diff --quiet main -- flows.json` criterion depended on the local `main` ref. The ref was stale (0.1.3), so converge graded it untestable and lanes B–D were skipped. The lead fast-forwarded the main checkout to origin/main `cf35115`, and the criterion now exits 0. Converge re-grades it on the next run. | A criterion that names a local branch depends on the environment. Future specs should compare against `origin/main`, or against the merge base recorded when the lane starts. | flows.json |
+
+## 2026-12-09 · lane D
+
+| Spec | What | Why | Paths |
+|------|------|-----|-------|
+| SPEC-014 | undefer also refuses a legacy (untyped) item once its finalize pass is shown by reports/validation-*.md (the legacy-finalize-report type rule), not only when a phases/finalize.md pass record exists. defer's trailer search also reads HEAD, as well as --branches --remotes. | Legacy items never get a finalize record, so checking only the record would never refuse undefer after finalize passed for them. Reading HEAD covers a detached HEAD and does not change the result in any other case. | scripts/item_records.py |
+| SPEC-012 | A spec counts as held by deferred SPEC-X only through deps and earlier lane-mates. heldBy is keyed only by blocked or deferred holders (a draft holder gets no key), and the key is left out when it would be empty. The §7 summary gains a 'Held behind a blocked, draft or deferred spec' line, because §7 had no held line before. | This is how I read the interface text 'keyed by the deferred or blocked spec' and '§7 says held behind a blocked, draft or deferred spec'. | skills/execute/SKILL.md |

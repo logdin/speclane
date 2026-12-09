@@ -51,22 +51,22 @@ Builds ADR-0006: on a project that sets `flows.<type>.lead: true`, a `decide` re
 
 | ID | Title | Lane | Depends on | Status |
 |----|-------|------|------------|--------|
-| [SPEC-001](specs/SPEC-001-config-lead-setting.md) | Config flows lead setting | A | — | committed |
+| [SPEC-001](specs/SPEC-001-config-lead-setting.md) | Config flows lead setting | A | — | done |
 | [SPEC-002](specs/SPEC-002-decide-acceptance-keys.md) | Decide acceptance keys | A | SPEC-001 | done |
 | [SPEC-003](specs/SPEC-003-lead-status-spec-phase.md) | Lead status and spec phase | A | SPEC-002 | done |
 | [SPEC-004](specs/SPEC-004-lead-approvable-specs.md) | Lead approvable specs | A | SPEC-003 | done |
 | [SPEC-005](specs/SPEC-005-lead-check-approve-lead.md) | Lead-check and approve --lead commands | A | SPEC-004 | done |
 | [SPEC-006](specs/SPEC-006-handoff-record.md) | Hand-off record command | A | SPEC-005 | done |
 | [SPEC-007](specs/SPEC-007-decisions-log.md) | Decisions log commands | A | SPEC-006 | done |
-| [SPEC-008](specs/SPEC-008-init-lead-mode.md) | Init lead mode | B | SPEC-007 | skipped |
-| [SPEC-009](specs/SPEC-009-next-lead-path.md) | Next lead path | B | SPEC-008 | skipped |
-| [SPEC-010](specs/SPEC-010-next-until-finalize.md) | Next until finalize | B | SPEC-009 | skipped |
-| [SPEC-011](specs/SPEC-011-lead-mode-docs.md) | Lead mode docs | C | SPEC-010 | skipped |
-| [SPEC-012](specs/SPEC-012-deferred-execute-state.md) | Deferred status in execute's state script | D | SPEC-011 | skipped |
-| [SPEC-013](specs/SPEC-013-deferred-item-state-views.md) | Deferred status in item state and views | D | SPEC-012 | skipped |
-| [SPEC-014](specs/SPEC-014-defer-undefer.md) | Defer and undefer commands | D | SPEC-013 | skipped |
-| [SPEC-015](specs/SPEC-015-finalize-accepts-deferred.md) | Finalize gate accepts deferred | D | SPEC-014 | skipped |
-| [SPEC-016](specs/SPEC-016-deferred-docs.md) | Deferred status docs and skill text | D | SPEC-015 | skipped |
+| [SPEC-008](specs/SPEC-008-init-lead-mode.md) | Init lead mode | B | SPEC-007 | done |
+| [SPEC-009](specs/SPEC-009-next-lead-path.md) | Next lead path | B | SPEC-008 | done |
+| [SPEC-010](specs/SPEC-010-next-until-finalize.md) | Next until finalize | B | SPEC-009 | done |
+| [SPEC-011](specs/SPEC-011-lead-mode-docs.md) | Lead mode docs | C | SPEC-010 | done |
+| [SPEC-012](specs/SPEC-012-deferred-execute-state.md) | Deferred status in execute's state script | D | SPEC-011 | done |
+| [SPEC-013](specs/SPEC-013-deferred-item-state-views.md) | Deferred status in item state and views | D | SPEC-012 | done |
+| [SPEC-014](specs/SPEC-014-defer-undefer.md) | Defer and undefer commands | D | SPEC-013 | done |
+| [SPEC-015](specs/SPEC-015-finalize-accepts-deferred.md) | Finalize gate accepts deferred | D | SPEC-014 | done |
+| [SPEC-016](specs/SPEC-016-deferred-docs.md) | Deferred status docs and skill text | D | SPEC-015 | done |
 
 ---
 

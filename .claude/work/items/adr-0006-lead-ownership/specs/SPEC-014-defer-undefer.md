@@ -4,9 +4,9 @@ title: Defer and undefer commands
 priority: P0
 lane: D
 depends_on: [SPEC-013]
-status: skipped
-commits: []
-converge: null
+status: done
+commits: [b4ce168cb0e772831aeb5722c6d4688a5ca17b02]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -55,3 +55,11 @@ item_records.py undefer <item> <SPEC-NNN> --by human
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: defer on a draft and on an approved spec with approved_by: lead sets status: deferred, adds deferred_reason, removes approved_by, keeps every other frontmatter line byte for byte, updates README row, and commits only those two files (scripts/item_records.py:644-678 (defer function); tests/scripts/test_item_records.py:937-972 (test_defer_draft_and_lead_approved_then_undefer) covers both draft and approved+approved_by:lead cases; check_deferred helper at lines 922-935 verifies byte-for-byte preservation, README row, and committed files)
+- [x] PASS: undefer sets status: draft, removes deferred_reason, updates README row, and commits (scripts/item_records.py:681-703 (undefer function); tests/scripts/test_item_records.py:955-959 verifies status restored to draft, README row updated, correct commit subject, and clean working tree)
+- [x] PASS: Each defer refusal exits 1, names its reason, and changes no file (scripts/item_records.py:647-666 covers all refusal paths (empty reason, wrong --by, non-deferrable status, trailer commit, lane branch, elsewhere, specShape, unknown id); tests/scripts/test_item_records.py:980-1021 (test_defer_refusals, test_defer_refuses_spec_shape_types_and_elsewhere) verify exit 1, error message, and snap unchanged via the refused() helper)
+- [x] PASS: undefer refuses a non-deferred spec and refuses after a finalize pass record; a reason containing newlines/U+2028 is stored on one line (scripts/item_records.py:686-691 (non-deferred and finalize pass checks, including legacy type rules per deviation); scripts/item_records.py:646 (reason sanitized); tests/scripts/test_item_records.py:1023-1029 (test_undefer_refusals) and 974-978 (test_reason_is_one_line))
+- [x] PASS: After defer, approve --lead refuses the spec; execute's state script pre-flight accepts the deferred spec (scripts/item_records.py:412 (approve_lead refuses non-draft); tests/scripts/test_item_records.py:650-651 (explicitly tests deferred status refused by approve --lead) and 947-953 (test_defer_draft_and_lead_approved_then_undefer verifies state script accepts deferred and approve --lead refuses it))
+- [x] PASS: tests/run.sh exits 0 (Ran 236 tests in 152.674s, OK (exit 0))
+- [x] PASS: claude plugin validate . exits 0 (Validation passed with warnings (only cosmetic icon warning, exit 0))

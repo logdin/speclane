@@ -4,9 +4,9 @@ title: Deferred status in item state and views
 priority: P0
 lane: D
 depends_on: [SPEC-012]
-status: skipped
-commits: []
-converge: null
+status: done
+commits: [0972ca9d76b266add056b015a7151da21f434238]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -54,3 +54,13 @@ agents:
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: all-approved passes with approved plus deferred specs; all-done passes with done plus deferred specs and at least one done, and fails with all deferred (scripts/item_state.py:57-61 (CHECKS lambdas); tests/scripts/test_item_state.py:738-749 (Deferred.test_checks))
+- [x] PASS: git diff --quiet main -- flows.json exits 0 (Ran `git diff --quiet main -- flows.json` in the worktree, exit code 0)
+- [x] PASS: All specs deferred gives waiting-on-human with 'every spec is deferred' in why (scripts/item_state.py:823 (deferred_hold returns the message); tests/scripts/test_item_state.py:757-763 (test_every_spec_deferred_waits_on_you))
+- [x] PASS: A spec held only behind a deferred one, with no other spec runnable, gives waiting-on-human naming the deferred spec, its reason, and both ways out (scripts/item_state.py:825-838 (deferred_hold builds the message); tests/scripts/test_item_state.py:765-772 (test_held_only_behind_deferred_waits_on_you verifies the full message text))
+- [x] PASS: Given one spec held behind a deferred spec and another approved spec that can run, execute is active not waiting-on-human (scripts/item_state.py:831 (any(k not in behind for k in unfinished) returns None); tests/scripts/test_item_state.py:774-779 (test_another_runnable_spec_keeps_execute_active))
+- [x] PASS: An item whose unfinished specs are all deferred reports phase: finalize, state: active, and --inbox lists it as ready to run (scripts/item_state.py:60-61 (all-done passes for done+deferred with at least one done); tests/scripts/test_item_state.py:781-788 (test_only_deferred_left_goes_to_finalize_and_inbox))
+- [x] PASS: item_status.py renders a deferred spec with its own class and shows deferred_reason; existing test cases pass unchanged (scripts/item_status.py:35 (SPEC_CLASS includes deferred), :153-154 (spec_note), :190 (CSS .spec.deferred); tests/scripts/test_item_status.py:158-166 (test_deferred_spec_has_its_class_and_reason); all 236 tests pass)
+- [x] PASS: tests/run.sh exits 0 (tests/run.sh output: 236 tests OK, exit code 0)
+- [x] PASS: claude plugin validate . exits 0 (claude plugin validate . output: Validation passed with warnings, exit code 0)

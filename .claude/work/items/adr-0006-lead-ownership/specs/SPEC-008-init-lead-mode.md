@@ -4,9 +4,9 @@ title: Init lead mode
 priority: P0
 lane: B
 depends_on: [SPEC-007]
-status: skipped
-commits: []
-converge: null
+status: done
+commits: [c2ab802dbfb5781d613ed9cf9f18612ea70d26cc]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -53,3 +53,11 @@ The section must state, in this order where noted:
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: A static test asserts init's frontmatter still has `disable-model-invocation: true` and `user-invocable: true`. (tests/static_test.py:162-164 (test_init_lead_mode asserts both); skills/init/SKILL.md:5-6 has both keys)
+- [x] PASS: A static test asserts that in the lead-mode section `item_records.py lead-check` appears before any mention of `Write` or `Edit`. (tests/static_test.py:167-169 (assertLess + assertNotRegex); skills/init/SKILL.md:59 has lead-check before any Write/Edit at line 61+)
+- [x] PASS: Static tests grep the section for: accepted plan as source; handoff-record; **Checked**; three rounds; prohibition on writing reports/handoff-check.md with Write/Edit; --tier ask for a change to an approved spec; approve --lead gated on leadable; stopping at drafts otherwise; and that none of feature, refactor, bug, chore, spike appears in it. (tests/static_test.py:170-179 asserts all items; skills/init/SKILL.md:55-65 lead-mode section contains each)
+- [x] PASS: A static test asserts the exact sentence 'Never write `accepted_by`, `approved_by`, or any file under `phases/` yourself.' is in the section. (tests/static_test.py:180; skills/init/SKILL.md:65)
+- [x] PASS: skills/init/spec-template.md's status: comment contains approved_by: lead and no key = you. (skills/init/spec-template.md:7 contains both; tests/static_test.py:181-183 verifies)
+- [x] PASS: tests/run.sh exits 0 (Background task completed with exit code 0; ALL PASS (16 static, 41+9 workflow, 212 embedded scripts, 4 examples))
+- [x] PASS: claude plugin validate . exits 0 (Validation passed with warnings (author and icon only); exit 0)

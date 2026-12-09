@@ -4,9 +4,9 @@ title: Next lead path
 priority: P0
 lane: B
 depends_on: [SPEC-008]
-status: skipped
-commits: []
-converge: null
+status: done
+commits: [f69bc43f65fa9f635702563aa391ac47f9f6a4a4]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -52,3 +52,11 @@ agents:
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: allowed-tools includes Write, Edit and Agent (skills/next/SKILL.md:12-14 — Write, Edit, Agent all present in allowed-tools frontmatter)
+- [x] PASS: Both write rules carry the exception naming draft spec files under specs/, the Specifications and lanes tables, context/PLAN.md, and excluding reports/handoff-check.md and README frontmatter (skills/next/SKILL.md:22 and :108 — both rules contain identical exception text with all required items)
+- [x] PASS: In the spec/actor:lead row, lead-check appears before skills/init/SKILL.md, and the row maps CLAUDE_SKILL_DIR and ARGUMENTS as specified (skills/next/SKILL.md:98 — lead-check precedes skills/init/SKILL.md; row includes CLAUDE_SKILL_DIR = CLAUDE_PLUGIN_ROOT/skills/init and ARGUMENTS = {item} --lead)
+- [x] PASS: approve/actor:lead row names approve --lead; update note names handoff-record; text forbids accepted_by and names decision, --tier ask and decisions (skills/next/SKILL.md:99 (approve --lead, refusals), :102 (handoff-record), :104 (accepted_by forbidden, decision, --tier ask, decisions))
+- [x] PASS: The not-built-yet row still names decide and review (skills/next/SKILL.md:100 — 'decide and review in phase 6')
+- [x] PASS: tests/run.sh exits 0 (tests/run.sh output: static 16 tests OK, workflow harness 50 passed, embedded scripts 212 tests OK, examples ALL PASS)
+- [x] PASS: claude plugin validate . exits 0 (claude plugin validate . output: 'Validation passed with warnings' (only icon warning, non-blocking))
