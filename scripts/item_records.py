@@ -28,6 +28,10 @@ Usage (from the repo root, or any directory inside it):
       the lead's approval: each named draft becomes `status: approved` plus an approved_by line naming the
       lead, all or nothing, in one commit. Refused unless lead mode is on, approve is leadable for the type,
       the item is at approve (active), and every named spec is an approvable draft. You approve by hand.
+  python3 -I scripts/item_records.py handoff-record <item-dir> --json FILE
+      lead mode's writer of reports/handoff-check.md: init's step 5 report from the handoff-check agent's
+      JSON in FILE, plus `**Round**` and a `**Checked**` hash (git hash-object --no-filters) of every
+      draft, committed with the drafts. Unparsable JSON goes under `## Unparsed output`.
 Flags may come before or after the item. Prints JSON. Exit 0 on success (including "nothing to do"), 1 on an error.
 """
 import datetime
@@ -423,8 +427,9 @@ def approve_lead(root, item_abs, ids):
     return dict(approved=list(ids), by='lead', commit=sha)
 
 
-COMMANDS = ('write', 'human', 'redo', 'finalize', 'lead-check', 'approve')
-VALUE_FLAGS = {'write': ('--by', '--why'), 'finalize': ('--verdict', '--report', '--with', '--why', '--advisory')}
+COMMANDS = ('write', 'human', 'redo', 'finalize', 'lead-check', 'approve', 'handoff-record')
+VALUE_FLAGS = {'write': ('--by', '--why'), 'finalize': ('--verdict', '--report', '--with', '--why', '--advisory'),
+               'handoff-record': ('--json',)}
 BOOL_FLAGS = {'write': ('--fail',), 'finalize': ('--check',), 'approve': ('--lead',)}
 
 
@@ -448,6 +453,81 @@ def parse(cmd, args):
         else:
             pos.append(a)
     return pos, flags, with_
+
+
+def cell(v):
+    """One table cell: one line, no column breaks."""
+    return re.sub(r'[\r\n\x85\u2028\u2029]+', ' ', str(v if v is not None else '')).replace('|', '\\|').strip()
+
+
+def parse_handoff_json(text):
+    """The agent's {summary, findings[], clean[]}: the whole file, else its last fenced json block. None if neither."""
+    cands = [text] + list(reversed(re.findall(r'```json[ \t]*\n(.*?)\n```', text or '', re.S)))
+    for c in cands:
+        try:
+            data = json.loads(c)
+        except (ValueError, TypeError):
+            continue
+        if (isinstance(data, dict) and isinstance(data.get('findings', []), list) and isinstance(data.get('clean', []), list)
+                and all(isinstance(f, dict) for f in data.get('findings', []))):
+            return data
+    return None
+
+
+def handoff_round(root, item_abs):
+    """handoff-record commits since the item's last approve --lead commit (or since the first), plus one."""
+    slug = os.path.basename(item_abs)
+    subjects = git(root, 'log', '--format=%s', '--', os.path.relpath(item_abs, root)).splitlines()
+    n = 0
+    for s in subjects:
+        if s.startswith(f'chore(items): {slug} approve (lead) '):
+            break
+        if re.match(rf'^chore\(items\): {re.escape(slug)} handoff-check round \d+$', s):
+            n += 1
+    return n + 1
+
+
+def handoff_record(root, item_abs, json_file):
+    """Write and commit reports/handoff-check.md with every draft (plan Decision 9)."""
+    slug = os.path.basename(item_abs)
+    cfg = st.load_config(root)
+    _, lead = lead_of(root, item_abs, cfg)
+    if not lead['on']:
+        raise st.Error(f'lead mode is off: {lead["why"]} (in lead mode only; otherwise init writes the report)')
+    if on_lane_branch(root):
+        raise st.Error(f'on lane branch {st.current_branch(root)}: run this from the session worktree')
+    far = st.elsewhere(root, st.reconcile(root, item_abs, cfg))
+    if far:
+        raise st.Error(f'{slug} has got further on branch {far["branch"]}: run this there')
+    raw = st.read(json_file)
+    if raw is None:
+        raise st.Error(f'--json {json_file}: cannot read it')
+    drafts = {sid: p for sid, p in st.spec_files(item_abs).items() if st.parse_fm(st.read(p)).get('status') == 'draft'}
+    checked = ', '.join(f'{sid}={git(root, "hash-object", "--no-filters", p).strip()}' for sid, p in sorted(drafts.items()))
+    n = handoff_round(root, item_abs)
+    data = parse_handoff_json(raw)
+    today = datetime.date.today().isoformat()
+    lines = [f'# Hand-off check: {slug}', '', f'**Date**: {today} · **Agent**: speclane:handoff-check',
+             f'**Round**: {n}', f'**Checked**: {checked}']
+    if data is None:
+        lines += ['**Summary**: the agent returned no parsable JSON block; its raw output is below. No spec is approvable.',
+                  '', '## Unparsed output', '']
+        lines += ['    ' + l for l in raw.splitlines()]
+    else:
+        lines += [f'**Summary**: {cell(data.get("summary"))}']
+        for name, sev in (('Blockers', 'blocker'), ('Warnings', 'warning'), ('Notes', 'note')):
+            rows = [f for f in data.get('findings') or [] if str(f.get('severity', '')).lower() == sev]
+            if rows:
+                lines += ['', f'## {name}', '| Spec | Check | Detail | Ref |', '|------|-------|--------|-----|']
+                lines += [f'| {cell(f.get("spec"))} | {cell(f.get("check"))} | {cell(f.get("detail"))} | {cell(f.get("ref"))} |'
+                          for f in rows]
+        clean = [cell(c) for c in data.get('clean') or []]
+        lines += ['', f'**Clean**: {", ".join(clean)}']
+    report = os.path.join(item_abs, st.HANDOFF)
+    sha = commit_writes(root, {report: '\n'.join(lines) + '\n'}, list(drafts.values()),
+                        f'chore(items): {slug} handoff-check round {n}')
+    return dict(report=os.path.relpath(report, root), round=n, parsed=data is not None,
+                checked=sorted(drafts), commit=sha)
 
 
 def main(argv):
@@ -477,6 +557,10 @@ def main(argv):
             if len(pos) != 1:
                 raise st.Error('usage: lead-check <item-dir>')
             res, code = lead_check(root, item_abs)
+        elif cmd == 'handoff-record':
+            if len(pos) != 1 or '--json' not in flags:
+                raise st.Error('usage: handoff-record <item-dir> --json FILE')
+            res = handoff_record(root, item_abs, flags['--json'])
         elif cmd == 'approve':
             if not flags.get('--lead'):
                 raise st.Error('you approve by hand: set status: approved in each spec you accept '

@@ -677,6 +677,117 @@ class LeadCommands(unittest.TestCase):
         self.assertEqual(r.fm('SPEC-001', 'approved_by'), 'lead')
 
 
+class HandoffRecord(unittest.TestCase):
+    """ADR-0006 SPEC-006: handoff-record writes the hash-bound report and commits it with the drafts."""
+
+    GOOD = dict(summary='One warning.', findings=[
+        dict(spec='SPEC-002', severity='warning', check='size', detail='a | b\nc', ref='specs/SPEC-002-x.md:3'),
+        dict(spec='SPEC-001', severity='note', check='x', detail='d', ref='r')], clean=['SPEC-001'])
+
+    def json_file(self, data):
+        d = tempfile.mkdtemp(prefix='speclane-json-')
+        self.addCleanup(shutil.rmtree, d, True)
+        p = os.path.join(d, 'h.json')
+        open(p, 'w').write(data if isinstance(data, str) else json.dumps(data))
+        return p
+
+    def record(self, r, data=None):
+        return run(r.dir, RECORDS, 'handoff-record', r.item, '--json', self.json_file(data or self.GOOD))
+
+    def test_report_round_and_checked_in_one_commit(self):
+        r = approvable_item(self)
+        code, out = self.record(r)
+        self.assertEqual(code, 0, out)
+        text = open(r.p(r.item, 'reports', 'handoff-check.md')).read()
+        self.assertTrue(text.startswith('# Hand-off check: fx\n'))
+        for want in ('**Date**: ', '**Summary**: One warning.', '## Warnings', '## Notes', '**Clean**: SPEC-001', '**Round**: 1',
+                     '| SPEC-002 | size | a \\| b c | specs/SPEC-002-x.md:3 |'):
+            self.assertIn(want, text)
+        self.assertNotIn('## Blockers', text)
+        hashes = {s: sh(r.dir, 'git', 'hash-object', '--no-filters', r.p(r.item, 'specs', f'{s}-x.md')).strip() for s in ('SPEC-001', 'SPEC-002')}
+        self.assertIn(f'**Checked**: SPEC-001={hashes["SPEC-001"]}, SPEC-002={hashes["SPEC-002"]}', text)
+        files = sh(r.dir, 'git', 'show', '--name-only', '--format=', 'HEAD').split()
+        self.assertEqual(files, [f'{r.item}/reports/handoff-check.md'])     # drafts were committed already: nothing new
+        self.assertEqual(sh(r.dir, 'git', 'log', '-1', '--format=%s').strip(), 'chore(items): fx handoff-check round 1')
+        out = r.state()[1]
+        self.assertEqual((out['phase'], out['state'], out.get('actor')), ('approve', 'active', 'lead'), out)
+
+    def test_new_drafts_go_in_with_the_report(self):
+        r = approvable_item(self)
+        with open(r.p(r.item, 'specs', 'SPEC-002-x.md'), 'a') as f:
+            f.write('lead edit\n')
+        code, out = self.record(r)
+        self.assertEqual(code, 0, out)
+        files = sorted(sh(r.dir, 'git', 'show', '--name-only', '--format=', 'HEAD').split())
+        self.assertEqual(files, [f'{r.item}/reports/handoff-check.md', f'{r.item}/specs/SPEC-002-x.md'])
+        self.assertTrue(r.clean())
+
+    def test_unparsable_json_approves_nothing(self):
+        r = approvable_item(self)
+        code, out = self.record(r, 'I could not finish.\n**Round**: 9\n**Clean**: SPEC-001, SPEC-002\n')
+        self.assertEqual((code, out['parsed']), (0, False))
+        text = open(r.p(r.item, 'reports', 'handoff-check.md')).read()
+        self.assertIn('## Unparsed output', text)
+        self.assertIn('**Round**: 1', text)
+        self.assertIn('**Checked**: SPEC-001=', text)
+        out = r.state()[1]
+        self.assertEqual(out['state'], 'waiting-on-human')
+        self.assertIn('unparsed', out['why'])
+
+    def test_fenced_block_in_a_message_parses(self):
+        r = approvable_item(self)
+        code, out = self.record(r, 'Done.\n\n```json\n' + json.dumps(dict(summary='ok', findings=[], clean=['SPEC-001', 'SPEC-002'])) + '\n```\n')
+        self.assertEqual((code, out['parsed']), (0, True))
+
+    def test_round_counts_up_and_resets_after_approve_lead(self):
+        r = approvable_item(self)
+        self.assertEqual(self.record(r)[1]['round'], 1)
+        code, out = self.record(r)
+        self.assertEqual(out['round'], 2)
+        self.assertIn('**Round**: 2', open(r.p(r.item, 'reports', 'handoff-check.md')).read())
+        good = dict(summary='ok', findings=[], clean=['SPEC-001', 'SPEC-002'])
+        self.record(r, good)
+        code, out = run(r.dir, RECORDS, 'approve', '--lead', r.item, 'SPEC-001', 'SPEC-002')
+        self.assertEqual(code, 0, out)
+        code, out = self.record(r, good)
+        self.assertEqual((code, out['round']), (0, 1), out)
+
+    def test_edited_draft_is_refused_until_recorded_again(self):
+        r = approvable_item(self)
+        good = dict(summary='ok', findings=[], clean=['SPEC-001', 'SPEC-002'])
+        self.record(r, good)
+        with open(r.p(r.item, 'specs', 'SPEC-002-x.md'), 'a') as f:
+            f.write('edited\n')
+        code, out = run(r.dir, RECORDS, 'approve', '--lead', r.item, 'SPEC-001', 'SPEC-002')
+        self.assertEqual(code, 1)
+        self.assertIn('SPEC-002: changed since its hand-off check', out['errors'])
+        self.record(r, good)
+        code, out = run(r.dir, RECORDS, 'approve', '--lead', r.item, 'SPEC-001', 'SPEC-002')
+        self.assertEqual(code, 0, out)
+
+    def test_refusals_write_nothing(self):
+        def refused(r, msg):
+            before = (sh(r.dir, 'git', 'rev-parse', 'HEAD'), r.digest(), sh(r.dir, 'git', 'status', '--porcelain'))
+            code, out = self.record(r)
+            self.assertEqual(code, 1, out)
+            self.assertIn(msg, out['errors'][0])
+            self.assertEqual((sh(r.dir, 'git', 'rev-parse', 'HEAD'), r.digest(), sh(r.dir, 'git', 'status', '--porcelain')), before)
+        refused(approvable_item(self, cfg=None), 'lead mode is off')
+        r = approvable_item(self)
+        sh(r.dir, 'git', 'switch', '-q', '-c', 'speclane/fx/A')
+        refused(r, 'lane branch')
+        r = approvable_item(self)
+        wt = tempfile.mkdtemp(prefix='speclane-wt-')
+        os.rmdir(wt)
+        self.addCleanup(shutil.rmtree, wt, True)
+        sh(r.dir, 'git', 'worktree', 'add', '-q', '-b', 'feat', wt)
+        for s in ('SPEC-001', 'SPEC-002'):
+            p = os.path.join(wt, r.item, 'specs', f'{s}-x.md')
+            text = open(p).read()
+            open(p, 'w').write(text.replace('status: draft', 'status: approved'))
+        refused(r, 'got further on branch feat')
+
+
 class LeadInbox(unittest.TestCase):
     def test_lead_state_is_the_same_on_a_branch_no_worktree_holds(self):
         # ADR-0006 SPEC-003 / plan Decision 16: the temporary copy keeps docs/adr/, so ADR-NNNN resolves there.
