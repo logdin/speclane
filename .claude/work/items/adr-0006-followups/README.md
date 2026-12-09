@@ -41,9 +41,9 @@ Closes the three spec-level gaps that the independent review of logdin/speclane#
 
 | ID | Title | Lane | Depends on | Status |
 |----|-------|------|------------|--------|
-| [SPEC-001](specs/SPEC-001-hand-approval-baseline.md) | Hand-approval baseline is the approval's first commit | A | — | approved |
-| [SPEC-002](specs/SPEC-002-ask-tier-proposed-adr.md) | Lead path to a Proposed ADR for ask-tier decisions | A | SPEC-001 | approved |
-| [SPEC-003](specs/SPEC-003-accepted-ask-tier-until.md) | Accepted ask-tier ADRs don't stop until-finalize | A | SPEC-002 | approved |
+| [SPEC-001](specs/SPEC-001-hand-approval-baseline.md) | Hand-approval baseline is the approval's first commit | A | — | done |
+| [SPEC-002](specs/SPEC-002-ask-tier-proposed-adr.md) | Lead path to a Proposed ADR for ask-tier decisions | A | SPEC-001 | done |
+| [SPEC-003](specs/SPEC-003-accepted-ask-tier-until.md) | Accepted ask-tier ADRs don't stop until-finalize | A | SPEC-002 | done |
 
 ---
 

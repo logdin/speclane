@@ -4,9 +4,9 @@ title: Hand-approval baseline is the approval's first commit
 priority: P0
 lane: A
 depends_on: []
-status: approved
-commits: []
-converge: null
+status: done
+commits: [4cb082e2554036ba9c3b998497d1779dabeacee2]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -68,4 +68,13 @@ With lead mode on, `changed_hand_approvals()` (`scripts/item_state.py:604-619`) 
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
-<!-- Written by /speclane:execute from speclane:converge's result. Don't fill in by hand. -->
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: Lead on, hand-approved spec committed, uncommitted body edit -> state error with 'SPEC-001 changed after you approved it' (tests/scripts/test_item_state.py:760-767 (test_uncommitted_and_committed_edits); scripts/item_state.py:644-671 (changed_hand_approvals); scripts/item_state.py:818-821 (guard error construction))
+- [x] PASS: Body edit committed with status: approved kept -> same error; also with approved_by: human (tests/scripts/test_item_state.py:761 iterates (None, 'human'); line 766 r.commit_all('edit kept approved') then line 767 self.assert_error(r). _hand_approved at line 634 accepts approved_by in (None, 'human').)
+- [x] PASS: Execute statuses (skipped, committed) continue the run; approved_by: lead then line removed then body edit -> error (tests/scripts/test_item_state.py:769-776 (test_execute_statuses_continue_the_run iterates 'skipped','committed'); lines 778-785 (test_lead_approval_then_line_removed). Code: scripts/item_state.py:630 RUN_CONTINUES = ('committed','done','skipped'); line 667 elif ofm.get('status') not in RUN_CONTINUES: break.)
+- [x] PASS: No error for: frontmatter-only commit; unreachable-sha move with Converge Checklist; re-approval through draft; re-approval through blocked; approved_by: lead then removed with no body change; committed draft with uncommitted approval; lead off with committed edit (tests/scripts/test_item_state.py:787-814 (test_no_error_cases covers all seven sub-cases). _compared_text at line 637-641 strips the Converge Checklist section. Draft/blocked end the run per line 667 so the new approval starts a fresh run.)
+- [x] PASS: Side branch body edit merged with git merge --no-ff -> error (tests/scripts/test_item_state.py:816-824 (test_merged_side_branch_edit). The --first-parent flag at scripts/item_state.py:658 follows the main line through the merge commit, and git show at line 661 reads the merged content.)
+- [x] PASS: Error why ends with 'revert the edit, or set it to draft and approve it again'; git grep -n first-parent scripts/item_state.py matches inside changed_hand_approvals (scripts/item_state.py:820 error template ends with that phrase; test assert_error at line 754 verifies endswith. git grep -n first-parent scripts/item_state.py returns lines 647 and 658, both inside changed_hand_approvals.)
+- [x] PASS: docs/runbook.md Lead mode says committed edits are caught, recommends reverting, says to commit draft then approved back to back; CHANGELOG.md Unreleased has entry (docs/runbook.md:59 'whether the edit is committed or not', 'revert the edit (recommended)', 'commit the spec at draft, then at approved, back to back, before running /speclane:next'. CHANGELOG.md 'A committed edit to a spec you approved by hand is now caught' in Unreleased section.)
+- [x] PASS: tests/run.sh exits 0 (All test suites pass: static (18 tests OK), workflow harness (41+9 passed), embedded scripts (249 tests OK), examples (4 PASS).)
+- [x] PASS: claude plugin validate . exits 0 (Validation passed with warnings (only ICON_MISSING warning, which does not affect exit code).)

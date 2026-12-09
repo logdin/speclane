@@ -4,9 +4,9 @@ title: Accepted ask-tier ADRs don't stop until-finalize
 priority: P1
 lane: A
 depends_on: [SPEC-002]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [104ed4a77bad9d19e62e1cd24d22322ffc28a382]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -64,4 +64,12 @@ With no such commit (decide record not committed), no ADR is settled. The calls 
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
-<!-- Written by /speclane:execute from speclane:converge's result. Don't fill in by hand. -->
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: Lead on, unchanged ask-tier ADR: ask_tier contains it, ask_tier_open is []; lead not opted in: ask_tier_open is still []; decide not committed: ADR in ask_tier_open (scripts/item_state.py:468-470 (ask_tier_open computation), settled_adr returns False when sha is None; test_accepted_unchanged_is_settled covers all three subcases)
+- [x] PASS: ADR edited and committed after decide commit is in ask_tier_open; edited and uncommitted is also in ask_tier_open (scripts/item_state.py:460 (git diff --quiet sha -- rel compares with working tree); test_changed_since_the_decide_commit verifies both committed and uncommitted)
+- [x] PASS: Spec citing ask-tier ADR not in accepted_files: ADR in both ask_tier and ask_tier_open (scripts/item_state.py:813-817 (reconcile adds cited to both ask_tier and ask_tier_open when not settled); test_cited_but_not_accepted verifies)
+- [x] PASS: ADR accepted by path and cited by id, unchanged: not in ask_tier_open (scripts/item_state.py:455 (settled_adr checks norm(path) in accepted_paths after resolve_entries normalizes both); test_accepted_by_path_cited_by_id asserts ask_tier_open == [])
+- [x] PASS: Draft citing accepted unchanged ask-tier ADR: approve is waiting-on-human with 'cites ask-tier ADR-0009' in why (test_accepted_by_path_cited_by_id asserts (phase, state) == ('approve', 'waiting-on-human') and 'cites ask-tier ADR-0009' in why; lead_approvable unchanged)
+- [x] PASS: Static test: stop 4 has lead.ask_tier_open and --redo decide; five stops in order; runbook has 'you haven't accepted, or one that changed since you accepted it'; CHANGELOG Unreleased names ask_tier_open (skills/next/SKILL.md:129 (stop 4 text), skills/next/SKILL.md:126-130 (stops 1-5 in order), docs/runbook.md:55 (runbook text), CHANGELOG.md:25 (ask_tier_open entry); tests/static_test.py:293-296 asserts all)
+- [x] PASS: tests/run.sh exits 0 (static 18 OK, workflow harness 50 OK, embedded scripts 249 OK, examples 4 PASS)
+- [x] PASS: claude plugin validate . exits 0 (Validation passed with warnings (author and icon only))

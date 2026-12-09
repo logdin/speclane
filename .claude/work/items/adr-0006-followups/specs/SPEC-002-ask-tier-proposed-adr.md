@@ -4,9 +4,9 @@ title: Lead path to a Proposed ADR for ask-tier decisions
 priority: P1
 lane: A
 depends_on: [SPEC-001]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [e770e6bfa0333853fb2d6af28190d0f4e1d698e0]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -71,4 +71,13 @@ agents:
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
-<!-- Written by /speclane:execute from speclane:converge's result. Don't fill in by hand. -->
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: ADR copied from the template with placeholders filled, decision --tier ask --adr ADR-0009 exits 0, commit holds exactly the ADR, decisions.md and questions.md (tests/scripts/test_item_records.py:855-864 (test_ask_with_an_adr_from_the_template); scripts/item_records.py:578-584 handles the status check; template at skills/init/adr-template.md has parseable - **Status:** Proposed on line 3. All tests pass (tests/run.sh exits 0).)
+- [x] PASS: ADR with > **Status**: Proposed header causes decision --tier ask to exit 1 with 'has no `- **Status:**` header line'; non-Proposed status still gives existing message (test_ask_opens_a_question_and_waits unchanged) (tests/scripts/test_item_records.py:866-872 (test_ask_with_an_unparseable_status_header); scripts/item_records.py:580-582 raises the new message when adr_status is None; test_ask_opens_a_question_and_waits at line 839 was not modified in either SPEC-002 (e770e6b) or SPEC-003 (104ed4a) commits. All tests pass.)
+- [x] PASS: A tests/scripts test loads item_state.py and gets adr_status('skills/init/adr-template.md') == 'Proposed' and is_ask_tier false (tests/scripts/test_item_records.py:874-879 (test_template_header_parses); loads item_state via load_module(), asserts adr_status == 'Proposed' and is_ask_tier is False. All tests pass.)
+- [x] PASS: Template has # ADR-{NNNN}: on line 1, exact line - **Status:** Proposed, words Rejected and - **Tier:** ask. git grep finds no ADR-{NNN} or ADR-XXX (skills/init/adr-template.md: line 1 is '# ADR-{NNNN}: {Title}', line 3 is '- **Status:** Proposed', line 7 has 'Rejected', line 9 has '- **Tier:** ask'. git grep -nE 'ADR-\{NNN\}|ADR-XXX' returns empty.)
+- [x] PASS: Static test: init lead step 4 and next 'Lead decisions' each name the template path, docs/adr/, Proposed, item's docs/ in numbering, and deleting the file on refusal (tests/static_test.py:245-255 (test_lead_ask_tier_adr_path); asserts both sections contain ${CLAUDE_PLUGIN_ROOT}/skills/init/adr-template.md, docs/adr/, Proposed, the item's docs/ in numbering, 'delete the ADR file you just wrote', 'Never edit an existing ADR', and 'Accepted or Rejected'. Verified in skills/init/SKILL.md:63 and skills/next/SKILL.md:106-109. All tests pass.)
+- [x] PASS: Static test: both next allow-list sentences contain 'a new Proposed ADR under docs/adr/', and test_next_lead_path's existing assertions still pass (tests/static_test.py:256-259 (test_lead_ask_tier_adr_path) checks both allow-list lines contain 'a new Proposed ADR under `docs/adr/`'; skills/next/SKILL.md:22 and 116 both have the phrase. test_next_lead_path at line 185 passes (all 18 static tests pass).)
+- [x] PASS: docs/runbook.md Lead mode describes the path, accept/reject by status, and the cross-branch numbering risk. CHANGELOG.md Unreleased has an entry (docs/runbook.md:62 describes the ask path including the template, Proposed, 'Accepted or Rejected', and cross-branch numbering risk ('Numbers are picked per branch, so two items on different branches can pick the same NNNN'). CHANGELOG.md:23-24 has two Unreleased entries covering the Proposed ADR path and the template fix.)
+- [x] PASS: tests/run.sh exits 0 (tests/run.sh output: 18 static tests OK, 41+9 workflow harness passed, 249 embedded script tests OK, 4 examples pass. ALL PASS, exit code 0.)
+- [x] PASS: claude plugin validate . exits 0 (claude plugin validate . output: 'Validation passed with warnings' (only an icon warning). Exit code 0.)
