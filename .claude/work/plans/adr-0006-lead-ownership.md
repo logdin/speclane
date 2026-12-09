@@ -1,7 +1,7 @@
 # Implementation Plan: ADR-0006 lead ownership after doc-set acceptance
 
 > **Goal**: Build ADR-0006: a recorded doc-set acceptance lets a lead session own `spec` and `approve` on opted-in item types, behind script guards, with every lead decision logged.
-> **Status**: Draft (revision 2, after independent review; for your approval)
+> **Status**: Approved (revision 2, 2026-12-08), SPEC-009 included. Build gated on the parallel-lanes merge.
 > **Created**: 2026-12-08
 > **Base**: `origin/main` at `46d9704` (release 0.2.0). Line references below are at that commit (checked by the reviewers).
 > **Hard prerequisite**: the parallel-lanes work item (branch `claude/vigorous-raman-628493`) is merged to `main` before `/speclane:init` runs on this plan. See Execution Order and Risks.
@@ -407,7 +407,9 @@ Independent review on 2026-12-08: `/speclane:review-plan` with two `general-purp
 | design §3.4; risk table missing static_test/check_examples; output-shape wording | suggestion | SPEC-010; Risks; Decision 6 |
 | Accepted ADRs must have Status Accepted | suggestion | Decision 2 |
 
-**For you to decide (the ADR doesn't settle these):**
+**Decided 2026-12-08:** you approved revision 2 with SPEC-009 kept ("Approve, keep SPEC-009"). The three points below were listed for decision in that revision, and the approval covers them as written.
+
+**Listed for your decision (the ADR doesn't settle these):**
 1. **ADR-0006 decision 7 (`--until finalize`) is labelled Proposed** inside the accepted ADR. Approving this plan builds it as SPEC-009; to wait, drop SPEC-009.
 2. **The reading of "trace to a phase of the accepted plan"** as a row of the plan's Specification Breakdown, with init `--lead` drafting from that plan (Decision 8).
 3. **The lead may fix drafts and run the hand-off check a second time** (Decision 13), overriding init's "don't fix the specs yourself" in lead mode only.
