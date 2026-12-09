@@ -182,6 +182,39 @@ class Static(unittest.TestCase):
         self.assertIn('approved_by: lead', status)
         self.assertIn('no key = you', status)
 
+    def test_next_lead_path(self):
+        # ADR-0006 SPEC-009: /speclane:next follows init --lead and approves through approve --lead.
+        fm = frontmatter(os.path.join(ROOT, 'skills/next/SKILL.md'))
+        tools = re.findall(r'- (\S+)', re.search(r'(?ms)^allowed-tools:\n((?:  - .*\n?)*)', fm).group(1))
+        for tool in ('Write', 'Edit', 'Agent'):
+            self.assertIn(tool, tools)
+        nxt = open(os.path.join(ROOT, 'skills/next/SKILL.md')).read()
+        rules = [l for l in nxt.splitlines() if 'Never write or edit anything under `{workDir}/items/`' in l
+                 or 'never run `git add`/`git commit` on item files yourself' in l]
+        self.assertEqual(len(rules), 2)
+        for rule in rules:
+            exc = rule[rule.index('Exception, the lead path'):]
+            for k in ('init `--lead`', 'draft spec files under `specs/`', '`## Specifications` and lanes tables',
+                      '`context/PLAN.md`', 'never `reports/handoff-check.md`', 'never the README frontmatter'):
+                self.assertIn(k, exc)
+        spec_row = next(l for l in nxt.splitlines() if l.startswith('| `state: active`, `phase: spec`, `actor: lead`'))
+        self.assertLess(spec_row.index('lead-check'), spec_row.index('${CLAUDE_PLUGIN_ROOT}/skills/init/SKILL.md'))
+        self.assertIn('`${CLAUDE_SKILL_DIR}` = `${CLAUDE_PLUGIN_ROOT}/skills/init`', spec_row)
+        self.assertIn('`$ARGUMENTS` = `{item} --lead`', spec_row)
+        approve_row = next(l for l in nxt.splitlines() if l.startswith('| `state: active`, `phase: approve`, `actor: lead`'))
+        self.assertIn('approve --lead', approve_row)
+        self.assertIn('refusals', approve_row)
+        note = re.search(r'(?m)^\*\*Lead spec updates\*\*.*$', nxt).group(0)
+        self.assertIn('handoff-record', note)
+        self.assertIn('Never edit a draft waiting on you or an approved spec', note)
+        self.assertIn('never write `accepted_by`', nxt)
+        self.assertIn('item_records.py" decision ', nxt)
+        self.assertIn('--tier ask', nxt)
+        self.assertIn('item_records.py decisions', nxt)
+        later = next(l for l in nxt.splitlines() if l.startswith('| `state: active`, any other phase'))
+        self.assertIn('Not built yet', later)
+        self.assertIn('`decide` and `review`', later)
+
     def test_json_files_parse(self):
         for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'schema/speclane.schema.json'):
             json.load(open(os.path.join(ROOT, p)))
