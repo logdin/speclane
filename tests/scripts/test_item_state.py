@@ -365,6 +365,8 @@ class FlowsFile(unittest.TestCase):
         self.refused(lambda d: d['phases'][0].update(actor='lead'), 'actor must be human or agent')
         self.refused(lambda d: d['phases'][5].pop('check'), 'a derived phase has a registered check')
         self.refused(lambda d: d['phases'][0].pop('keys'), 'a record phase has keys')
+        self.refused(lambda d: d['phases'][5].update(keys=['x']), 'a derived phase has a registered check')
+        self.refused(lambda d: d['phases'][0].update(label='x'), 'unknown field(s) label')
         self.refused(lambda d: d['phases'][0].update(check='all-done'), 'a record phase has keys (a non-empty list of names) and no check')
 
     def test_unknown_check_or_rule_name(self):

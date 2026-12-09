@@ -95,6 +95,10 @@ class Rows(Base):
         self.status(r)
         page = open(self.html).read()
         self.assertEqual(page.count('<small class="prov">provisional</small>'), 1)
+        r.set_readme_fm({'type': 'chore'})
+        r.commit_all('chore item')
+        self.status(r)
+        self.assertNotIn('provisional', open(self.html).read())
 
     def test_done_dropped_and_error_rows(self):
         r = Item(self, [S('SPEC-001', 'A', status='done')], ONE)
