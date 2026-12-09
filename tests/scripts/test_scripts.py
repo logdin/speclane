@@ -304,6 +304,14 @@ class StateScript(unittest.TestCase):
                               'derivedFiles': ['src/gen/**'], 'contextFiles': ['AGENTS.md'], 'mcpTools': ['mcp__x__y'], 'graderModel': 'claude-opus-5-5'})
         self.assertEqual(out['input']['lanes'][0]['specs'][0]['specPath'], 'docs/work/items/fx/specs/SPEC-001-x.md')
 
+    def test_input_specs_carry_title(self):  # the workflow names each lane's progress group from these
+        r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])])
+        _, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(out['input']['lanes'][0]['specs'][0]['title'], 'SPEC-001 title')
+        code, single = r.run(SINGLE, r.item, 'SPEC-001', '/s')
+        self.assertEqual(code, 0, single)
+        self.assertEqual(single['lanes'][0]['specs'][0]['title'], 'SPEC-001 title')
+
     def test_settings_defaults_without_config(self):
         r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])])
         _, out = r.run(STATE, r.item, '/s', '--write')

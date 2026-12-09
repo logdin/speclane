@@ -53,6 +53,7 @@
 //                                              // `cd <workspace> &&` and absolute paths. Unset: prompts as before.
 //     specs: Array<{                           // in lane order
 //       specId: string, specPath: string,      // specPath is an absolute main-tree path when workspace is set
+//       title?: string,                        // frontmatter title; names the lane's progress group
 //       files: string[],                       // the spec's `## Files` paths
 //       status: 'approved' | 'committed',      // from the skill's reconcile
 //       commits: string[],                     // shas with this spec's Spec: trailer
@@ -245,7 +246,17 @@ if (cycle) {
 
 const sonnetOpt = (l) => (l.worker === 'sonnet' ? { model: 'sonnet' } : {})
 // Progress group in /workflows: one box per lane, so a run reads as lanes and specs, not agent kinds.
-const lanePhase = (l) => `Lane ${l.lane}`
+// The spec titles say what the lane is for ("Lane A · Config keys → Lane helper"); the letter stays first
+// because it is the lane's id everywhere else (branches, logs, worker results). Long names are cut at
+// LANE_LABEL_MAX characters. No titles (older input): plain "Lane A".
+const LANE_LABEL_MAX = 60
+const lanePhase = (l) => {
+  const head = `Lane ${l.lane}`
+  const focus = l.specs.map((s) => (typeof s.title === 'string' ? s.title.trim() : '')).filter(Boolean).join(' → ')
+  if (!focus) return head
+  const full = `${head} · ${focus}`
+  return full.length <= LANE_LABEL_MAX ? full : `${full.slice(0, LANE_LABEL_MAX - 1).trimEnd()}…`
+}
 // A spec stops the lane: record it and say so in the run log.
 const block = (r, specId, reason) => {
   r.blocked.push({ specId, reason })

@@ -22,6 +22,23 @@ await scenario('display: every agent (worker, converge, fix) is grouped under it
   assert(group['lane:B'] === 'Lane B' && group['converge:B1'] === 'Lane B', JSON.stringify(group))
 })
 
+await scenario('display: the lane group names its specs by title, letter first', async () => {
+  const titled = (id, title) => ({ ...spec(id), title })
+  const lanes = [lane('A', [titled('A1', 'Config keys'), titled('A2', ' Lane helper ')]), lane('B', [titled('B1', '')], ['A'])]
+  const replies = { 'lane:A': worker('A', ['A1', 'A2']), 'lane:B': worker('B', ['B1']), ...all(['A1', 'A2', 'B1']) }
+  const { calls } = await run(body, { workItem: 'w', lanes }, replies)
+  const group = Object.fromEntries(calls.map((c) => [c.label, c.opts.phase]))
+  assert(group['lane:A'] === 'Lane A · Config keys → Lane helper' && group['converge:A2'] === group['lane:A'], JSON.stringify(group))
+  assert(group['lane:B'] === 'Lane B', 'empty titles fall back to the bare letter: ' + JSON.stringify(group))
+})
+
+await scenario('display: a long lane label is cut to 60 characters with an ellipsis', async () => {
+  const lanes = [lane('A', ['A1', 'A2', 'A3'].map((id) => ({ ...spec(id), title: `A rather long spec title for ${id}` })))]
+  const { calls } = await run(body, { workItem: 'w', lanes }, { 'lane:A': worker('A', ['A1', 'A2', 'A3']), ...all(['A1', 'A2', 'A3']) })
+  const ph = calls.find((c) => c.label === 'lane:A').opts.phase
+  assert(ph.length === 60 && ph.startsWith('Lane A · A rather long') && ph.endsWith('…'), ph)
+})
+
 await scenario('display: log lines for committed, converge fail, fix, converge pass (never "done")', async () => {
   const replies = { 'lane:A': worker('A', ['A1']), 'converge:A1': (n) => (n === 1 ? failG('A1') : pass('A1')), 'fix:A1:1': fixOk('A1') }
   const { logs } = await run(body, { workItem: 'w', lanes: [lane('A', [spec('A1')])] }, replies)
