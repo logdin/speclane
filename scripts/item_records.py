@@ -32,6 +32,12 @@ Usage (from the repo root, or any directory inside it):
       lead mode's writer of reports/handoff-check.md: init's step 5 report from the handoff-check agent's
       JSON in FILE, plus `**Round**` and a `**Checked**` hash (git hash-object --no-filters) of every
       draft, committed with the drafts. Unparsable JSON goes under `## Unparsed output`.
+  python3 -I scripts/item_records.py decision <item-dir> --tier fits|extends|ask --adr ADR-NNNN|none --text TEXT
+      log a lead decision in decisions.md (ADR-0006 decision 6), committed alone. `extends` or `--adr none`
+      marks it [review]. `ask` needs a Proposed ADR, marks it [yours], and opens a question in questions.md,
+      committed with decisions.md and the ADR, so the item waits on you.
+  python3 -I scripts/item_records.py decisions <item-dir>
+      print the log as a `### Decisions made` list for a PR body (`- none` when empty). Prints text, not JSON.
 Flags may come before or after the item. Prints JSON. Exit 0 on success (including "nothing to do"), 1 on an error.
 """
 import datetime
@@ -427,9 +433,9 @@ def approve_lead(root, item_abs, ids):
     return dict(approved=list(ids), by='lead', commit=sha)
 
 
-COMMANDS = ('write', 'human', 'redo', 'finalize', 'lead-check', 'approve', 'handoff-record')
+COMMANDS = ('write', 'human', 'redo', 'finalize', 'lead-check', 'approve', 'handoff-record', 'decision', 'decisions')
 VALUE_FLAGS = {'write': ('--by', '--why'), 'finalize': ('--verdict', '--report', '--with', '--why', '--advisory'),
-               'handoff-record': ('--json',)}
+               'handoff-record': ('--json',), 'decision': ('--tier', '--adr', '--text')}
 BOOL_FLAGS = {'write': ('--fail',), 'finalize': ('--check',), 'approve': ('--lead',)}
 
 
@@ -530,6 +536,65 @@ def handoff_record(root, item_abs, json_file):
                 checked=sorted(drafts), commit=sha)
 
 
+TIERS = ('fits', 'extends', 'ask')
+DECISIONS = 'decisions.md'
+
+
+def one_line(text):
+    """ADR-0005 decision 5's sanitising: line breaks become spaces; a leading `- [` can't start a checkbox."""
+    text = re.sub(r'[\n\r\x85\u2028\u2029]', ' ', str(text or '')).strip()
+    return '\\' + text if text.startswith('- [') else text
+
+
+def decision(root, item_abs, tier, adr, text):
+    slug = os.path.basename(item_abs)
+    if tier not in TIERS:
+        raise st.Error(f'--tier must be one of {", ".join(TIERS)}')
+    if not adr or not (adr == 'none' or st.ADR_ID.match(adr)):
+        raise st.Error('--adr must be ADR-NNNN or none')
+    text = one_line(text)
+    if not text:
+        raise st.Error('--text is required')
+    if on_lane_branch(root):
+        raise st.Error(f'on lane branch {st.current_branch(root)}: run this from the session worktree')
+    adr_path = None
+    if adr != 'none':
+        res, bad = st.resolve_entries(root, item_abs, adr)
+        if bad or not res:
+            raise st.Error(f'--adr {adr}: no such ADR in the item\'s docs/ or the repo\'s docs/adr/')
+        adr_path = res[0]['path']
+    if tier == 'ask':
+        status = st.adr_status(adr_path) if adr_path else None
+        if status != 'Proposed':
+            raise st.Error(f'--tier ask needs a Proposed ADR for you to accept or reject; {adr} is '
+                           f'{status or "not a file" if adr_path else "none"}')
+    far = st.elsewhere(root, st.reconcile(root, item_abs, st.load_config(root)))
+    if far:
+        raise st.Error(f'{slug} has got further on branch {far["branch"]}: log the decision there')
+    today = datetime.date.today().isoformat()
+    mark = '[yours] ' if tier == 'ask' else '[review] ' if tier == 'extends' or adr == 'none' else ''
+    entry = f'- {today} · {tier} · {adr} · {mark}{text}'
+    dp = os.path.join(item_abs, DECISIONS)
+    old = st.read(dp)
+    old = '# Decisions\n\n' if not old else old if old.endswith('\n') else old + '\n'
+    writes, extra = {dp: old + entry + '\n'}, []
+    if tier == 'ask':
+        qp = os.path.join(item_abs, 'questions.md')
+        q = st.read(qp) or ''
+        n = max([int(x) for x in re.findall(r'^\s*- \[[ xX]\] Q(\d+):', q, re.M)] or [0]) + 1
+        q = q if not q or q.endswith('\n') else q + '\n'
+        writes[qp] = q + f'- [ ] Q{n}: accept or reject Proposed {adr} ({text}) (decision, {today})\n'
+        extra.append(adr_path)
+    sha = commit_writes(root, writes, extra, f'chore(items): {slug} decision {tier} {adr}')
+    return dict(logged=entry, tier=tier, commit=sha)
+
+
+def decisions(item_abs):
+    text = st.read(os.path.join(item_abs, DECISIONS)) or ''
+    entries = [l for l in text.splitlines() if l.startswith('- ')]
+    return '\n'.join(['### Decisions made', ''] + (entries or ['- none']))
+
+
 def main(argv):
     if not argv or argv[0] not in COMMANDS or argv[0] in ('-h', '--help'):
         print(__doc__.strip(), file=sys.stderr)
@@ -557,6 +622,15 @@ def main(argv):
             if len(pos) != 1:
                 raise st.Error('usage: lead-check <item-dir>')
             res, code = lead_check(root, item_abs)
+        elif cmd == 'decision':
+            if len(pos) != 1:
+                raise st.Error('usage: decision <item-dir> --tier fits|extends|ask --adr ADR-NNNN|none --text TEXT')
+            res = decision(root, item_abs, flags.get('--tier'), flags.get('--adr'), flags.get('--text'))
+        elif cmd == 'decisions':
+            if len(pos) != 1:
+                raise st.Error('usage: decisions <item-dir>')
+            print(decisions(item_abs))
+            return 0
         elif cmd == 'handoff-record':
             if len(pos) != 1 or '--json' not in flags:
                 raise st.Error('usage: handoff-record <item-dir> --json FILE')

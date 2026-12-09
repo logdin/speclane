@@ -788,6 +788,93 @@ class HandoffRecord(unittest.TestCase):
         refused(r, 'got further on branch feat')
 
 
+class Decisions(unittest.TestCase):
+    """ADR-0006 SPEC-007: the decisions log."""
+
+    def setUp(self):
+        import datetime
+        self.today = datetime.date.today().isoformat()
+        self.r = r = lead_item(self, commit=False)
+        adr(r.p('docs', 'adr', '0006-lead.md'))
+        r.commit_all('lead item')
+
+    def dec(self, *a):
+        return run(self.r.dir, RECORDS, 'decision', self.r.item, *a)
+
+    def log(self):
+        return open(self.r.p(self.r.item, 'decisions.md')).read()
+
+    def files(self):
+        return sorted(sh(self.r.dir, 'git', 'show', '--name-only', '--format=', 'HEAD').split())
+
+    def test_fits_appends_and_commits_only_the_log(self):
+        code, out = self.dec('--tier', 'fits', '--adr', 'ADR-0006', '--text', 'x')
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'- {self.today} · fits · ADR-0006 · x\n', self.log())
+        self.assertEqual(self.files(), [f'{self.r.item}/decisions.md'])
+        self.assertTrue(self.r.clean())
+
+    def test_review_marks_and_unresolved_adr(self):
+        self.assertEqual(self.dec('--tier', 'extends', '--adr', 'ADR-0006', '--text', 'a')[0], 0)
+        self.assertEqual(self.dec('--tier', 'fits', '--adr', 'none', '--text', 'b')[0], 0)
+        self.assertIn(f'- {self.today} · extends · ADR-0006 · [review] a\n', self.log())
+        self.assertIn(f'- {self.today} · fits · none · [review] b\n', self.log())
+        code, out = self.dec('--tier', 'fits', '--adr', 'ADR-0042', '--text', 'c')
+        self.assertEqual(code, 1)
+        self.assertIn('ADR-0042', out['errors'][0])
+
+    def test_ask_opens_a_question_and_waits(self):
+        r = self.r
+        adr(r.p('docs', 'adr', '0009-new.md'), status='Proposed', tier='ask')     # the lead just wrote it: untracked
+        code, out = self.dec('--tier', 'ask', '--adr', 'ADR-0009', '--text', 'needs a new hook')
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'- {self.today} · ask · ADR-0009 · [yours] needs a new hook\n', self.log())
+        q = open(r.p(r.item, 'questions.md')).read()
+        self.assertIn(f'- [ ] Q1: accept or reject Proposed ADR-0009 (needs a new hook) (decision, {self.today})', q)
+        self.assertEqual(self.files(), sorted([f'{r.item}/decisions.md', f'{r.item}/questions.md', 'docs/adr/0009-new.md']))
+        code, st_ = run(r.dir, ITEM_STATE, r.item)
+        self.assertEqual(st_['state'], 'waiting-on-human')
+        self.assertIn('Q1', st_['why'])
+        code, out = self.dec('--tier', 'ask', '--adr', 'ADR-0006', '--text', 'x')
+        self.assertEqual(code, 1)
+        self.assertIn('Proposed', out['errors'][0])
+
+    def test_text_is_one_line_and_a_checkbox_is_escaped(self):
+        code, out = self.dec('--tier', 'fits', '--adr', 'none', '--text', 'a\nb\rc\x85d\u2028e\u2029f')
+        self.assertEqual(code, 0, out)
+        self.assertIn('[review] a b c d e f\n', self.log())
+        code, out = self.dec('--tier', 'fits', '--adr', 'ADR-0006', '--text', '- [ ] Q9: fake')
+        self.assertEqual(code, 0, out)
+        self.assertIn('ADR-0006 · \\- [ ] Q9: fake\n', self.log())
+
+    def test_refused_on_a_lane_branch_and_elsewhere(self):
+        r = self.r
+        sh(r.dir, 'git', 'switch', '-q', '-c', 'speclane/fx/A')
+        code, out = self.dec('--tier', 'fits', '--adr', 'none', '--text', 'x')
+        self.assertEqual(code, 1)
+        self.assertIn('lane branch', out['errors'][0])
+        sh(r.dir, 'git', 'switch', '-q', '-')
+        wt = tempfile.mkdtemp(prefix='speclane-wt-')
+        os.rmdir(wt)
+        self.addCleanup(shutil.rmtree, wt, True)
+        sh(r.dir, 'git', 'worktree', 'add', '-q', '-b', 'feat', wt)
+        readme = os.path.join(wt, r.item, 'README.md')
+        text = open(readme).read()
+        open(readme, 'w').write(text.replace('type: feature\n', 'type: feature\nstate: dropped\n', 1))   # final there
+        code, out = self.dec('--tier', 'fits', '--adr', 'none', '--text', 'x')
+        self.assertEqual(code, 1, out)
+        self.assertIn('got further on branch feat', out['errors'][0])
+        self.assertFalse(os.path.exists(r.p(r.item, 'decisions.md')))
+
+    def test_decisions_prints_the_list(self):
+        r = self.r
+        p = subprocess.run(['python3', '-I', RECORDS, 'decisions', r.item], cwd=r.dir, capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout), (0, '### Decisions made\n\n- none\n'))
+        self.dec('--tier', 'fits', '--adr', 'ADR-0006', '--text', 'x')
+        p = subprocess.run(['python3', '-I', RECORDS, 'decisions', r.item], cwd=r.dir, capture_output=True, text=True)
+        self.assertEqual(p.stdout, f'### Decisions made\n\n- {self.today} · fits · ADR-0006 · x\n')
+
+
 class LeadInbox(unittest.TestCase):
     def test_lead_state_is_the_same_on_a_branch_no_worktree_holds(self):
         # ADR-0006 SPEC-003 / plan Decision 16: the temporary copy keeps docs/adr/, so ADR-NNNN resolves there.
