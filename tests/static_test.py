@@ -128,6 +128,17 @@ class Static(unittest.TestCase):
         types = [t for t, v in flows['types'].items() if not v.get('internal')]
         self.assertEqual(list(schema['properties']['flows']['properties']), types)
 
+    def test_schema_flow_lead_matches_leadable(self):
+        # ADR-0006 SPEC-001: `lead` (the flowLead definition) is allowed exactly for the types with `leadable`.
+        flows = json.load(open(os.path.join(ROOT, 'flows.json')))
+        schema = json.load(open(os.path.join(ROOT, 'schema/speclane.schema.json')))
+        props = schema['properties']['flows']['properties']
+        uses = {t for t, v in props.items() if v.get('$ref') == '#/$defs/flowLead'}
+        self.assertEqual(uses, {t for t, v in flows['types'].items() if v.get('leadable')})
+        flow, lead = schema['$defs']['flow'], schema['$defs']['flowLead']
+        self.assertEqual({k: v for k, v in lead['properties'].items() if k != 'lead'}, flow['properties'])
+        self.assertEqual(lead['properties']['lead']['type'], 'boolean')
+
     def test_status_skill_is_read_only(self):
         # Plan phase 5: the status view writes nothing in the repo, so its skill may not edit files.
         fm = frontmatter(os.path.join(ROOT, 'skills/status/SKILL.md'))
@@ -145,6 +156,118 @@ class Static(unittest.TestCase):
         self.assertIn('### Existing item', init)
         self.assertIn('byte for byte', init)
         self.assertIn('never by rewriting the file with `Write`', init)
+
+    def test_init_lead_mode(self):
+        # ADR-0006 SPEC-008: init's guarded `{item} --lead` mode.
+        fm = frontmatter(os.path.join(ROOT, 'skills/init/SKILL.md'))
+        self.assertRegex(fm, r'(?m)^disable-model-invocation: true$')
+        self.assertRegex(fm, r'(?m)^user-invocable: true$')
+        init = open(os.path.join(ROOT, 'skills/init/SKILL.md')).read()
+        sec = re.search(r'(?ms)^### Lead mode \(`--lead`\)\n(.*?)(?=^##)', init).group(1)
+        first = sec.index('item_records.py" lead-check')
+        self.assertLess(first, min(sec.index(w) for w in ('`Write`', '`Edit`')))
+        self.assertNotRegex(sec[:first], r'\b(Write|Edit)\b')
+        self.assertIn('the accepted plan', sec)
+        self.assertIn('handoff-record', sec)
+        self.assertIn('`**Checked**:`', sec)
+        self.assertIn('three rounds', sec)
+        self.assertIn('Never write `reports/handoff-check.md` with `Write` or `Edit`', sec)
+        self.assertRegex(sec, r'never changes a spec it approved[^\n]*--tier ask')
+        self.assertRegex(sec, r'when `approve` is in lead-check\'s `leadable`, run [^\n]*approve --lead')
+        self.assertIn('Otherwise stop at drafts', sec)
+        for typ in ('feature', 'refactor', 'bug', 'chore', 'spike'):
+            self.assertNotIn(typ, sec.lower(), typ)
+        self.assertIn('Never write `accepted_by`, `approved_by`, or any file under `phases/` yourself.', sec)
+        status = re.search(r'(?m)^status:.*$', open(os.path.join(ROOT, 'skills/init/spec-template.md')).read()).group(0)
+        self.assertIn('approved_by: lead', status)
+        self.assertIn('no key = you', status)
+
+    def test_next_lead_path(self):
+        # ADR-0006 SPEC-009: /speclane:next follows init --lead and approves through approve --lead.
+        fm = frontmatter(os.path.join(ROOT, 'skills/next/SKILL.md'))
+        tools = re.findall(r'- (\S+)', re.search(r'(?ms)^allowed-tools:\n((?:  - .*\n?)*)', fm).group(1))
+        for tool in ('Write', 'Edit', 'Agent'):
+            self.assertIn(tool, tools)
+        nxt = open(os.path.join(ROOT, 'skills/next/SKILL.md')).read()
+        rules = [l for l in nxt.splitlines() if 'Never write or edit anything under `{workDir}/items/`' in l
+                 or 'never run `git add`/`git commit` on item files yourself' in l]
+        self.assertEqual(len(rules), 2)
+        for rule in rules:
+            exc = rule[rule.index('Exception, the lead path'):]
+            for k in ('init `--lead`', 'draft spec files under `specs/`', '`## Specifications` and lanes tables',
+                      '`context/PLAN.md`', 'never `reports/handoff-check.md`', 'never the README frontmatter'):
+                self.assertIn(k, exc)
+        spec_row = next(l for l in nxt.splitlines() if l.startswith('| `state: active`, `phase: spec`, `actor: lead`'))
+        self.assertLess(spec_row.index('lead-check'), spec_row.index('${CLAUDE_PLUGIN_ROOT}/skills/init/SKILL.md'))
+        self.assertIn('`${CLAUDE_SKILL_DIR}` = `${CLAUDE_PLUGIN_ROOT}/skills/init`', spec_row)
+        self.assertIn('`$ARGUMENTS` = `{item} --lead`', spec_row)
+        approve_row = next(l for l in nxt.splitlines() if l.startswith('| `state: active`, `phase: approve`, `actor: lead`'))
+        self.assertIn('approve --lead', approve_row)
+        self.assertIn('refusals', approve_row)
+        note = re.search(r'(?m)^\*\*Lead spec updates\*\*.*$', nxt).group(0)
+        self.assertIn('handoff-record', note)
+        self.assertIn('Never edit a draft waiting on you or an approved spec', note)
+        self.assertIn('never write `accepted_by`', nxt)
+        self.assertIn('item_records.py" decision ', nxt)
+        self.assertIn('--tier ask', nxt)
+        self.assertIn('item_records.py decisions', nxt)
+        later = next(l for l in nxt.splitlines() if l.startswith('| `state: active`, any other phase'))
+        self.assertIn('Not built yet', later)
+        self.assertIn('`decide` and `review`', later)
+
+    def test_deferred_docs(self):
+        # ADR-0006 SPEC-016: deferring is yours; the lead never runs defer or undefer.
+        sentence = 'Never run `item_records.py defer` or `undefer`: deferring a spec is yours.'
+        nxt = open(os.path.join(ROOT, 'skills/next/SKILL.md')).read()
+        self.assertIn(sentence, nxt)
+        init = open(os.path.join(ROOT, 'skills/init/SKILL.md')).read()
+        sec = re.search(r'(?ms)^### Lead mode \(`--lead`\)\n(.*?)(?=^##)', init).group(1)
+        self.assertIn(sentence, sec)
+        report = nxt.split('## §4 Report', 1)[1]
+        self.assertIn('deferred', report.lower())
+        status = re.search(r'(?m)^status:.*$', open(os.path.join(ROOT, 'skills/init/spec-template.md')).read()).group(0)
+        self.assertIn('deferred (yours: item_records.py defer', status)
+        rb = open(os.path.join(ROOT, 'docs/runbook.md')).read()
+        state = re.search(r'(?ms)^## State\n(.*?)(?=^## )', rb).group(1)
+        self.assertRegex(state, r'(?m)^- \*\*Statuses\*\*:.*`deferred`')
+        sec = re.search(r'(?ms)^###? Deferring a spec\n(.*?)(?=^##? )', rb).group(1)
+        for k in ('defer {workDir}/items/{item} SPEC-NNN --by human --reason', 'undefer {workDir}/items/{item} SPEC-NNN --by human',
+                  '`draft` or `approved`', 'trailer commit', 'lane branch', '`bug`, `chore`', "Don't defer while `/speclane:execute` runs",
+                  'Undefer is refused once finalize passed', '**Execute**', '**`item_state`**', '**Finalize**',
+                  'item_records.py defer .claude/work/items/parallel-lanes SPEC-009 --by human --reason "outbox writer not built (ADR-0005)"',
+                  '**Rollback**: undefer'):
+            self.assertIn(k, sec)
+        cl = open(os.path.join(ROOT, 'CHANGELOG.md')).read()
+        unreleased = re.search(r'(?ms)^## Unreleased\n(.*?)(?=^## )', cl).group(1)
+        for k in ('`deferred`', 'item_records.py defer', 'item_records.py undefer'):
+            self.assertIn(k, unreleased)
+
+    def test_next_until_finalize(self):
+        # ADR-0006 SPEC-010: `--until finalize` loops the item and stops at every gate of yours.
+        fm = frontmatter(os.path.join(ROOT, 'skills/next/SKILL.md'))
+        self.assertIn('--until finalize', re.search(r'(?m)^argument-hint: (.*)$', fm).group(1))
+        nxt = open(os.path.join(ROOT, 'skills/next/SKILL.md')).read()
+        sec = re.search(r'(?ms)^### §3e Until finalize \(`--until finalize`\)\n(.*?)(?=^## )', nxt).group(1)
+        self.assertRegex(sec, r'item_records\.py" lead-check [^\n]*unless it exits 0, refuse')
+        self.assertIn('Any other `--until` value is refused', sec)
+        self.assertIn('§3a, §3b, the stop checks below, then §3c', sec)
+        self.assertIn('regardless of `run`', sec)
+        self.assertIn('between §3b and §3c on every pass, including the first', sec)
+        self.assertIn('first match wins', sec)
+        stops = dict(re.findall(r'(?m)^(\d)\. (.*)$', sec))
+        self.assertEqual(sorted(stops), ['1', '2', '3', '4', '5'])
+        self.assertIn('`phase: finalize`', stops['1'])
+        self.assertIn('/speclane:finalize {item}` yourself', stops['1'])
+        for s in ('`waiting-on-human`', '`blocked`', '`error`', '`done`', '`dropped`', '`elsewhere`'):
+            self.assertIn(s, stops['2'])
+        self.assertIn('`board_answers`', stops['3'])
+        self.assertIn('not yet shown', stops['3'])
+        self.assertIn('at entry, every one counts as not shown', stops['3'])
+        self.assertIn('`answered_by`', stops['3'])
+        self.assertIn('`lead.ask_tier` is non-empty', stops['4'])
+        self.assertIn('No progress', stops['5'])
+        self.assertIn('same as after the previous pass', stops['5'])
+        self.assertIn('never pushes, opens a PR, merges, or rewrites history', sec)
 
     def test_json_files_parse(self):
         for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'schema/speclane.schema.json'):

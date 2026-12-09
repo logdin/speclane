@@ -60,6 +60,32 @@
           "description": "How much one /speclane:next call does. Default: until-waiting for chore, one-phase for the rest."
         }
       }
+    },
+    "flowLead": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "waive": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Phase -> reason. A waived phase counts as passed for every item of this type. A waiver needs a reason."
+        },
+        "run": {
+          "enum": [
+            "one-phase",
+            "until-waiting"
+          ],
+          "description": "How much one /speclane:next call does. Default: until-waiting for chore, one-phase for the rest."
+        },
+        "lead": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt in to lead mode (ADR-0006): once you accept the doc set, the lead owns this type's leadable phases (flows.json). Only for types with leadable phases."
+        }
+      }
     }
   },
   "properties": {
@@ -236,13 +262,13 @@
       "additionalProperties": false,
       "properties": {
         "feature": {
-          "$ref": "#/$defs/flow"
+          "$ref": "#/$defs/flowLead"
         },
         "bug": {
           "$ref": "#/$defs/flow"
         },
         "refactor": {
-          "$ref": "#/$defs/flow"
+          "$ref": "#/$defs/flowLead"
         },
         "chore": {
           "$ref": "#/$defs/flow"
@@ -252,7 +278,7 @@
         }
       },
       "default": {},
-      "description": "Per work-item type overrides (docs/work-item-flows, ADR-0002). Only waive and run for now."
+      "description": "Per work-item type overrides (docs/work-item-flows, ADR-0002): waive and run, plus lead (ADR-0006) for types with leadable phases."
     }
   }
 }

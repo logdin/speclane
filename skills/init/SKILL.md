@@ -29,13 +29,14 @@ Generate specifications for: **$ARGUMENTS**
 >
 > If the file is missing, tell the user every default applies (no commands, `general-purpose` reviewer, `.claude/work`) and offer to draft one from the repo's build files (`package.json`, `pubspec.yaml`, `pyproject.toml`, `Makefile`, …) using `${CLAUDE_PLUGIN_ROOT}/examples/` as a model. Write it only after the user says yes.
 
-Output is **drafts only**. Nothing here implements code, and nothing here sets `approved`. That's the user's call (step 6).
+Output is **drafts only**. Nothing here implements code, and nothing here sets `approved`. That's the user's call (step 6), except through `approve --lead` in lead mode (below).
 
 ## Input Modes
 
 | Input | Mode |
 |-------|------|
 | A name with a folder `{workDir}/items/{name}/` that has a `README.md` | **Existing item** (see below): fill that folder, keep what's in it |
+| `{item} --lead` on an existing item folder | **Lead mode** (see below): an existing item, drafted and approved by the lead |
 | Path ending `.md`, starts with `@` or `{workDir}/plans/` | Plan file: extract structure, don't re-ask decided items |
 | Anything else | Feature name: explore the codebase first; may ask questions |
 
@@ -50,6 +51,18 @@ An item folder can exist before init runs: you made it by hand, or (later) `/spe
 - **README body**: add the template's sections below the frontmatter with `Edit`, never by rewriting the file with `Write`. Keep the existing title. Move any existing text into `## Overview`. `Issue:` comes from the frontmatter's `issue` when it's set. `Plan:` names the source file (`docs/design.md`, or `context/PLAN.md`), or "none" in feature-name mode; don't copy `docs/design.md` into `context/`.
 
 Everything else (steps 3–6) runs as for a new item.
+
+### Lead mode (`--lead`)
+
+`/speclane:next` follows this skill with `{item} --lead` when the item's lead mode is on (ADR-0006). Only that form, `{item} --lead` on an existing item folder, enters lead mode; `--lead` with anything else is refused.
+
+1. **Check first**: before anything else, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" lead-check "{workDir}/items/{item}"`. On exit 1, print its `why` and stop with nothing written.
+2. **Source**: the accepted plan, the single plan in lead-check's `accepted` list, in plan-file mode. Keep its spec ids and titles exactly. The existing-item rules above apply otherwise.
+3. **Rounds**: the lead may update its drafts in rounds. Each round ends with one `speclane:handoff-check` dispatch over all drafts (as in step 5). Save the agent's final JSON block to a temp file outside the repo and record it with `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" handoff-record "{workDir}/items/{item}" --json <file>`: it writes the report, rewrites its `**Checked**:` line and commits it with the drafts. Never write `reports/handoff-check.md` with `Write` or `Edit`. After three rounds that still have blockers, stop: the item is waiting on you. In lead mode only, this overrides step 5's "don't fix the specs yourself".
+4. **Hands off**: the lead never changes a spec it approved, or a draft waiting on you. When one needs a change, log it with `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" decision "{workDir}/items/{item}" --tier ask --adr ADR-NNNN --text "<the change>"` and stop.
+5. **Step 6**: when `approve` is in lead-check's `leadable`, run `python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" approve --lead "{workDir}/items/{item}" <approvable drafts>` and print any refusals. Otherwise stop at drafts: you approve them.
+
+Never write `accepted_by`, `approved_by`, or any file under `phases/` yourself. Never run `item_records.py defer` or `undefer`: deferring a spec is yours.
 
 ## 1. Detect Mode & Load Context
 

@@ -32,7 +32,7 @@ LEGEND = ('Legend: ✓ passed, ~ waived, ▶ you = waiting on you, ▶ run = rea
 # CSS classes come only from these fixed names, never from repo text.
 STATE_CLASS = {s: s for s in ('waiting-on-human', 'active', 'blocked', 'error', 'dropped', 'done')}
 CELL_CLASS = {k: k for k in ('pass', 'waived', 'pending', 'dropped', 'unknown', 'current')}
-SPEC_CLASS = {s: s for s in ('draft', 'approved', 'committed', 'done', 'blocked', 'skipped')}
+SPEC_CLASS = {s: s for s in ('draft', 'approved', 'committed', 'done', 'blocked', 'skipped', 'deferred')}
 
 
 # ----------------------------------------------------------------------------- model
@@ -146,13 +146,22 @@ def lane_rows(it):
     return rows
 
 
+def spec_note(s):
+    """The Note column: why a spec is blocked or deferred, else its converge result."""
+    if s.get('status') == 'blocked':
+        return s.get('blocked_reason')
+    if s.get('status') == 'deferred':
+        return 'deferred: ' + (s.get('deferred_reason') or 'no reason')
+    return s.get('converge') or ''
+
+
 def lane_table(it):
     rows = lane_rows(it)
     if not rows:
         return ['No specs yet.']
     out = ['| Lane | Worker | Depends on | Spec | Title | Status | Note |', '|---|---|---|---|---|---|---|']
     for lane, worker, deps, sid, s in rows:
-        note = s.get('blocked_reason') if s.get('status') == 'blocked' else (s.get('converge') or '')
+        note = spec_note(s)
         out.append('| ' + ' | '.join(md(x) for x in (lane, worker, deps, sid, s.get('title'), s.get('status'), note)) + ' |')
     return out
 
@@ -178,6 +187,7 @@ td.current.blocked,td.current.error,tr.blocked td.state,tr.error td.state{backgr
 tr.waiting-on-human td.item{font-weight:600}td.dropped,tr.dropped td{color:var(--mute)}
 .spec.draft{color:var(--mute)}.spec.approved,.spec.committed{background:var(--run);color:var(--runfg)}
 .spec.done{background:var(--pass);color:var(--passfg)}.spec.blocked,.spec.skipped{background:var(--block);color:var(--blockfg)}
+.spec.deferred{color:var(--mute);font-style:italic}
 small{color:var(--mute)}.prov{opacity:.7;font-style:italic}ul{padding-left:20px}
 """
 
@@ -224,7 +234,7 @@ def render_html(m, one=None):
         if lr:
             trs = []
             for lane, worker, deps, sid, s in lr:
-                note = s.get('blocked_reason') if s.get('status') == 'blocked' else (s.get('converge') or '')
+                note = spec_note(s)
                 cls = SPEC_CLASS.get(s.get('status'), '')
                 trs.append(f'<tr><td>{e(lane)}</td><td>{e(worker)}</td><td>{e(deps)}</td><td>{e(sid)}</td><td>{e(s.get("title"))}</td>'
                            f'<td class="spec {cls}">{e(s.get("status"))}</td><td>{e(note)}</td></tr>')

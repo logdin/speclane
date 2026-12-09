@@ -74,7 +74,7 @@ for line in git('log', '--format=%H%x09%(trailers:key=Spec,valueonly)').splitlin
     if '\t' not in line: continue
     sha, val = line.split('\t', 1); val = val.strip()
     if val.startswith(slug + '/'): found.setdefault(val[len(slug) + 1:], []).insert(0, sha)
-out = {'item': slug, 'errors': [cfg_err] if cfg_err else [], 'notDone': [], 'specs': [], 'groups': [], 'files': [], 'highRisk': []}
+out = {'item': slug, 'errors': [cfg_err] if cfg_err else [], 'notDone': [], 'deferred': [], 'specs': [], 'groups': [], 'files': [], 'highRisk': []}
 specs = {}
 for f in sorted(os.listdir(os.path.join(item, 'specs'))):
     if not f.endswith('.md'): continue
@@ -88,6 +88,12 @@ for f in sorted(os.listdir(os.path.join(item, 'specs'))):
     reviewers = [ALIASES.get(x, x) for x in re.findall(r'[A-Za-z0-9_:-]+', re.sub(r'\s+#.*$', '', rv.group(1)))] if rv else []
     acc = re.search(r'^## Acceptance[ \t]*\n(.*?)(?=^## |\Z)', t, re.M | re.S)
     commits = found.get(sid, [])
+    if st == 'deferred':  # parked by you (item_records.py defer): passes the gate with no trailer commit; no review, no files
+        if commits:
+            out['notDone'].append({'spec': sid, 'status': st, 'converge': None,
+                                   'reason': f'{sid} was deferred but has commits: undefer it, approve it, then execute'})
+        else: out['deferred'].append({'spec': sid, 'reason': fm(t, 'deferred_reason') or ''})
+        continue
     conv = fm(t, 'converge'); conv = None if conv in (None, '', 'null', '~') else conv
     # Forward-only, in memory: approved + trailer commit -> committed. Never sets done; never moves done/blocked/skipped back.
     eff = 'committed' if st == 'approved' and commits else st
@@ -101,6 +107,8 @@ for f in sorted(os.listdir(os.path.join(item, 'specs'))):
         out['notDone'].append({'spec': sid, 'status': eff, 'converge': conv, 'reason': why})
     specs[sid] = dict(status=eff, commits=commits, reviewers=reviewers or [DEFAULT_REVIEW],
                       acceptance=acc.group(1).strip() if acc else '')
+if not out['errors'] and not specs:
+    out['errors'].append('no spec is done: finalize needs at least one done spec (every spec is deferred: undefer one or drop the item)')
 if out['errors'] or out['notDone']:
     print(json.dumps(out, indent=1)); sys.exit(1)
 # Changed files per spec: what its trailer commits touched, deleted paths dropped (--diff-filter=d)
@@ -126,7 +134,9 @@ print(json.dumps(out, indent=1))
 PYEOF
 ```
 
-Exit code: `0` all specs `done`, `1` gate failed (errors, or specs not done).
+Exit code: `0` every spec `done` or `deferred` (with no trailer commit), and at least one `done`; `1` gate failed (errors, specs not done, a deferred spec with commits, or no spec done).
+
+`deferred` lists each deferred spec as `{"spec": "SPEC-NNN", "reason": "<deferred_reason>"}` (an empty list when none). Deferred specs are in no reviewer group, and their files are not collected.
 
 The changed-file rule is the same as this shell form, run per spec and for the whole item:
 
@@ -135,7 +145,7 @@ git log --format='%H%x09%(trailers:key=Spec,valueonly)' | awk -F'\t' '$2 ~ "^<it
   | xargs -I{} git show --name-only --diff-filter=d --format= {} | sort -u
 ```
 
-**Gate.** A spec is `done` only when it has a trailer commit **and** `converge: pass` or `converge: manual`. A `committed` spec with trailers but no passing converge is **not** done. On exit `1`, stop: print `errors`, then a table of every `notDone` entry (spec, status, converge, reason), and tell the user to run `/speclane:execute {item}`, which records the reconcile and converges committed lanes. Change nothing.
+**Gate.** A spec is `done` only when it has a trailer commit **and** `converge: pass` or `converge: manual`. A `committed` spec with trailers but no passing converge is **not** done. A `deferred` spec (set only by you, through `item_records.py defer`) passes the gate when it has no trailer commit; with one, it is not done ("undefer it, approve it, then execute"). At least one spec must be `done`. On exit `1`, stop: print `errors`, then a table of every `notDone` entry (spec, status, converge, reason), and tell the user to run `/speclane:execute {item}`, which records the reconcile and converges committed lanes. Change nothing.
 
 On exit `0`, keep the JSON. Steps 2–6 use its `groups`, `files` and `highRisk`.
 
@@ -200,7 +210,7 @@ Write to `{workDir}/items/{item}/reports/validation-{date}.md`:
 # Validation Report: {item}
 
 **Date**: {date}
-**Specs**: {count} done
+**Specs**: {count} done{, N deferred; omit when there are none}
 **Verdict**: {pass | fail | unverified}{, advisory: N critical review findings, verifier FAIL on {paths}; omit when there are none}
 
 ## Summary
@@ -215,6 +225,14 @@ Write to `{workDir}/items/{item}/reports/validation-{date}.md`:
 
 | Spec | Commits | Reviewer(s) |
 |------|---------|-------------|
+
+## Deferred specs
+
+{Omit this section when `deferred` is empty.}
+
+| Spec | Title | Reason |
+|------|-------|--------|
+| {each `deferred` entry: spec, its title, reason} |
 
 ## Agent Reviews
 
@@ -248,7 +266,7 @@ Pass `--with` only when step 4 wrote the verify report. The script commits `phas
 
 | Metric | Value |
 |--------|-------|
-| Specs | N done |
+| Specs | N done (and D deferred, when any) |
 | Files | M changed |
 | Gate | pass/fail per command |
 | Reviews | critical/warning/suggestion counts |

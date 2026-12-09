@@ -11,8 +11,8 @@ import subprocess
 import tempfile
 import unittest
 
-from test_scripts import ROOT, S, sh
-from test_item_state import DIAG, ONE, TWO, Item
+from test_scripts import ROOT, S, defer, sh
+from test_item_state import DIAG, ONE, TWO, Item, lead_item
 
 STATUS = os.path.join(ROOT, 'scripts', 'item_status.py')
 ITEM_STATE = os.path.join(ROOT, 'scripts', 'item_state.py')
@@ -130,6 +130,18 @@ class Rows(Base):
         self.assertEqual(header, '| Item | Branch | spec | approve | execute | final | State | What to do |')
 
 
+class LeadRows(Base):
+    def test_an_item_carrying_lead_renders(self):
+        # ADR-0006 SPEC-003: reconcile adds `lead` (and `actor` on lead-owned phases); the view takes them in its stride.
+        r = lead_item(self)
+        it = self.by(self.status(r))['fx']
+        self.assertEqual((it['phase'], it['state'], it['why']), ('spec', 'active', 'lead: run lead-check, then init --lead'))
+        self.assertEqual(it['cells']['spec'], 'current')
+        code, text, _ = run(r.dir, '--html', self.html, 'fx')
+        self.assertEqual(code, 0, text)
+        self.assertIn('lead: run lead-check, then init --lead', open(self.html).read())
+
+
 class ItemMode(Base):
     def test_lanes_and_specs_of_one_item(self):
         r = Item(self, [S('SPEC-001', 'A', status='done'), S('SPEC-002', 'B', status='blocked', deps=['SPEC-001'],
@@ -142,6 +154,16 @@ class ItemMode(Base):
         page = open(self.html).read()
         self.assertIn('<td class="spec done">done</td>', page)
         self.assertIn('<td class="spec blocked">blocked</td>', page)
+
+    def test_deferred_spec_has_its_class_and_reason(self):
+        r = Item(self, [S('SPEC-001', 'A', status='done'), S('SPEC-002', 'B')], TWO)
+        defer(r, 'SPEC-002', reason='"outbox not built"')
+        code, text, _ = run(r.dir, '--html', self.html, 'fx')
+        self.assertEqual(code, 0, text)
+        self.assertIn('| B | sonnet | A | SPEC-002 | SPEC-002 title | deferred | deferred: outbox not built |', text)
+        page = open(self.html).read()
+        self.assertIn('<td class="spec deferred">deferred</td><td>deferred: outbox not built</td>', page)
+        self.assertIn('.spec.deferred{', page)
 
     def test_unknown_item_is_an_error(self):
         r = Item(self, [], [])

@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+Lead mode (ADR-0006), opt-in per type.
+
+- **Opt in with `flows.<type>.lead`.** New config key `flows.<type>.lead` (`true`/`false`, default `false`), allowed only for types with a `leadable` list in `flows.json` (`feature`, `refactor`); elsewhere it is a pre-flight error. The schema gains `$defs.flowLead` for those types. Projects that don't set it see no change.
+- **Acceptance is a record.** The `decide` record takes two optional keys, `accepted_by` (only `human`, and only with `--by human`) and `accepted_files` (comma-separated paths and ADR ids, each resolved; accepted ADRs must be `Accepted`). `item_records.py write` refuses anything else with nothing written. Lead mode is on only with full acceptance, a single accepted plan with a Specification Breakdown, a real `review` record for features, and README `type` and `waivers` unchanged since the acceptance.
+- **The lead owns spec (feature, refactor) and approve (feature).** `item_state.py` reports those phases `active` with `actor: lead`, and says why lead mode is off when it is. New `item_records.py` commands:
+  - `lead-check <item>`: prints lead mode's status; exit 0 when on.
+  - `approve --lead <item> <SPEC-NNN>...`: all-or-nothing approval of drafts that trace to the accepted plan, passed the hand-off check at their current hash and cite no ask-tier ADR. Sets `approved_by: lead`; a spec without `approved_by` was approved by you.
+  - `handoff-record <item> --json FILE`: in lead mode, writes `reports/handoff-check.md` with a `**Round**` and a `**Checked**` hash of every draft, committed with the drafts.
+  - `decision <item> --tier fits|extends|ask --adr ADR-NNNN|none --text TEXT`: logs a lead decision in the item's `decisions.md`; `ask` opens a question so the phase waits on you.
+  - `decisions <item>`: prints the "Decisions made" list for a PR body.
+- **`/speclane:init --lead` and the lead path in `/speclane:next`.** `next` runs `lead-check`, follows init's `--lead` mode (drafts from the accepted plan; the lead may update its own drafts, each round re-checked, up to three rounds), then `approve --lead`. The lead never edits an approved spec or a draft waiting on you.
+- **`/speclane:next <item> --until finalize`** loops a lead-mode item and stops before finalize, at any gate of yours, on a board-imported answer it hasn't shown you (`board_answers`), on an ask-tier ADR, or when a pass makes no progress. It never pushes, opens a PR or merges.
+- Guards: a spec you approved by hand that changes after its approval commit is a reconcile error; a lead approval without a current acceptance waits on you. Inbox copies of other branches now include `docs/adr/`.
+- Docs: runbook "Lead mode" section; design §3.2, §3.4, §3.5, §4.2 and §5 updated.
+
+Deferred specs (plan Decision 18).
+
+- **New spec status `deferred`**, yours only: a parked spec that never runs. It holds its dependents and later lane-mates like a draft, counts as finished for lane order, and lets the item reach finalize once at least one spec is `done`. Execute's pre-flight rejects a `deferred` status that `defer` didn't set. `item_state` waits on you when deferred specs leave nothing runnable; `/speclane:status` shows the reason.
+- **`item_records.py defer <item> <SPEC-NNN> --by human --reason TEXT`** parks a draft or approved spec (refused once its code landed, while a lane branch exists, or for `bug`/`chore` items) and removes `approved_by`. **`item_records.py undefer <item> <SPEC-NNN> --by human`** returns it to `draft`; refused once finalize passed.
+- Finalize's gate passes deferred specs without trailer commits, fails one with commits, and the validation report gains a `## Deferred specs` table. The lead never runs `defer` or `undefer`.
+- Docs: runbook "Deferring a spec" section, with the migration of the parallel-lanes item's SPEC-009.
+
 ## 0.3.1 (2026-12-09)
 
 Lane groups in `/workflows` name their specs.

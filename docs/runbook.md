@@ -35,17 +35,64 @@ For plan-driven, multi-spec work. The main session plans; workers implement one 
 - For an item whose README sets `type`, `/speclane:init {item}` fills the existing folder: it keeps the README frontmatter and anything already in the folder. Then `/speclane:finalize` commits its reports with a `phases/finalize.md` record. The verdict comes from the gate commands alone: `pass`, `fail`, or `unverified` when none are configured. `unverified` asks you in `questions.md`; answer `→ accept` for a manual pass. Reviewer and verifier findings are advisory and show on the report's Verdict line.
 - Typed flows (`bug`, `chore`, `feature` …) and their phases are in `docs/work-item-flows/`. Their own phases (intake, diagnose, the spec drafter, decide, review, deploy) arrive over the next releases; until then `next` says which release brings them.
 
+## Lead mode
+
+Opt-in, per type (ADR-0006). After you accept an item's doc set, the lead (the session running `/speclane:next`) owns `spec`, and for a feature also `approve`. Projects that don't opt in see no change.
+
+- **Opt in**: set `flows.<type>.lead: true` in `.claude/speclane.json`, for example `"flows": {"feature": {"lead": true}}` ([config](config.md)). Only types with leadable phases accept it: `feature` (spec and approve) and `refactor` (spec only). Anything else is a pre-flight error.
+- **Accept the doc set** by writing the decide record yourself, with `--by human` and both acceptance keys (comma-separated; paths relative to the item folder, ADRs by id). `scripts/` here is the plugin's folder (`${CLAUDE_PLUGIN_ROOT}/scripts/` in a skill):
+
+  ```bash
+  python3 -I scripts/item_records.py write {workDir}/items/{item} decide --by human \
+    files=docs/prd.md,docs/design.md,docs/plan.md,ADR-0012 \
+    accepted_by=human accepted_files=docs/prd.md,docs/design.md,docs/plan.md,ADR-0012
+  ```
+
+  Every entry must resolve and every accepted ADR must be `Accepted`, or nothing is written. Lead mode needs full acceptance (every `files` entry in `accepted_files`) and exactly one accepted plan with a `## Specification Breakdown`. The lead never writes `accepted_by`.
+- **An existing decide record** is written once. To add the acceptance keys to it, run `/speclane:next {item} --redo decide` and write it again. Redo deletes the decide record **and every later record** (review, finalize, …), so those phases run again.
+- **A feature needs a review record.** Lead mode is off while `review` is waived for the item (config or README). Until the review phase is built, write its record by hand (`item_records.py write {workDir}/items/{item} review --by human report=…`).
+- **Check it**: `python3 -I scripts/item_records.py lead-check {workDir}/items/{item}` exits 0 when lead mode is on, else names why. Changing README `type` or `waivers` after your acceptance turns it off.
+- **What the lead does**: `/speclane:next {item}` runs `lead-check`, then follows `/speclane:init`'s `--lead` mode: it drafts from the accepted plan (keeping its spec ids and titles) and records each `speclane:handoff-check` round with `item_records.py handoff-record`, which commits `reports/handoff-check.md` with the drafts. For a feature it then approves each draft that traces to the plan and passed the check with `item_records.py approve --lead`, which sets `approved_by: lead`. A spec without `approved_by` was approved by you. `/speclane:next {item} --until finalize` loops these steps and stops before finalize, at any gate of yours, at a new board answer, or when the item touches an ask-tier ADR.
+- **The lead updates drafts only.** It may edit its own drafts, each round re-checked; after three rounds with blockers left, the item waits on you. It never edits a spec it approved or a draft waiting on you: a needed change comes to you as a `decision --tier ask` entry and an open question in `questions.md`. You set the spec back to `draft` by hand (removing `approved_by`), or put the change in a new spec or item.
+- **The drafts prompt under `.claude/`.** The lead writes drafts, the README tables and `context/PLAN.md` with `Write`/`Edit`, so under the default `workDir` you see the same approval prompts as when you run init yourself, unless your session allows them.
+- **Your hand approval covers the checked text.** When you approve a draft by hand (every refactor draft, or a feature draft held for you), you approve the version whose hash is on the `**Checked**:` line of `reports/handoff-check.md` (`git hash-object --no-filters <spec>`); check it matches before approving.
+- **Commit your hand approvals.** A spec you approved that changes afterwards is a reconcile error ("SPEC-003 changed after you approved it"), but only against a committed approval: an uncommitted one isn't protected.
+- **Unblocking a lead-approved spec**: set `status: approved`, `rounds: 0` and clear `blocked_reason` as usual (see "State"), and keep its `approved_by: lead` line. Removing it would turn it into your approval.
+- **Decisions**: the lead logs each decision with `item_records.py decision {workDir}/items/{item} --tier fits|extends|ask --adr ADR-NNNN|none --text "…"`, one dated line in `{item}/decisions.md`, committed. `extends` and `--adr none` are flagged `[review]`; `ask` needs a Proposed ADR, is flagged `[yours]` and opens a question, so only that phase waits. `item_records.py decisions {workDir}/items/{item}` prints the "Decisions made" list that every PR body carries. Read it at merge.
+- **Run `decision` (and every lead writer) from the session worktree**, on the item's branch. They refuse on a `speclane/` lane branch and when the item has got further on another branch.
+- **What stays yours**: `/speclane:finalize` (its Sonnet pin applies only when you start it), merging (and pushing, PRs, deploy), anything under an ask-tier ADR (an ADR whose header says `- **Tier:** ask`), approving `refactor` specs, and the decide record itself.
+
 ## State
 
 - **Authority**: the `Spec:` commit trailers in git. Spec frontmatter (`status`, `commits`, `converge`) is a cache that `/speclane:execute` reconciles forward and is its only writer. Workers write code and commits only.
-- **Statuses**: `draft` → `approved` (you) → `committed` (a trailer commit exists) → `done` (converge pass, or `manual`). `blocked` (3 failed converge rounds, or the worker failed before committing) and `skipped` (behind a blocked spec) are set by the skill.
-- **Held**: a spec is held while any `depends_on` spec or earlier lane-mate is `blocked`, or is itself held (holding is transitive). Held specs never reach the workflow, not even `committed` ones.
+- **Statuses**: `draft` → `approved` (you) → `committed` (a trailer commit exists) → `done` (converge pass, or `manual`). `blocked` (3 failed converge rounds, or the worker failed before committing) and `skipped` (behind a blocked spec) are set by the skill. `deferred` (parked on purpose, with a `deferred_reason`) is yours only, set with `item_records.py defer`; see "Deferring a spec".
+- **Held**: a spec is held while any `depends_on` spec or earlier lane-mate is `blocked`, still `draft` or `deferred`, or is itself held (holding is transitive). Held specs never reach the workflow, not even `committed` ones.
 - **Reconcile is forward-only**: it fills `commits` from exact `<slug>/SPEC-NNN` trailer values, moves `approved` → `committed`, returns `skipped` → `approved` once no longer held, and never touches `done`, `blocked` or `committed`.
 - **Resume** is just re-running `/speclane:execute <slug>` after a crash, block or unblock.
 - **Untestable is not a pass.** A converge of `untestable (n/m)` keeps the spec `committed`, runs no fix round, and skips lanes that depend on it. Either check the criterion yourself and set `status: done`, `converge: manual`, or rewrite it so it can be checked and re-run.
 - **Unblock**: fix the cause, then set `status: approved`, `rounds: 0` and clear `blocked_reason`.
 - **Single spec**: `/speclane:execute <slug> SPEC-NNN` runs one spec as a one-spec lane; it refuses unless every dependency and earlier lane-mate is `done`.
 - **README**: the work-item README's Specifications Status column is rewritten from frontmatter after every run. Frontmatter stays the source.
+
+### Deferring a spec
+
+Park a spec you don't want built now (for example one waiting on work in another item), so the rest of the item can reach finalize. Deferring is yours: the lead never runs these commands. `scripts/` here is the plugin's folder:
+
+```bash
+python3 -I scripts/item_records.py defer {workDir}/items/{item} SPEC-NNN --by human --reason "why it is parked"
+python3 -I scripts/item_records.py undefer {workDir}/items/{item} SPEC-NNN --by human
+```
+
+- **What `defer` does**: `status: deferred`, a one-line `deferred_reason` after it, any `approved_by` line removed (an undeferred spec needs approval again), the README Specifications row updated, both committed as `chore(items): {item} defer SPEC-NNN`. `undefer` sets `status: draft`, removes `deferred_reason`, updates the row and commits `chore(items): {item} undefer SPEC-NNN`.
+- **Which specs can be deferred**: a `draft` or `approved` spec with no `Spec:` trailer commit on any branch (its code hasn't landed), while the item has no lane branch (`speclane/{item}/*`), on the branch where the item is furthest, and not in a type with a fixed spec shape (`bug`, `chore`). Anything else is refused with the reason, and nothing changes.
+- **Don't defer while `/speclane:execute` runs on that tree.** Defer between runs.
+- **Undefer is refused once finalize passed.** Put the work in a new spec or item instead.
+- **Execute**: a deferred spec never runs. It holds its dependents and later lane-mates, as a draft does (the state script's `heldBy` names it), and counts as finished for lane order, so later lanes run their unheld specs. Pre-flight rejects a `deferred` status that `defer` didn't set (no reason, uncommitted, or set by another commit). A trailer commit on a deferred spec isn't recorded.
+- **`item_state`**: `all-approved` and `all-done` pass deferred specs, but at least one spec must be `done`. Every spec deferred, or nothing left to run except specs held behind deferred ones, waits on you, and `why` names the deferred spec, its reason and the ways out (defer the held spec too, or undefer). An item whose only unfinished specs are deferred goes to finalize.
+- **Finalize**: the gate passes a deferred spec without trailer commits and fails one with commits ("undefer it, approve it, then execute"). Deferred specs get no reviewers and no changed-file collection; the validation report lists them under `## Deferred specs`.
+- **Migration**: the parallel-lanes item's parked outbox spec is deferred with
+  `python3 -I scripts/item_records.py defer .claude/work/items/parallel-lanes SPEC-009 --by human --reason "outbox writer not built (ADR-0005)"`.
+- **Rollback**: undefer every deferred spec first (`undefer … --by human`), then downgrade. An older speclane reads `deferred` as an unknown status and refuses the item.
 
 ## Lanes
 
