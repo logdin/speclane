@@ -4,7 +4,7 @@ title: Lead approvable specs
 priority: P0
 lane: A
 depends_on: [SPEC-003]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

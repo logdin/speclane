@@ -4,7 +4,7 @@ title: Decisions log commands
 priority: P1
 lane: A
 depends_on: [SPEC-006]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

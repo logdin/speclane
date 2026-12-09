@@ -4,7 +4,7 @@ title: Init lead mode
 priority: P0
 lane: B
 depends_on: [SPEC-007]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

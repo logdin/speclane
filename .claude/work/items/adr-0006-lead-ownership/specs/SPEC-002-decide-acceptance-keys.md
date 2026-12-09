@@ -4,7 +4,7 @@ title: Decide acceptance keys
 priority: P0
 lane: A
 depends_on: [SPEC-001]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

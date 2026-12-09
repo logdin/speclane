@@ -4,7 +4,7 @@ title: Config flows lead setting
 priority: P0
 lane: A
 depends_on: []
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

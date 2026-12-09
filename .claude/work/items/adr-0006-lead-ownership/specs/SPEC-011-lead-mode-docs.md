@@ -4,7 +4,7 @@ title: Lead mode docs
 priority: P1
 lane: C
 depends_on: [SPEC-010]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

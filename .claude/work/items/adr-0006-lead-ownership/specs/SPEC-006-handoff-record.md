@@ -4,7 +4,7 @@ title: Hand-off record command
 priority: P0
 lane: A
 depends_on: [SPEC-005]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

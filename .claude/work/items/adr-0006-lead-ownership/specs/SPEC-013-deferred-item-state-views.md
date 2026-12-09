@@ -4,7 +4,7 @@ title: Deferred status in item state and views
 priority: P0
 lane: D
 depends_on: [SPEC-012]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

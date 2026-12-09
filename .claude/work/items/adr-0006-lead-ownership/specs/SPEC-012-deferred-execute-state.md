@@ -4,7 +4,7 @@ title: Deferred status in execute's state script
 priority: P0
 lane: D
 depends_on: [SPEC-011]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

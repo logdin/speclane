@@ -4,7 +4,7 @@ title: Finalize gate accepts deferred
 priority: P0
 lane: D
 depends_on: [SPEC-014]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0
