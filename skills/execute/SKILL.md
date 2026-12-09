@@ -174,7 +174,7 @@ for sid, s in specs.items():
         out['changes'].append(f'{sid}: ' + (f'commits +{len(add)}' if add else 'has commits') + (f', {st} -> {nst}' if nst != st else ''))
     if sid in new: s['status'], s['commits'] = new[sid]['status'], new[sid]['commits']
 # Recorded shas no ref contains (e.g. a lane branch deleted with `prune --force`): cleared, spec back to approved.
-# The only backward move reconcile makes. A draft or blocked spec keeps its status.
+# The only backward move reconcile makes. A draft, blocked or deferred spec keeps its status.
 known = {x for v in found.values() for x in v}
 for sid, s in specs.items():
     gone = [h for h in s['commits'] if not any(x.startswith(h) for x in known)

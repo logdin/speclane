@@ -610,6 +610,19 @@ class LeadCommands(unittest.TestCase):
         self.assertIn('?? wip.txt', sh(r.dir, 'git', 'status', '--porcelain'))
         self.assertEqual(r.state()[1]['phase'], 'execute')
 
+    def test_approve_lead_replaces_a_stale_approved_by(self):
+        r = approvable_item(self)
+        text = r.spec_text('SPEC-001')
+        stale = text.replace('status: draft\n', 'status: draft\napproved_by: lead\n', 1)
+        self.assertNotEqual(stale, text)
+        with open(r.p(r.item, 'specs', 'SPEC-001-x.md'), 'w') as f:
+            f.write(stale)
+        r.commit_all('stale approved_by')
+        write_handoff(r, clean=('SPEC-001', 'SPEC-002'))
+        code, out = run(r.dir, RECORDS, 'approve', '--lead', r.item, 'SPEC-001', 'SPEC-002')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(r.spec_text('SPEC-001').count('approved_by:'), 1)
+
     def test_approve_lead_takes_changed_readme_plan_and_report_only(self):
         r = self.ready()
         os.makedirs(r.p(r.item, 'context'))

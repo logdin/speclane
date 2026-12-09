@@ -429,7 +429,8 @@ def approve_lead(root, item_abs, ids):
         text = st.read(files[sid])
         m = re.match(r'^\ufeff?---[ \t]*\n(.*?\n)---[ \t]*(\n|$)', text, re.S)
         fm_end = m.end(1) if m else 0
-        new, n = re.subn(r'^(status:[ \t]*)draft([^\n]*\n)', r'\1approved\2approved_by: lead\n', text[:fm_end], count=1, flags=re.M)
+        head = re.sub(r'^approved_by:[^\n]*\n', '', text[:fm_end], flags=re.M)  # a stale line left from an earlier approval
+        new, n = re.subn(r'^(status:[ \t]*)draft([^\n]*\n)', r'\1approved\2approved_by: lead\n', head, count=1, flags=re.M)
         if n != 1:
             raise st.Error(f'{sid}: no `status: draft` line in its frontmatter')
         writes[files[sid]] = new + text[fm_end:]
