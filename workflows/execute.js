@@ -112,7 +112,7 @@ export const meta = {
   name: 'execute-lanes',
   description: "Implement and converge a work item's approved specs one lane at a time, in dependency order",
   whenToUse: 'Spec implementation — invoked by the /speclane:execute skill after pre-flight and reconcile',
-  // No `phases`: agents are grouped per lane (`Lane A`, `Lane B`, ...) via opts.phase, and a
+  // No `phases`: agents are grouped per lane (`Lane A · <spec titles>`, ...) via opts.phase, and a
   // meta literal can't list lane names that only arrive in args. Unlisted groups get their own box.
 }
 
@@ -248,14 +248,16 @@ const sonnetOpt = (l) => (l.worker === 'sonnet' ? { model: 'sonnet' } : {})
 // Progress group in /workflows: one box per lane, so a run reads as lanes and specs, not agent kinds.
 // The spec titles say what the lane is for ("Lane A · Config keys → Lane helper"); the letter stays first
 // because it is the lane's id everywhere else (branches, logs, worker results). Long names are cut at
-// LANE_LABEL_MAX characters. No titles (older input): plain "Lane A".
+// LANE_LABEL_MAX characters (code points, so an emoji is never split). No titles (older input): plain
+// "Lane A". The titles are the specs this run sends, so a resumed lane lists only what is left.
 const LANE_LABEL_MAX = 60
 const lanePhase = (l) => {
   const head = `Lane ${l.lane}`
   const focus = l.specs.map((s) => (typeof s.title === 'string' ? s.title.trim() : '')).filter(Boolean).join(' → ')
   if (!focus) return head
   const full = `${head} · ${focus}`
-  return full.length <= LANE_LABEL_MAX ? full : `${full.slice(0, LANE_LABEL_MAX - 1).trimEnd()}…`
+  const chars = Array.from(full)
+  return chars.length <= LANE_LABEL_MAX ? full : `${chars.slice(0, LANE_LABEL_MAX - 1).join('').trimEnd()}…`
 }
 // A spec stops the lane: record it and say so in the run log.
 const block = (r, specId, reason) => {

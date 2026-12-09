@@ -311,6 +311,11 @@ class StateScript(unittest.TestCase):
         code, single = r.run(SINGLE, r.item, 'SPEC-001', '/s')
         self.assertEqual(code, 0, single)
         self.assertEqual(single['lanes'][0]['specs'][0]['title'], 'SPEC-001 title')
+        r.set_fm('SPEC-001', 'title', '"Rename \\"lane\\" helper"')  # escaped quotes are unescaped
+        _, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(out['input']['lanes'][0]['specs'][0]['title'], 'Rename "lane" helper')
+        _, single = r.run(SINGLE, r.item, 'SPEC-001', '/s')
+        self.assertEqual(single['lanes'][0]['specs'][0]['title'], 'Rename "lane" helper')
 
     def test_settings_defaults_without_config(self):
         r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])])

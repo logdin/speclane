@@ -36,7 +36,11 @@ await scenario('display: a long lane label is cut to 60 characters with an ellip
   const lanes = [lane('A', ['A1', 'A2', 'A3'].map((id) => ({ ...spec(id), title: `A rather long spec title for ${id}` })))]
   const { calls } = await run(body, { workItem: 'w', lanes }, { 'lane:A': worker('A', ['A1', 'A2', 'A3']), ...all(['A1', 'A2', 'A3']) })
   const ph = calls.find((c) => c.label === 'lane:A').opts.phase
-  assert(ph.length === 60 && ph.startsWith('Lane A · A rather long') && ph.endsWith('…'), ph)
+  assert(Array.from(ph).length <= 60 && ph.startsWith('Lane A · A rather long') && ph.endsWith('…'), ph)
+  const emoji = [lane('A', [{ ...spec('A1'), title: 'x'.repeat(45) + '🚀'.repeat(10) }])]
+  const r2 = await run(body, { workItem: 'w', lanes: emoji }, { 'lane:A': worker('A', ['A1']), ...all(['A1']) })
+  const ph2 = r2.calls.find((c) => c.label === 'lane:A').opts.phase
+  assert(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(ph2) && ph2.endsWith('🚀…'), 'emoji split: ' + JSON.stringify(ph2))
 })
 
 await scenario('display: log lines for committed, converge fail, fix, converge pass (never "done")', async () => {

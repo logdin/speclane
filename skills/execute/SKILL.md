@@ -93,7 +93,7 @@ for f in sorted(os.listdir(os.path.join(item, 'specs'))):
         files = [m.strip() for m in re.findall(r'^\|\s*(?:CREATE|MODIFY|DELETE|TEST)\s*\|\s*`([^`]+)`', sec.group(1), re.M)]
     specs[sid] = dict(path=p, status=st, lane=ln, deps=re.findall(r'SPEC-\d+', fm(t, 'depends_on') or ''),
                       commits=re.findall(r'[0-9a-f]{7,40}', fm(t, 'commits') or ''), rounds=int(fm(t, 'rounds') or 0), files=files,
-                      title=fm(t, 'title') or '', converge=fm(t, 'converge'), blocked_reason=fm(t, 'blocked_reason'))
+                      title=re.sub(r'\\(.)', r'\1', fm(t, 'title') or ''), converge=fm(t, 'converge'), blocked_reason=fm(t, 'blocked_reason'))
 lanes, order_in = {}, []
 for m in re.finditer(r'^\|\s*([A-Z])\s*\|\s*(SPEC[^|]*)\|\s*(\w+)\s*\|\s*([^|]*)\|', open(os.path.join(item, 'README.md')).read(), re.M):
     lanes[m.group(1)] = dict(specs=re.findall(r'SPEC-\d+', m.group(2)), worker=m.group(3), deps=re.findall(r'\b[A-Z]\b', m.group(4)))
@@ -544,7 +544,7 @@ specs = {}
 for f in sorted(os.listdir(os.path.join(item, 'specs'))):
     if f.endswith('.md'):
         p = os.path.join(item, 'specs', f); t = open(p).read(); sec = re.search(r'^## Files[ \t]*\n(.*?)(?=^## |\Z)', t, re.M | re.S)
-        specs[fm(t, 'id')] = dict(path=p, title=fm(t, 'title') or '', status=fm(t, 'status'), lane=fm(t, 'lane'), deps=re.findall(r'SPEC-\d+', fm(t, 'depends_on') or ''),
+        specs[fm(t, 'id')] = dict(path=p, title=re.sub(r'\\(.)', r'\1', fm(t, 'title') or ''), status=fm(t, 'status'), lane=fm(t, 'lane'), deps=re.findall(r'SPEC-\d+', fm(t, 'depends_on') or ''),
             commits=re.findall(r'[0-9a-f]{7,40}', fm(t, 'commits') or ''), rounds=int(fm(t, 'rounds') or 0),
             files=[m.strip() for m in re.findall(r'^\|\s*(?:CREATE|MODIFY|DELETE|TEST)\s*\|\s*`([^`]+)`', sec.group(1), re.M)] if sec else [])
 lanes = {m.group(1): dict(specs=re.findall(r'SPEC-\d+', m.group(2)), worker=m.group(3))
