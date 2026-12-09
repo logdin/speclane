@@ -1079,6 +1079,46 @@ class FinalizeGate(unittest.TestCase):
         self.assertEqual(g['code-quality']['specIds'], ['SPEC-003'])
         self.assertEqual(out['highRisk'], ['CLAUDE.md', 'lib/features/pay/domain/x/y.dart', 'src/core/a.ts'])
 
+    def test_done_and_deferred_passes_and_lists_deferred(self):
+        specs = [S('SPEC-001', 'A', status='done', converge='pass', review='code-quality'), S('SPEC-002', 'B', review='security'),
+                 S('SPEC-003', 'C', review='code-quality')]
+        r = Repo(self, specs, [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', []), ('C', ['SPEC-003'], 'default', [])])
+        r.commit_spec('SPEC-001', path='src/a.ts')
+        open(r.p('src', 'b.ts'), 'w').write('half-built, uncommitted\n')
+        defer(r, 'SPEC-002', reason='"outbox not built"')
+        defer(r, 'SPEC-003', reason='"later"')
+        code, out = r.run(GATE, r.item)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out['deferred'], [{'spec': 'SPEC-002', 'reason': 'outbox not built'}, {'spec': 'SPEC-003', 'reason': 'later'}])
+        self.assertEqual([(g['type'], g['specIds']) for g in out['groups']], [('code-quality', ['SPEC-001'])])
+        self.assertEqual([s['spec'] for s in out['specs']], ['SPEC-001'])
+        self.assertEqual(out['files'], ['src/a.ts'])
+
+    def test_deferred_with_commits_fails_with_the_remedy(self):
+        specs = [S('SPEC-001', 'A', status='done', converge='pass'), S('SPEC-002', 'B')]
+        r = Repo(self, specs, [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', [])])
+        r.commit_spec('SPEC-001')
+        defer(r, 'SPEC-002')
+        r.commit_spec('SPEC-002')
+        code, out = r.run(GATE, r.item)
+        self.assertEqual(code, 1)
+        self.assertEqual({n['spec']: n['reason'] for n in out['notDone']},
+                         {'SPEC-002': 'SPEC-002 was deferred but has commits: undefer it, approve it, then execute'})
+
+    def test_no_done_spec_fails(self):
+        r = Repo(self, [S('SPEC-001', 'A'), S('SPEC-002', 'B')], [('A', ['SPEC-001'], 'default', []), ('B', ['SPEC-002'], 'default', [])])
+        defer(r, 'SPEC-001'); defer(r, 'SPEC-002')
+        code, out = r.run(GATE, r.item)
+        self.assertEqual(code, 1)
+        self.assertTrue(any(e.startswith('no spec is done') for e in out['errors']), out)
+        self.assertEqual(out['notDone'], [])
+
+    def test_report_template_has_deferred_section(self):
+        md = open(os.path.join(ROOT, 'skills', 'finalize', 'SKILL.md')).read()
+        sec = md.split('## Deferred specs', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('Omit this section when `deferred` is empty', sec)
+        self.assertIn('| Spec | Title | Reason |', sec)
+
     def test_defaults_without_config(self):
         r = Repo(self, [S('SPEC-001', 'A', status='done', converge='pass', review='')], [('A', ['SPEC-001'], 'default', [])])
         r.commit_spec('SPEC-001', path='src/core/a.ts')
