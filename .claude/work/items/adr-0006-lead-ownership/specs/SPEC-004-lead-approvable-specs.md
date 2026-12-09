@@ -50,7 +50,8 @@ def lead_approvable(root, item_abs, lead, specs) -> dict  # {spec_id: reason | N
 - [ ] **Each** of these makes feature `approve` `waiting-on-human` with the spec id and reason in `why`: id not in the plan; title differs; report missing; `## Unparsed output`; spec in Blockers; hash differs; spec cites an ask-tier ADR.
 - [ ] Warnings-only and Notes-only specs are approvable.
 - [ ] A spec whose committed history cited ask-tier `ADR-0009` stays under it after the citation is edited out; so does one whose plan row cites it.
-- [ ] A draft for a plan row whose spec file was deleted in history is untraced. With lead on, a hand-approved spec whose body changed after its approving commit gives `state: error`; a frontmatter-only change (e.g. the runbook's unblock step) does not, and with lead off neither does a body change.
+- [ ] A draft for a plan row whose spec file was deleted in history is untraced.
+- [ ] With lead on, a hand-approved spec whose body changed after its approving commit gives `state: error`; a frontmatter-only change (e.g. the runbook's unblock step) does not, and with lead off neither does a body change.
 - [ ] **Given** lead on and a report with `**Round**: 3` and a Blockers row, **Then** the item is `waiting-on-human` with `hand-off blockers after 3 rounds` in `why`; at `**Round**: 2` it is not.
 - [ ] With lead off, an `approved` spec with `approved_by: lead` holds `approve` at `waiting-on-human`; a `committed` one does not.
 
