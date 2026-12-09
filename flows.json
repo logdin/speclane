@@ -1,0 +1,30 @@
+{
+  "maxAttempts": 2,
+  "phases": [
+    { "name": "intake",          "kind": "record",  "actor": "human", "keys": ["type", "ask", "source"], "hint": "confirm the type" },
+    { "name": "diagnose",        "kind": "record",  "actor": "agent", "keys": ["observed", "expected", "root_cause", "confidence", "test_plan"] },
+    { "name": "investigate",     "kind": "record",  "actor": "agent", "keys": ["question", "answer", "facts"] },
+    { "name": "decide",          "kind": "record",  "actor": "human", "keys": ["files"], "hint": "accept the ADRs and close the questions that block delivery" },
+    { "name": "review",          "kind": "record",  "actor": "agent", "keys": ["report"] },
+    { "name": "spec",            "kind": "derived", "actor": "agent", "check": "spec-shape", "hint": "run /speclane:init {slug}" },
+    { "name": "approve",         "kind": "derived", "actor": "human", "check": "all-approved", "hint": "set status: approved in each draft spec: {ids}" },
+    { "name": "execute",         "kind": "derived", "actor": "agent", "check": "all-done" },
+    { "name": "finalize",        "kind": "record",  "actor": "agent", "keys": ["verdict", "report"] },
+    { "name": "deploy",          "kind": "record",  "actor": "human", "keys": ["sha", "env", "how"], "hint": "deploy, then record sha, env and how" },
+    { "name": "verify-deployed", "kind": "record",  "actor": "agent", "keys": ["checks", "result"] },
+    { "name": "report",          "kind": "record",  "actor": "agent", "keys": ["path"] }
+  ],
+  "types": {
+    "feature":  { "phases": ["intake", "decide", "review", "spec", "approve", "execute", "finalize", "deploy", "verify-deployed"],
+                  "actors": { "spec": "human" }, "leadable": ["spec", "approve"] },
+    "bug":      { "phases": ["intake", "diagnose", "spec", "approve", "execute", "finalize", "deploy", "verify-deployed"],
+                  "specShape": { "count": 2, "rule": "test-first-lanes" } },
+    "refactor": { "phases": ["intake", "decide", "spec", "approve", "execute", "finalize"],
+                  "actors": { "spec": "human" }, "leadable": ["spec", "approve"], "provisional": true },
+    "chore":    { "phases": ["intake", "spec", "approve", "execute"],
+                  "specShape": { "count": 1 }, "run": "until-waiting" },
+    "spike":    { "phases": ["intake", "investigate", "report"], "provisional": true },
+    "legacy":   { "phases": ["spec", "approve", "execute", "finalize"],
+                  "actors": { "spec": "human" }, "internal": true, "rules": ["legacy-finalize-report"] }
+  }
+}

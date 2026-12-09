@@ -121,6 +121,13 @@ class Static(unittest.TestCase):
                         missing.append(f'{os.path.relpath(p, ROOT)}: scripts/{name}')
         self.assertEqual(missing, [])
 
+    def test_schema_flows_match_flows_json(self):
+        # ADR-0007 decision 5: the project schema lists exactly the non-internal types of flows.json.
+        flows = json.load(open(os.path.join(ROOT, 'flows.json')))
+        schema = json.load(open(os.path.join(ROOT, 'schema/speclane.schema.json')))
+        types = [t for t, v in flows['types'].items() if not v.get('internal')]
+        self.assertEqual(list(schema['properties']['flows']['properties']), types)
+
     def test_status_skill_is_read_only(self):
         # Plan phase 5: the status view writes nothing in the repo, so its skill may not edit files.
         fm = frontmatter(os.path.join(ROOT, 'skills/status/SKILL.md'))

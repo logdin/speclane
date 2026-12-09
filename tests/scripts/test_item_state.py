@@ -312,5 +312,85 @@ class StatusViewKeys(unittest.TestCase):
         self.assertEqual(r.state()[1]['title'], 'Gone')
 
 
+class FlowsFile(unittest.TestCase):
+    """ADR-0007: flows.json is the phase library and the flows; the loader refuses a bad file."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('item_state', ITEM_STATE)
+        cls.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.m)
+        with open(os.path.join(ROOT, 'flows.json')) as f:
+            cls.good = json.load(f)
+
+    def load(self, edit):
+        import copy
+        import tempfile
+        data = copy.deepcopy(self.good)
+        edit(data)
+        d = tempfile.mkdtemp(prefix='speclane-flows-')
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, 'flows.json')
+        with open(path, 'w') as f:
+            json.dump(data, f)
+        return self.m.load_flows(path)
+
+    def refused(self, edit, msg):
+        with self.assertRaises(self.m.Error) as cm:
+            self.load(edit)
+        self.assertIn(msg, str(cm.exception))
+
+    def test_shipped_file_loads_with_todays_values(self):
+        m = self.m
+        self.assertEqual(m.ORDER, ['intake', 'diagnose', 'investigate', 'decide', 'review', 'spec', 'approve', 'execute',
+                                   'finalize', 'deploy', 'verify-deployed', 'report'])
+        self.assertEqual(m.FLOWS['chore'], ['intake', 'spec', 'approve', 'execute'])
+        self.assertEqual(list(m.FLOWS), ['feature', 'bug', 'refactor', 'chore', 'spike', 'legacy'])
+        self.assertEqual((m.INTERNAL, m.MAX_ATTEMPTS), ('legacy', 2))
+        self.assertEqual({p: m.PHASES[p]['check'] for p in m.ORDER if m.PHASES[p]['kind'] == 'derived'},
+                         {'spec': 'spec-shape', 'approve': 'all-approved', 'execute': 'all-done'})
+        self.assertEqual(m.PHASES['diagnose']['keys'], ['observed', 'expected', 'root_cause', 'confidence', 'test_plan'])
+        self.assertEqual(m.PHASES['spec']['keys'], [])
+        for t in ('feature', 'refactor'):
+            self.assertEqual(m.TYPES[t]['leadable'], ['spec', 'approve'])   # data only: ADR-0006 reads it
+
+    def test_type_phases_exist_and_follow_the_library_order(self):
+        self.refused(lambda d: d['types']['chore'].update(phases=['intake', 'execute', 'spec']), 'must follow the library order')
+        self.refused(lambda d: d['types']['chore'].update(phases=['intake', 'spec', 'spec']), 'without repeats')
+        self.refused(lambda d: d['types']['chore'].update(phases=['intake', 'triage']), 'triage is not a library phase')
+
+    def test_kind_actor_check_and_keys(self):
+        self.refused(lambda d: d['phases'][0].update(kind='gate'), 'kind must be record or derived')
+        self.refused(lambda d: d['phases'][0].update(actor='lead'), 'actor must be human or agent')
+        self.refused(lambda d: d['phases'][5].pop('check'), 'a derived phase has a registered check')
+        self.refused(lambda d: d['phases'][0].pop('keys'), 'a record phase has keys')
+        self.refused(lambda d: d['phases'][0].update(check='all-done'), 'a record phase has keys (a non-empty list of names) and no check')
+
+    def test_unknown_check_or_rule_name(self):
+        self.refused(lambda d: d['phases'][7].update(check='all-done-or-deferred'), 'a derived phase has a registered check')
+        self.refused(lambda d: d['types']['bug']['specShape'].update(rule='test-last'), "unknown rule 'test-last'")
+        self.refused(lambda d: d['types']['legacy'].update(rules=['skip-finalize']), 'unknown rule')
+
+    def test_exactly_one_internal_type(self):
+        self.refused(lambda d: d['types']['legacy'].pop('internal'), 'exactly one type must be internal')
+        self.refused(lambda d: d['types']['spike'].update(internal=True), 'found 2')
+
+    def test_leadable_names_phases_of_the_flow(self):
+        self.refused(lambda d: d['types']['refactor'].update(leadable=['review']), 'types.refactor.leadable')
+        self.refused(lambda d: d['types']['feature'].update(leadable='spec'), 'types.feature.leadable')
+        self.assertEqual(self.load(lambda d: d['types']['bug'].update(leadable=['spec']))['types']['bug']['leadable'], ['spec'])
+
+    def test_other_type_fields(self):
+        self.refused(lambda d: d['types']['chore'].update(run='forever'), 'run: must be one-phase or until-waiting')
+        self.refused(lambda d: d['types']['chore'].update(actors={'deploy': 'human'}), 'actors.deploy')
+        self.refused(lambda d: d['types']['bug']['specShape'].update(count=3), 'test-first-lanes needs count 2')
+        self.refused(lambda d: d['types']['spike'].update(specShape={'count': 1}), 'a type whose flow has a spec-shape phase')
+        self.refused(lambda d: d['phases'][7].update(check=['all-done']), 'a derived phase has a registered check')
+        self.refused(lambda d: d['types']['bug']['specShape'].update(rule=['x']), 'unknown rule')
+        self.refused(lambda d: d['types']['chore'].update(lead=True), 'unknown field(s) lead')
+        self.refused(lambda d: d.update(maxAttempts=0), 'maxAttempts')
+
+
 if __name__ == '__main__':
     unittest.main()

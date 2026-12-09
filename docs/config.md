@@ -117,7 +117,7 @@ Set it when `claude-opus-4-6` isn't available to you or has been retired, or whe
 
 ### `flows` (default `{}`)
 
-Per work-item type settings for work-item flows ([design](work-item-flows/design.md), [ADR-0002](adr/0002-built-in-phases-configurable-flows.md)). Keys are types: `feature`, `bug`, `refactor`, `chore`, `spike`. Each takes only two settings:
+Per work-item type settings for work-item flows ([design](work-item-flows/design.md), [ADR-0002](adr/0002-built-in-phases-configurable-flows.md)). Keys are the types the plugin defines in [`flows.json`](../flows.json) (ADR-0007): today `feature`, `bug`, `refactor`, `chore`, `spike`. The file is plugin data: a project can't add or change types or phases. Each type takes only two settings here:
 
 | Setting | Value | Effect |
 |---|---|---|
@@ -130,7 +130,7 @@ Per work-item type settings for work-item flows ([design](work-item-flows/design
 }
 ```
 
-No command reads this yet. `/speclane:next` (a later release) will. Items without a `type`, which includes every item `/speclane:init` creates today, follow the built-in `legacy` flow, and `flows` doesn't apply to them.
+`/speclane:next` and `/speclane:status` read this through `scripts/item_state.py`, which checks it on every run: an unknown type, setting, `run` value or waived phase is an error. Items without a `type`, which includes every item `/speclane:init` creates today, follow the built-in `legacy` flow, and `flows` doesn't apply to them.
 
 ## Not in the config
 
