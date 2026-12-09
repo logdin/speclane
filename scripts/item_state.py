@@ -601,21 +601,47 @@ def _body(text):
     return re.sub(r'^\ufeff?---[ \t]*\n.*?\n---[ \t]*(\n|$)', '', text or '', count=1, flags=re.S)
 
 
+RUN_CONTINUES = ('committed', 'done', 'skipped')   # execute's own status moves: they don't end an approval run
+
+
+def _hand_approved(fm):
+    return fm.get('status') == 'approved' and fm.get('approved_by') in (None, 'human')
+
+
+def _compared_text(text):
+    """The body up to (not including) execute's `### Converge Checklist` heading, trailing whitespace stripped."""
+    body = _body(text)
+    m = re.search(r'^### Converge Checklist[ \t]*$', body, re.M)
+    return (body[:m.start()] if m else body).rstrip()
+
+
 def changed_hand_approvals(root, item_abs, specs):
-    """Specs you approved by hand whose body differs from the last committed version with status: approved."""
+    """Specs you approved by hand whose body differs from the first version of the current approval run.
+
+    Walks the spec's first-parent history newest first. Hand-approved versions (status approved, approved_by
+    absent or human) and execute's statuses (committed, done, skipped) continue the run; anything else ends it
+    (draft, blocked, deferred, approved_by: lead, an unknown status, the file missing). The baseline is the
+    oldest hand-approved version in the run; an empty run is not flagged."""
     res = []
     for sid, path in spec_files(item_abs).items():
-        fm = parse_fm(read(path))
-        if (specs.get(sid) or {}).get('status') != 'approved' or fm.get('status') != 'approved' or fm.get('approved_by'):
+        text = read(path)
+        fm = parse_fm(text)
+        if (specs.get(sid) or {}).get('status') != 'approved' or not _hand_approved(fm):
             continue
         rel = _rel(root, path)
-        _, shas = git(root, 'log', '--format=%H', '--', rel)
+        _, shas = git(root, 'log', '--first-parent', '--format=%H', '--', rel)
+        baseline = None
         for sha in shas.split():
             code, old = git(root, 'show', f'{sha}:{rel}')
-            if code == 0 and parse_fm(old).get('status') == 'approved':
-                if _body(old) != _body(read(path)):
-                    res.append(sid)
+            if code != 0:
                 break
+            ofm = parse_fm(old)
+            if _hand_approved(ofm):
+                baseline = old
+            elif ofm.get('status') not in RUN_CONTINUES:
+                break
+        if baseline is not None and _compared_text(baseline) != _compared_text(text):
+            res.append(sid)
     return res
 
 
@@ -759,7 +785,8 @@ def reconcile(root, item_abs, cfg):
                 lead['ask_tier'] += [a for a in cited_ask_tier(root, item_abs, sid, files[sid], plan) if a not in lead['ask_tier']]
         changed = changed_hand_approvals(root, item_abs, specs)
         if changed:
-            guard['error'] = '; '.join(f'{k} changed after you approved it' for k in changed)
+            guard['error'] = '; '.join(f'{k} changed after you approved it: revert the edit, or set it to draft and approve it again'
+                                       for k in changed)
         revoked = []
     else:
         revoked = lead_approved(item_abs, specs)   # acceptance gone: the lead's approvals wait on you

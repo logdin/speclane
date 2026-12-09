@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s tests/scripts   (or tests/run.sh)
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import unittest
@@ -712,6 +713,115 @@ class LeadApprove(unittest.TestCase):
         r.commit_spec('SPEC-002')                                    # committed: past approve, not reopened
         r.commit_spec('SPEC-001')
         self.assertEqual(r.state()[1]['phase'], 'execute')
+
+
+class HandApprovalRun(unittest.TestCase):
+    """adr-0006-followups SPEC-001: the baseline is the first hand-approved version of the current approval run."""
+
+    WHY = 'SPEC-001 changed after you approved it'
+
+    def item(self, approved_by=None, cfg=LEAD_CFG):
+        specs = [S('SPEC-001', 'A', status='approved'), S('SPEC-002', 'A', status='draft', deps=['SPEC-001'])]
+        r = approvable_item(self, specs=specs, cfg=cfg)
+        if approved_by:
+            self.approved_by(r, approved_by)
+            r.commit_all(f'approved_by {approved_by}')
+        write_handoff(r, clean=('SPEC-002',), checked=['SPEC-002'])
+        return r
+
+    def path(self, r):
+        return r.p(r.item, 'specs', 'SPEC-001-x.md')
+
+    def approved_by(self, r, who):
+        text = open(self.path(r)).read()
+        text = re.sub(r'^approved_by:.*\n', '', text, flags=re.M)
+        if who:
+            text = text.replace('status: approved\n', f'status: approved\napproved_by: {who}\n', 1)
+        open(self.path(r), 'w').write(text)
+
+    def edit(self, r, line='a new criterion'):
+        open(self.path(r), 'a').write(line + '\n')
+
+    def status(self, r, st, msg=None):
+        r.set_fm('SPEC-001', 'status', st)
+        if msg:
+            r.commit_all(msg)
+
+    def assert_error(self, r):
+        out = r.state()[1]
+        self.assertEqual(out['state'], 'error', out)
+        self.assertIn(self.WHY, out['why'])
+        self.assertTrue(out['why'].endswith('revert the edit, or set it to draft and approve it again'), out['why'])
+
+    def assert_ok(self, r):
+        out = r.state()[1]
+        self.assertNotEqual(out['state'], 'error', out)
+
+    def test_uncommitted_and_committed_edits(self):
+        for who in (None, 'human'):
+            r = self.item(approved_by=who)
+            self.assert_ok(r)
+            self.edit(r)
+            self.assert_error(r)
+            r.commit_all('edit kept approved')
+            self.assert_error(r)
+
+    def test_execute_statuses_continue_the_run(self):
+        for st in ('skipped', 'committed'):
+            r = self.item()
+            self.status(r, st)
+            self.edit(r)
+            r.commit_all(f'{st} plus edit')
+            self.status(r, 'approved', 'approved again')
+            self.assert_error(r)
+
+    def test_lead_approval_then_line_removed(self):
+        r = self.item(approved_by='lead')
+        self.approved_by(r, None)
+        r.commit_all('line removed')
+        self.assert_ok(r)
+        self.edit(r)
+        r.commit_all('edit')
+        self.assert_error(r)
+
+    def test_no_error_cases(self):
+        r = self.item()
+        r.set_fm('SPEC-001', 'rounds', '0 # unblocked')
+        r.commit_all('frontmatter only')
+        self.assert_ok(r)
+        r = self.item()                                              # the unreachable-sha move
+        self.status(r, 'committed')
+        self.edit(r, '\n### Converge Checklist\n<!-- written by execute -->\n- [x] thing')
+        r.commit_all('committed with checklist')
+        self.status(r, 'approved', 'back to approved')
+        self.assert_ok(r)
+        for st in ('draft', 'blocked'):                              # a deliberate re-approval
+            r = self.item()
+            self.status(r, st)
+            self.edit(r)
+            r.commit_all(f'{st} plus edit')
+            self.status(r, 'approved', 're-approved')
+            self.assert_ok(r)
+        r = self.item()                                              # committed draft, approval uncommitted
+        self.status(r, 'draft', 'back to draft')
+        self.edit(r)
+        r.commit_all('draft edit')
+        self.status(r, 'approved')
+        self.assert_ok(r)
+        r = self.item(cfg=None)                                      # lead off
+        self.edit(r)
+        r.commit_all('edit')
+        self.assert_ok(r)
+
+    def test_merged_side_branch_edit(self):
+        r = self.item()
+        main = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+        sh(r.dir, 'git', 'checkout', '-qb', 'side')
+        self.edit(r)
+        r.commit_all('side edit')
+        sh(r.dir, 'git', 'checkout', '-q', main)
+        sh(r.dir, 'git', 'merge', '-q', '--no-ff', '-m', 'merge side', 'side')
+        self.assert_error(r)
 
 
 class StatusViewKeys(unittest.TestCase):
