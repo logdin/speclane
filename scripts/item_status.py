@@ -178,7 +178,7 @@ td.current.blocked,td.current.error,tr.blocked td.state,tr.error td.state{backgr
 tr.waiting-on-human td.item{font-weight:600}td.dropped,tr.dropped td{color:var(--mute)}
 .spec.draft{color:var(--mute)}.spec.approved,.spec.committed{background:var(--run);color:var(--runfg)}
 .spec.done{background:var(--pass);color:var(--passfg)}.spec.blocked,.spec.skipped{background:var(--block);color:var(--blockfg)}
-small{color:var(--mute)}ul{padding-left:20px}
+small{color:var(--mute)}.prov{opacity:.7;font-style:italic}ul{padding-left:20px}
 """
 
 
@@ -194,6 +194,12 @@ def html_cell(it, p):
     return f'<td class="c {CELL_CLASS[k]}">{e(GLYPH[k])}</td>'
 
 
+def provisional(it):
+    """One dim label for a type flows.json marks provisional (ADR-0001, ADR-0007)."""
+    t = st.TYPES.get(it.get('type') or '') or {}
+    return ' <small class="prov">provisional</small>' if t.get('provisional') else ''
+
+
 def render_html(m, one=None):
     items = m['items']
     head = ''.join(f'<th>{e(p)}</th>' for p in st.ORDER)
@@ -201,7 +207,7 @@ def render_html(m, one=None):
     for it in items:
         branch = e(it['branch']) + ('' if it['current'] else ' <small>(other branch)</small>')
         rows.append(f'<tr class="{STATE_CLASS.get(it["state"], "")}"><td class="item">{e(it["item"])}<br><small>{e(it["title"])}</small></td>'
-                    f'<td>{branch}<br><small>{e(it["type"])}</small></td>'
+                    f'<td>{branch}<br><small>{e(it["type"])}</small>{provisional(it)}</td>'
                     + ''.join(html_cell(it, p) for p in st.ORDER)
                     + f'<td class="state">{e(it["state"])}</td><td>{e(it["why"])}</td></tr>')
     title = f'speclane status: {one}' if one else 'speclane status'

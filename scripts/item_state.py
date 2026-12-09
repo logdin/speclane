@@ -9,7 +9,7 @@ detached worktree with only .claude/ and {workDir}/ on disk, no hooks and no LFS
 removed again (git's worktree metadata is the only write). Such copies report `worktree: null`.
 
 Design: docs/work-item-flows/design.md §3-§4 and ADR-0001..0003.
-- A flow is an ordered subset of LIBRARY, chosen by the item's `type` (README frontmatter).
+- A flow is an ordered subset of the phase library in flows.json (ADR-0007), chosen by the item's `type` (README frontmatter).
   An item with no type uses the internal `legacy` profile (every v5 item, and items made by
   /speclane:init until /speclane:new exists).
 - Phases of kind `record` pass when phases/<phase>.md says `exit: pass`. Records are written
@@ -35,51 +35,146 @@ import tempfile
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXECUTE_SKILL = os.path.join(PLUGIN_ROOT, 'skills', 'execute', 'SKILL.md')
 
-# (phase, kind, actor, output keys a record must carry), in canonical order (ADR-0002).
-LIBRARY = [
-    ('intake',          'record',  'human', ['type', 'ask', 'source']),
-    ('diagnose',        'record',  'agent', ['observed', 'expected', 'root_cause', 'confidence', 'test_plan']),
-    ('investigate',     'record',  'agent', ['question', 'answer', 'facts']),
-    ('decide',          'record',  'human', ['files']),
-    ('review',          'record',  'agent', ['report']),
-    ('spec',            'derived', 'agent', []),
-    ('approve',         'derived', 'human', []),
-    ('execute',         'derived', 'agent', []),
-    ('finalize',        'record',  'agent', ['verdict', 'report']),
-    ('deploy',          'record',  'human', ['sha', 'env', 'how']),
-    ('verify-deployed', 'record',  'agent', ['checks', 'result']),
-    ('report',          'record',  'agent', ['path']),
-]
-PHASES = {p: dict(kind=k, actor=a, keys=keys) for p, k, a, keys in LIBRARY}
-ORDER = [p for p, *_ in LIBRARY]
-
-FLOWS = {
-    'feature':  ['intake', 'decide', 'review', 'spec', 'approve', 'execute', 'finalize', 'deploy', 'verify-deployed'],
-    'bug':      ['intake', 'diagnose', 'spec', 'approve', 'execute', 'finalize', 'deploy', 'verify-deployed'],
-    'refactor': ['intake', 'decide', 'spec', 'approve', 'execute', 'finalize'],   # provisional (ADR-0001)
-    'chore':    ['intake', 'spec', 'approve', 'execute'],
-    'spike':    ['intake', 'investigate', 'report'],                              # provisional (ADR-0001)
-    'legacy':   ['spec', 'approve', 'execute', 'finalize'],                       # internal: items with no type
-}
-SPEC_SHAPE = {'bug': 2, 'chore': 1}   # bug: test-first, SPEC-001 + SPEC-002 (ADR-0004)
-# The spec phase is yours where specs come from /speclane:init (disable-model-invocation: only you can start it);
-# for bug and chore, /speclane:next drafts them (design §3.2, §4.5).
-SPEC_BY_HUMAN = {'feature', 'refactor', 'legacy'}
-MAX_ATTEMPTS = 2                       # failed attempts of a recorded agent phase before the item is blocked (design §3.1)
-RUN_DEFAULT = {'chore': 'until-waiting'}
-HUMAN_HINT = {
-    'intake': 'confirm the type',
-    'decide': 'accept the ADRs and close the questions that block delivery',
-    'spec': 'run /speclane:init {slug}',
-    'approve': 'set status: approved in each draft spec: {ids}',
-    'deploy': 'deploy, then record sha, env and how',
-}
+FLOWS_FILE = os.path.join(PLUGIN_ROOT, 'flows.json')
 # Past approval: blocked and skipped specs were approved before execute moved them (runbook State).
 LATER = ('approved', 'committed', 'done', 'blocked', 'skipped')
 
 
 class Error(Exception):
     pass
+
+
+# ----------------------------------------------------------------------------- flows.json (ADR-0007)
+# The phase library and the flows are data in flows.json. Behaviour stays here, in three registries
+# that flows.json names; a name no registry knows is a load error, so a new check is a plugin change.
+# Exit checks of derived phases: (type, specs, lanes) -> passed.
+CHECKS = {
+    'spec-shape':   lambda typ, specs, lanes: spec_shape_problem(typ, specs, lanes) is None,
+    'all-approved': lambda typ, specs, lanes: bool(specs) and all(s['status'] in LATER for s in specs.values()),
+    # Today: every spec is done. A planned `deferred` spec status will extend this check in place (ADR-0007).
+    'all-done':     lambda typ, specs, lanes: bool(specs) and all(s['status'] == 'done' for s in specs.values()),
+}
+# specShape.rule: (type, specs, lanes) -> None, or what is wrong. Runs once the spec count is right.
+SHAPE_RULES = {'test-first-lanes': lambda typ, specs, lanes: test_first_lanes(typ, specs, lanes)}
+# A type's rules: (phase, item) -> True when a record phase passes without its record.
+TYPE_RULES = {'legacy-finalize-report': lambda ph, it: ph == 'finalize' and it['validated']}
+KINDS, ACTORS, RUNS = ('record', 'derived'), ('human', 'agent'), ('one-phase', 'until-waiting')
+PHASE_KEYS = {'name', 'kind', 'actor', 'keys', 'check', 'hint'}
+TYPE_KEYS = {'phases', 'actors', 'specShape', 'run', 'rules', 'leadable', 'provisional', 'internal'}
+
+
+def _strs(v):
+    return isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+
+
+def load_flows(path):
+    """flows.json -> dict(max_attempts, phases, order, flows, types, internal), validated (ADR-0007 decision 4)."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except OSError as e:
+        raise Error(f'flows.json: cannot read {path}: {e}')
+    except ValueError as e:
+        raise Error(f'flows.json is not valid JSON: {e}')
+    if not isinstance(data, dict) or set(data) != {'maxAttempts', 'phases', 'types'}:
+        raise Error('flows.json: must be an object with exactly maxAttempts, phases and types')
+    ma = data['maxAttempts']
+    if not isinstance(ma, int) or isinstance(ma, bool) or ma < 1:
+        raise Error('flows.json: maxAttempts must be a positive integer')
+    rows = data['phases']
+    if not isinstance(rows, list) or not rows:
+        raise Error('flows.json: phases must be a non-empty list')
+    phases, order = {}, []
+    for i, r in enumerate(rows):
+        where = f'flows.json: phases[{i}]'
+        if not isinstance(r, dict) or not isinstance(r.get('name'), str) or not r['name']:
+            raise Error(f'{where}: must be an object with a name')
+        name = r['name']
+        where = f'flows.json: phase {name}'
+        if name in phases:
+            raise Error(f'{where}: listed twice')
+        if set(r) - PHASE_KEYS:
+            raise Error(f'{where}: unknown field(s) {", ".join(sorted(set(r) - PHASE_KEYS))}')
+        if r.get('kind') not in KINDS:
+            raise Error(f'{where}: kind must be record or derived')
+        if r.get('actor') not in ACTORS:
+            raise Error(f'{where}: actor must be human or agent')
+        if r['kind'] == 'derived':
+            if 'keys' in r or not isinstance(r.get('check'), str) or r['check'] not in CHECKS:
+                raise Error(f'{where}: a derived phase has a registered check ({", ".join(CHECKS)}) and no keys')
+        elif 'check' in r or not _strs(r.get('keys')) or not r['keys']:
+            raise Error(f'{where}: a record phase has keys (a non-empty list of names) and no check')
+        if 'hint' in r and not isinstance(r['hint'], str):
+            raise Error(f'{where}: hint must be text')
+        phases[name] = dict(kind=r['kind'], actor=r['actor'], keys=list(r.get('keys', [])),
+                            check=r.get('check'), hint=r.get('hint', ''))
+        order.append(name)
+    types = data['types']
+    if not isinstance(types, dict) or not types:
+        raise Error('flows.json: types must be a non-empty object')
+    flows = {}
+    for typ, t in types.items():
+        where = f'flows.json: types.{typ}'
+        if not isinstance(t, dict):
+            raise Error(f'{where}: must be an object')
+        if set(t) - TYPE_KEYS:
+            raise Error(f'{where}: unknown field(s) {", ".join(sorted(set(t) - TYPE_KEYS))}')
+        flow = t.get('phases')
+        if not _strs(flow) or not flow:
+            raise Error(f'{where}.phases: must be a non-empty list of phase names')
+        for ph in flow:
+            if ph not in phases:
+                raise Error(f'{where}.phases: {ph} is not a library phase')
+        idx = [order.index(ph) for ph in flow]
+        if any(a >= b for a, b in zip(idx, idx[1:])):
+            raise Error(f'{where}.phases: must follow the library order without repeats ({" · ".join(order)})')
+        actors = t.get('actors', {})
+        if not isinstance(actors, dict):
+            raise Error(f'{where}.actors: must map phase -> human or agent')
+        for ph, a in actors.items():
+            if ph not in flow or a not in ACTORS:
+                raise Error(f'{where}.actors.{ph}: must be a phase of the flow, set to human or agent')
+        shape = t.get('specShape')
+        if shape is not None:
+            if not isinstance(shape, dict) or set(shape) - {'count', 'rule'} or not any(phases[ph]['check'] == 'spec-shape' for ph in flow):
+                raise Error(f'{where}.specShape: an object with count and/or rule, on a type whose flow has a spec-shape phase')
+            n = shape.get('count')
+            if n is not None and (not isinstance(n, int) or isinstance(n, bool) or n < 1):
+                raise Error(f'{where}.specShape.count: must be a positive integer')
+            if 'rule' in shape and (not isinstance(shape['rule'], str) or shape['rule'] not in SHAPE_RULES):
+                raise Error(f'{where}.specShape.rule: unknown rule {shape["rule"]!r} (one of {", ".join(SHAPE_RULES)})')
+            if shape.get('rule') == 'test-first-lanes' and n != 2:
+                raise Error(f'{where}.specShape: test-first-lanes needs count 2')
+        if t.get('run', 'one-phase') not in RUNS:
+            raise Error(f'{where}.run: must be one-phase or until-waiting')
+        rules = t.get('rules', [])
+        if not _strs(rules) or any(r not in TYPE_RULES for r in rules):
+            raise Error(f'{where}.rules: unknown rule in {rules!r} (one of {", ".join(TYPE_RULES)})')
+        leadable = t.get('leadable', [])
+        if not _strs(leadable) or any(ph not in flow for ph in leadable):
+            raise Error(f'{where}.leadable: must name phases of the {typ} flow, got {leadable!r}')
+        for k in ('provisional', 'internal'):
+            if not isinstance(t.get(k, False), bool):
+                raise Error(f'{where}.{k}: must be true or false')
+        flows[typ] = list(flow)
+    internal = [typ for typ, t in types.items() if t.get('internal')]
+    if len(internal) != 1:
+        raise Error(f'flows.json: exactly one type must be internal (the flow of items with no type), found {len(internal)}')
+    return dict(max_attempts=ma, phases=phases, order=order, flows=flows, types=types, internal=internal[0])
+
+
+try:
+    _F = load_flows(FLOWS_FILE)
+except Error as _e:
+    print(json.dumps(dict(state='error', errors=[str(_e)]), indent=1))
+    sys.exit(1)
+# The names item_records.py and item_status.py read (st.PHASES, st.FLOWS, st.ORDER) keep their shapes.
+PHASES = _F['phases']           # phase -> {kind, actor, keys, check, hint}
+ORDER = _F['order']             # canonical order (ADR-0002 decision 2)
+FLOWS = _F['flows']             # type -> its phases, the internal type included
+TYPES = _F['types']             # type -> its flows.json entry
+INTERNAL = _F['internal']       # the flow of items with no `type` (every v5 item)
+MAX_ATTEMPTS = _F['max_attempts']   # failed attempts of a recorded agent phase before the item is blocked (design §3.1)
 
 
 # ----------------------------------------------------------------------------- frontmatter
@@ -166,8 +261,8 @@ def load_config(root):
     for typ, f in flows.items():
         if not isinstance(f, dict):
             raise Error(f'flows.{typ}: must be an object with waive and/or run')
-        if typ not in FLOWS or typ == 'legacy':
-            raise Error(f'flows.{typ}: unknown type (one of {", ".join(t for t in FLOWS if t != "legacy")})')
+        if typ not in FLOWS or typ == INTERNAL:
+            raise Error(f'flows.{typ}: unknown type (one of {", ".join(t for t in FLOWS if t != INTERNAL)})')
         for k in f:
             if k not in ('waive', 'run'):
                 raise Error(f'flows.{typ}.{k}: unknown setting (only waive and run)')
@@ -228,43 +323,44 @@ def load_item(root, item_abs):
 
 
 def spec_shape_problem(typ, specs, lanes):
-    """None when the specs have the type's shape; otherwise what is wrong (design §3.2, ADR-0004)."""
-    need = SPEC_SHAPE.get(typ)
+    """None when the specs have the type's shape (flows.json specShape); otherwise what is wrong (design §3.2, ADR-0004)."""
+    shape = TYPES[typ].get('specShape') or {}
+    need = shape.get('count')
     if not specs:
         return 'no specs yet'
     if need is not None and len(specs) != need:
         return f'{typ} items need {need} spec(s), found {len(specs)}'
-    if typ == 'bug':
-        a, b = sorted(specs)
-        la, lb = specs[a]['lane'], specs[b]['lane']
-        if la == lb or la not in (lanes.get(lb) or {}).get('deps', []):
-            return f'bug items are test-first: {a} (the failing test) and {b} (the fix) in two lanes, {b}\'s lane depending on {a}\'s'
+    rule = shape.get('rule')
+    return SHAPE_RULES[rule](typ, specs, lanes) if rule else None
+
+
+def test_first_lanes(typ, specs, lanes):
+    """Two specs in two lanes, the second's lane depending on the first's (ADR-0004)."""
+    a, b = sorted(specs)
+    la, lb = specs[a]['lane'], specs[b]['lane']
+    if la == lb or la not in (lanes.get(lb) or {}).get('deps', []):
+        return f'{typ} items are test-first: {a} (the failing test) and {b} (the fix) in two lanes, {b}\'s lane depending on {a}\'s'
     return None
 
 
 def derived_pass(phase, typ, specs, lanes=None):
-    sts = [s['status'] for s in specs.values()]
-    if phase == 'spec':
-        return spec_shape_problem(typ, specs, lanes or {}) is None
-    if not specs:
-        return False
-    if phase == 'approve':
-        return all(st in LATER for st in sts)
-    if phase == 'execute':
-        return all(st == 'done' for st in sts)
-    raise ValueError(phase)
+    """The phase's exit check from flows.json, by its registered name."""
+    check = PHASES[phase]['check']
+    if not check:
+        raise ValueError(phase)
+    return CHECKS[check](typ, specs, lanes or {})
 
 
 def reconcile(root, item_abs, cfg):
     slug = os.path.basename(item_abs.rstrip('/'))
     it = load_item(root, item_abs)
     fm = it['fm']
-    typ = fm.get('type') or 'legacy'
+    typ = fm.get('type') or INTERNAL
     out = dict(item=slug, path=os.path.relpath(item_abs, root), title=it['title'] or slug, type=typ, phase=None, state=None, why='',
                waived={}, run=None, specs={}, lanes={}, errors=[], dirty=[])
-    if typ not in FLOWS or typ == 'legacy' and fm.get('type'):
+    if typ not in FLOWS or typ == INTERNAL and fm.get('type'):   # the internal type is never written
         raise Error(f'{slug}: unknown type {typ!r}')
-    out['run'] = (cfg['flows'].get(typ) or {}).get('run') or RUN_DEFAULT.get(typ, 'one-phase')
+    out['run'] = (cfg['flows'].get(typ) or {}).get('run') or TYPES[typ].get('run', 'one-phase')
 
     waivers = dict((cfg['flows'].get(typ) or {}).get('waive') or {})
     item_w = fm.get('waivers') or {}
@@ -300,21 +396,22 @@ def reconcile(root, item_abs, cfg):
             rec = it['records'].get(ph) or {}
             if rec.get('exit') == 'pass':
                 continue
-            # Legacy items predate records: today's /speclane:finalize leaves reports/validation-<date>.md.
-            if ph == 'finalize' and typ == 'legacy' and it['validated']:
+            # A type rule can pass a record phase without its record: legacy items predate records, and
+            # today's /speclane:finalize leaves reports/validation-<date>.md (legacy-finalize-report).
+            if any(TYPE_RULES[r](ph, it) for r in TYPES[typ].get('rules', [])):
                 continue
             attempt = int(rec['attempt']) if str(rec.get('attempt') or '').isdigit() else 1
             if rec.get('exit') == 'fail' and p['actor'] == 'agent' and attempt >= MAX_ATTEMPTS:
                 out.update(phase=ph, state='blocked', why=f'{ph} failed {attempt} times: {rec.get("why") or "see its record"}')
                 return finish(out, specs, it)
         out['phase'] = ph
-        actor = 'human' if ph == 'spec' and typ in SPEC_BY_HUMAN else p['actor']
+        actor = (TYPES[typ].get('actors') or {}).get(ph, p['actor'])
         if actor == 'human':
             drafts = ', '.join(k for k, s in specs.items() if s['status'] == 'draft')
-            out.update(state='waiting-on-human', why=HUMAN_HINT.get(ph, '').format(slug=slug, ids=drafts or '-'))
+            out.update(state='waiting-on-human', why=p['hint'].format(slug=slug, ids=drafts or '-'))
         else:
             out['state'] = 'active'
-        if ph == 'spec' and specs:
+        if p['check'] == 'spec-shape' and specs:
             out['why'] = spec_shape_problem(typ, specs, lanes) or out['why']
         return finish(out, specs, it)
     out.update(state='done')
