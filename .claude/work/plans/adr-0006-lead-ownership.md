@@ -1,7 +1,7 @@
 # Implementation Plan: ADR-0006 lead ownership after doc-set acceptance
 
 > **Goal**: Build ADR-0006: a recorded doc-set acceptance lets a lead session own `spec` and `approve` on opted-in item types, behind script guards, with every lead decision logged.
-> **Status**: Revision 5, which adds the `deferred` spec status you approved (Decision 18, lane D). It still waits for your confirmation of `reopen --lead` (Decision 17). Revisions 2 and 3 were approved on 2026-12-08: revision 2 approved with `--until finalize` kept; revision 3 adds your decision that the lead can update specs (Decisions 13, 17); revision 4 closes the holes an independent review of revision 3 found (see "Review of revision 3"). Build gated on the parallel-lanes merge.
+> **Status**: Revision 6. You dropped `reopen --lead` (2026-12-08), so the lead edits drafts only. Revision 5 added the `deferred` spec status you approved (Decision 18, lane D). Revisions 2 and 3 were approved on 2026-12-08: revision 2 approved with `--until finalize` kept; revision 3 adds your decision that the lead can update specs (Decisions 13, 17); revision 4 closes the holes an independent review of revision 3 found (see "Review of revision 3"). Build gated on the parallel-lanes merge.
 > **Created**: 2026-12-08
 > **Base**: `origin/main` at `46d9704` (release 0.2.0). Line references below are at that commit (checked by the reviewers).
 > **Hard prerequisite**: the parallel-lanes work item (branch `claude/vigorous-raman-628493`) is merged to `main` before `/speclane:init` runs on this plan. See Execution Order and Risks.
@@ -29,7 +29,7 @@ On a project that sets `flows.feature.lead: true` (or `flows.refactor.lead: true
 - `item_state.py` reports `spec` (feature, refactor) and `approve` (feature only) as `active`, owned by the lead, and says why lead mode is off when it is off.
 - `/speclane:next` runs `item_records.py lead-check`, stops on failure, follows `/speclane:init`'s guarded `--lead` mode, and approves traced, hand-off-clean specs with `item_records.py approve --lead`.
 - Each approval says who gave it (`approved_by: lead`; no key means you).
-- The lead can update its draft specs, re-checked by the hand-off check each time, and reopen specs it approved with `item_records.py reopen --lead`.
+- The lead can update its draft specs, re-checked by the hand-off check each time. It doesn't reopen specs that are already approved.
 - Each lead decision is in `{item}/decisions.md`, written by a script and committed; a change that is yours stops that phase with an open question.
 - `/speclane:next {item} --until finalize` loops the item and stops before finalize, at any gate of yours, on any board-imported answer before a phase acts on it, and on any ask-tier ADR.
 - A spec you deliberately leave unbuilt can be `deferred` (Decision 18). Execute skips it, specs that depend on it wait and name it, and finalize's done gate passes with it listed in the validation report. This applies with or without lead mode.
@@ -102,7 +102,7 @@ On a project that sets `flows.feature.lead: true` (or `flows.refactor.lead: true
 ### Decision 9: The hand-off gate needs a positive, content-bound signal
 
 **Context**: Reviewers found two holes: a report with `## Unparsed output` has no Blockers table, so "no Blockers row" passed every spec; and mtime comparisons break after checkout, rebase, or a failed commit's rollback (`scripts/item_records.py:84-91` rewrites files).
-**Decision**: In `--lead` mode init doesn't write `reports/handoff-check.md` itself. It saves the agent's final JSON block to a temporary file and runs `item_records.py handoff-record {item} --json <file>`. That script writes the report in init's step 5 format and adds `**Round**: N` and `**Checked**: SPEC-001=<hash>, …` for **every** draft. The hash is `git hash-object --no-filters` of the whole spec file, frontmatter included. The script commits the report and every draft together. A spec passes the gate when: the report has no `## Unparsed output`; the spec id is on the `**Clean**:` line, or appears only in Warnings or Notes; and its current `git hash-object` equals its `**Checked**` hash. `approve --lead` writes `approved_by`, which changes the hash; that is fine, because the gate applies only to drafts. `reopen --lead` restores the draft's bytes, so an unedited reopened spec needs no new check.
+**Decision**: In `--lead` mode init doesn't write `reports/handoff-check.md` itself. It saves the agent's final JSON block to a temporary file and runs `item_records.py handoff-record {item} --json <file>`. That script writes the report in init's step 5 format and adds `**Round**: N` and `**Checked**: SPEC-001=<hash>, …` for **every** draft. The hash is `git hash-object --no-filters` of the whole spec file, frontmatter included. The script commits the report and every draft together. A spec passes the gate when: the report has no `## Unparsed output`; the spec id is on the `**Clean**:` line, or appears only in Warnings or Notes; and its current `git hash-object` equals its `**Checked**` hash. `approve --lead` writes `approved_by`, which changes the hash; that is fine, because the gate applies only to drafts.
 - **What this guards:** the lead can't change a draft after its check without `approve --lead` refusing it. The lead could still fabricate the JSON it passes in. Like every guard in ADR-0006 decision 4, this one catches mistakes, not intent. The report's commit, next to the drafts it covers, is what review reads.
 - **Rounds:** `**Round**` counts `handoff-record` runs since the item's last `approve --lead` commit (or since the spec phase began). At round 3 with blockers left, the item reads `waiting-on-human`: "hand-off blockers after 3 rounds: …".
 
@@ -171,21 +171,14 @@ Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `sta
 **Context**: Revision 2 let the lead fix drafts once, after a failed hand-off check. You decided that lead mode should be able to update specs. An independent review of revision 3 found ways an update could reach something you approved: README `type`, a citation edited out, a spec you deleted, a reopen during execute. Revision 4 closes them.
 **Decision**: On an item where `lead.on` is true (feature or refactor):
 - **Drafts the lead owns:** the lead may edit a draft while the item's phase is `spec`, or `approve` with `actor: lead`. Every round ends with `handoff-record` (Decision 9), so `approve --lead` refuses any spec edited after its check.
-- **The `status:` line:** the lead never changes a spec's `status:` line by hand. Only `approve --lead` and `reopen --lead` move it on the lead path, and only `defer`/`undefer` (yours) set or clear `deferred` (Decision 18).
+- **The `status:` line:** the lead never changes a spec's `status:` line by hand. Only `approve --lead` moves it on the lead path, and only `defer`/`undefer` (yours) set or clear `deferred` (Decision 18).
 - **Drafts waiting on you:** once `item_state.py` lists a draft as waiting for your approval (every refactor draft after the lead's init run; a feature draft held for you under Decision 6), the lead doesn't edit it. A needed change goes through `decision --tier ask`. The runbook says your hand approval covers the text whose hash is on the `**Checked**:` line.
-- **Specs the lead approved:** `item_records.py reopen --lead <item> <spec>...` sets `status: approved` back to `draft` and removes `approved_by: lead`. It updates the spec's row in the README `## Specifications` table in the same commit. It is all or nothing, and refuses unless:
-  - reconcile reports `phase: approve`;
-  - the spec has `approved_by: lead` and status `approved` (so not one you approved, and not `committed`, `done`, `blocked` or `skipped`);
-  - no commit on any local or remote branch carries the exact trailer `Spec: <item>/SPEC-NNN` (`git log --branches --remotes --format=%H%x09%(trailers:key=Spec,valueonly)`, the match execute uses; `--all` would include the shared `refs/stash`);
-  - no `refs/heads/speclane/<item>/*` lane branch exists;
-  - lead is on, `elsewhere` is unset, and the session isn't on a `speclane/` branch.
-  The code is the record: a change after code exists goes into a new spec.
+- **Specs the lead approved:** the lead doesn't change them; a spec only moves forward on the lead path (ADR-0003). If one needs a change, the lead logs it with `decision --tier ask`, which stops the phase for you. You either set the spec back to `draft` by hand (removing `approved_by`), or the change goes into a new spec or a new item. You dropped `reopen --lead` on 2026-12-08.
 - **Scope of an update:** an update keeps the spec's id and title equal to its plan row, or the spec stops tracing and needs you (Decision 8). Ask-tier is decided from every version of the spec and its plan row (Decision 7), so editing a citation out changes nothing. Each update is logged with `item_records.py decision` and tiered by ADR-0006 decision 5. An update that changes what the accepted plan or an accepted ADR says is `--tier ask`.
 - **New specs:** the lead may add a draft only for a plan row whose spec file never existed (`git log --branches --remotes -- '{item}/specs/SPEC-NNN-*'` is empty). A row whose spec was deleted is untraced, so you approve its spec if one comes back.
 - **README:** the lead edits only the `## Specifications` and lanes tables. `lead_status()` compares README `type` and `waivers` with their values at the decide record's commit. A difference turns lead mode off ("README type or waivers changed since your acceptance").
 - **Your approvals:** reconcile reports `state: error` for a spec at `status: approved` without `approved_by` whose body differs from the last committed version that had `status: approved` ("SPEC-003 changed after you approved it"). Approvals you never commit aren't covered, so the runbook says to commit your approvals.
-- **Needs your confirmation:** `reopen` moves a spec backwards. ADR-0003 and execute (`skills/execute/SKILL.md:24`) only know forward moves, and ADR-0006's Consequences justify only `approve --lead` writing frontmatter. The plan reads "the lead can update specs" as covering reopen; SPEC-011 adds a note to ADR-0006's Consequences saying so. If you don't want that, drop `reopen` (SPEC-006's second half) and the lead edits drafts only.
-**Rationale**: Ownership of `spec` means the lead can correct its own drafts. Hash-bound, script-written checks, citation history and git-based guards keep each correction re-checked and visible. Your approvals, deleted specs and landed code stay out of the lead's reach.
+**Rationale**: Ownership of `spec` means the lead can correct its own drafts. Hash-bound, script-written checks, citation history and git-based guards keep each correction re-checked and visible. Approved specs (yours and the lead's), deleted specs and landed code stay out of the lead's reach.
 
 ### Decision 18: A `deferred` spec status, set only by you (revision 5; you approved it 2026-12-08)
 
@@ -196,11 +189,11 @@ Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `sta
 3. **Delete the spec and re-add it later** - no code, but it loses the spec's history and, under Decision 17, a re-added spec is yours to approve anyway.
 **Decision**: Option 1.
 - **Setting it:** `item_records.py defer <item> <SPEC-NNN> --reason TEXT` sets `status: deferred` and adds `deferred_reason: "<text>"` after the `status:` line. It updates the spec's README `## Specifications` row, and commits both files: `chore(items): <slug> defer SPEC-NNN`. The reason is required and made one line, as ADR-0005 decision 5 sanitises answers.
-- **Which specs:** only a spec at `draft` or `approved`, with no commit on any local or remote branch whose exact `Spec` trailer is `<item>/SPEC-NNN` (the same match as Decision 17's reopen), no lane branch `speclane/<item>/*`, and `elsewhere` unset. A spec whose code landed can't be deferred: the code is the record.
+- **Which specs:** only a spec at `draft` or `approved`, with no commit on any local or remote branch whose exact `Spec` trailer is `<item>/SPEC-NNN` (`git log --branches --remotes --format=%H%x09%(trailers:key=Spec,valueonly)`, the match execute uses; `--all` would include the shared `refs/stash`), no lane branch `speclane/<item>/*`, and `elsewhere` unset. A spec whose code landed can't be deferred: the code is the record.
 - **Which types:** `feature`, `refactor` and legacy items. `bug` is refused, because its two specs are the fails-before/passes-after pair (ADR-0004). `chore` is refused, because its one spec is the whole item.
 - **Clearing it:** `item_records.py undefer <item> <SPEC-NNN>` sets `status: draft`, removes `deferred_reason`, updates the README row and commits. It refuses once the item has a finalize `pass` record: start a new item for the deferred work, or `--redo finalize` first.
 - **`approved_by` doesn't survive:** `defer` removes any `approved_by` line, so an undeferred draft carries no stale lead approval. A draft needs approval again (yours, or the lead's under Decision 10 when the spec traces).
-- **Only you:** like `accepted_by: human`, this is a convention backed by the commit (ADR-0006 decision 4). The state script's pre-flight checks it: a `deferred` spec is an error unless it has a `deferred_reason`, its file matches HEAD, and the last commit that changed its `status:` line (`git log -1 -G'^status:' -- <spec>`) has the subject `chore(items): <slug> defer SPEC-NNN`. A hand-written `status: deferred`, from the lead or anyone, fails pre-flight. `defer` and `undefer` require `--by human`. Init, `/speclane:next` and the lead path never run them (an exact sentence in each skill, static-tested). `approve --lead` and `reopen --lead` refuse a deferred spec because it isn't `draft` or `approved`. Decision 17's lead edits cover drafts only, so a deferred spec is outside them.
+- **Only you:** like `accepted_by: human`, this is a convention backed by the commit (ADR-0006 decision 4). The state script's pre-flight checks it: a `deferred` spec is an error unless it has a `deferred_reason`, its file matches HEAD, and the last commit that changed its `status:` line (`git log -1 -G'^status:' -- <spec>`) has the subject `chore(items): <slug> defer SPEC-NNN`. A hand-written `status: deferred`, from the lead or anyone, fails pre-flight. `defer` and `undefer` require `--by human`. Init, `/speclane:next` and the lead path never run them (an exact sentence in each skill, static-tested). `approve --lead` refuses a deferred spec because it isn't `draft`. Decision 17's lead edits cover drafts only, so a deferred spec is outside them.
 - **Execute (state script):**
   - `deferred` joins `STATUSES`.
   - A deferred spec is never sent to the workflow.
@@ -240,7 +233,7 @@ Then, in one `commit_writes` (`scripts/item_records.py:70-96`): each spec's `sta
 scripts/
 ├── item_state.py      lead in load_config; resolve_entries(); lead_status(); lead_approvable(); reconcile() emits lead,
 │                      actor, board_answers; hints; checkout_for_reading keeps docs/adr/
-└── item_records.py    write validates accepted_*; lead-check; approve --lead; handoff-record; reopen --lead; decision; decisions; main() dispatch
+└── item_records.py    write validates accepted_*; lead-check; approve --lead; handoff-record; decision; decisions; main() dispatch
 skills/
 ├── init/SKILL.md      Lead mode (--lead) section; frontmatter unchanged
 ├── init/spec-template.md   status comment mentions approved_by
@@ -279,7 +272,6 @@ def lead_approvable(root, item_abs, lead, specs) -> dict   # {spec_id: reason | 
 # scripts/item_records.py  (CLI; JSON out; exit 0 ok, 1 refused/error with errors[])
 #   lead-check <item>
 #   approve --lead <item> <SPEC-NNN>...
-#   reopen --lead <item> <SPEC-NNN>...     (lead-approved, uncommitted specs back to draft)
 #   handoff-record <item> --json FILE      (lead mode: writes and commits reports/handoff-check.md with hashes)
 #   defer <item> <SPEC-NNN> --by human --reason TEXT   /   undefer <item> <SPEC-NNN> --by human   (yours only)
 #   decision <item> --tier fits|extends|ask --adr ADR-NNNN|none --text TEXT
@@ -313,7 +305,7 @@ approved_by: lead
 | SPEC-003 | Lead status and spec phase | P0 | SPEC-002 |
 | SPEC-004 | Lead approvable specs | P0 | SPEC-003 |
 | SPEC-005 | Lead-check and approve --lead commands | P0 | SPEC-004 |
-| SPEC-006 | Hand-off record and reopen commands | P0 | SPEC-005 |
+| SPEC-006 | Hand-off record command | P0 | SPEC-005 |
 | SPEC-007 | Decisions log commands | P1 | SPEC-006 |
 | SPEC-008 | Init lead mode | P0 | SPEC-007 |
 | SPEC-009 | Next lead path | P0 | SPEC-008 |
@@ -363,10 +355,11 @@ approved_by: lead
   - A commit rejected by a hook leaves every spec as it was, and a retry after fixing the hook succeeds.
   - After `approve --lead`, execute's state script with `--write` keeps `approved_by: lead` (regression for parallel lanes' SPEC-003 promise).
   - `git grep -n "approved_by: lead" -- scripts` matches only `item_records.py`. `tests/run.sh` passes.
-- **SPEC-006 Hand-off record and reopen commands** — `scripts/item_records.py` (`handoff-record`, `reopen --lead`, docstring), tests.
+- **SPEC-006 Hand-off record command** — `scripts/item_records.py` (`handoff-record`, docstring), tests.
   - `handoff-record <item> --json f.json` writes `reports/handoff-check.md` in init's step 5 format plus `**Round**` and `**Checked**` for every draft (`git hash-object --no-filters`), and commits the report with every draft; unparsable JSON writes `## Unparsed output` and nothing is approvable. `**Round**` counts up per run and resets after an `approve --lead` commit.
-  - `reopen --lead <item> SPEC-002` on an `approved` spec with `approved_by: lead` sets `status: draft`, removes the `approved_by` line, keeps every other frontmatter line byte for byte, updates the README Specifications row, and commits those two files only. The unedited spec is approvable again without a new check; once edited, `approve --lead` refuses it until `handoff-record` runs.
-  - `reopen` refusals (exit 1, reason named, no file changed): no `approved_by: lead`; status `committed`, `done`, `blocked` or `skipped`; a `Spec: <item>/SPEC-002` trailer on any branch; a `speclane/<item>/A` branch exists; phase not `approve`; lead off; `elsewhere` set; session on a `speclane/` branch; unknown id; bare `reopen` without `--lead`. One refused spec refuses the call.
+  - After `handoff-record`, editing a draft makes `approve --lead` refuse it (hash differs) until `handoff-record` runs again.
+  - Refused (exit 1, nothing written) when lead is off, `elsewhere` is set, or the session is on a `speclane/` branch.
+  - `git grep -n reopen -- scripts skills` finds no `reopen` command.
   - `tests/run.sh` passes.
 - **SPEC-007 Decisions log commands** — `scripts/item_records.py` (`decision`, `decisions`), tests.
   - `decision <item> --tier fits --adr ADR-0006 --text x` appends `- <today> · fits · ADR-0006 · x` and commits only `decisions.md`.
@@ -377,13 +370,13 @@ approved_by: lead
   - `tests/run.sh` passes.
 - **SPEC-008 Init lead mode** — `skills/init/SKILL.md`, `skills/init/spec-template.md`, `tests/static_test.py`.
   - Init's frontmatter keeps `disable-model-invocation: true` and `user-invocable: true` (static test).
-  - The lead-mode section runs `item_records.py lead-check` before any `Write`/`Edit` (static test checks order), uses the accepted plan as source, lets the lead update drafts with one hand-off dispatch per round and stops after three rounds with blockers, rewrites the `**Checked**:` line each round, records each round with `item_records.py handoff-record` and never writes `reports/handoff-check.md` with `Write` or `Edit`, names `reopen --lead` for a lead-approved spec, calls `approve --lead`, and says refactor stops at drafts (static test greps each).
+  - The lead-mode section runs `item_records.py lead-check` before any `Write`/`Edit` (static test checks order), uses the accepted plan as source, lets the lead update drafts with one hand-off dispatch per round and stops after three rounds with blockers, rewrites the `**Checked**:` line each round, records each round with `item_records.py handoff-record` and never writes `reports/handoff-check.md` with `Write` or `Edit`, says the lead never changes a spec it approved (a change is `decision --tier ask`), calls `approve --lead`, and says refactor stops at drafts (static test greps each).
   - The section contains the exact sentence "Never write `accepted_by`, `approved_by`, or any file under `phases/` yourself." (static test).
   - The template's `status:` comment names `approved_by: lead` and "no key = you".
   - `tests/run.sh` passes.
 - **SPEC-009 Next lead path** — `skills/next/SKILL.md`, `tests/static_test.py`.
   - `allowed-tools` includes `Write`, `Edit` and `Agent`; `:19`'s and `:98`'s rules carry the lead-mode exception naming exactly draft spec files under `specs/`, the README `## Specifications` and lanes tables, and `context/PLAN.md`, and excluding `reports/handoff-check.md` and README frontmatter (static tests).
-  - A §3c note for lead spec updates: edit only drafts the lead owns (Decision 17), end with `handoff-record`, and use `reopen --lead` for a lead-approved spec; never edit a draft waiting on you.
+  - A §3c note for lead spec updates: edit only drafts the lead owns (Decision 17), end with `handoff-record`; never edit a draft waiting on you or a spec already approved.
   - §3c row for `active`, `spec`, `actor: lead`: run `lead-check`, stop on exit 1, then `Read` `${CLAUDE_PLUGIN_ROOT}/skills/init/SKILL.md` and follow it with `${CLAUDE_SKILL_DIR}` as `${CLAUDE_PLUGIN_ROOT}/skills/init` and `$ARGUMENTS` as `{item} --lead` (static test: `lead-check` precedes the init read).
   - Row for `active`, `approve`, `actor: lead`: run `approve --lead` on the approvable drafts; print refusals.
   - The skill forbids writing `accepted_by`, names `item_records.py decision` (with `--tier ask` for a change that is yours) and `decisions` for PR bodies.
@@ -394,11 +387,10 @@ approved_by: lead
   - The skill documents `--until finalize`: refused unless `lead-check` passes; other values refused; stop checks between §3b and §3c on every pass including the first; the five stops in Decision 14's order (static test asserts order).
   - `argument-hint` includes `--until finalize`; the section says the loop never pushes, opens a PR, merges or rewrites history.
   - `tests/run.sh` passes.
-- **SPEC-011 Lead mode docs** — `docs/work-item-flows/design.md`, `docs/runbook.md`, `README.md`, `CHANGELOG.md`, and one-line notes in `docs/adr/0006-…md` and `docs/adr/0003-…md`.
-  - Design §3.2 rows 4-7 name the opted-in actors and the decide keys; §3.4 lists `decisions.md`; §3.5 shows the decide record from Key Interfaces; §4.2 describes the lead path, lead spec updates, `reopen --lead` and `--until finalize`; §5 shows `flows.feature.lead`.
-  - The runbook has a "Lead mode" section: opt-in; the full decide command with `--by human`; adding acceptance to an existing decide record needs `redo decide` (which deletes later records); commit your hand approvals; your approval covers the hash on the `**Checked**:` line; how the lead updates drafts and when it may `reopen`; a feature needs a review record; drafts prompt under `.claude/`; `decisions.md` and PR "Decisions made"; a hand-unblocked lead-approved spec keeps `approved_by: lead`; run `decision` from the session worktree; what stays yours (finalize, merge, ask-tier, refactor approval).
+- **SPEC-011 Lead mode docs** — `docs/work-item-flows/design.md`, `docs/runbook.md`, `README.md`, `CHANGELOG.md`.
+  - Design §3.2 rows 4-7 name the opted-in actors and the decide keys; §3.4 lists `decisions.md`; §3.5 shows the decide record from Key Interfaces; §4.2 describes the lead path, lead spec updates (drafts only) and `--until finalize`; §5 shows `flows.feature.lead`.
+  - The runbook has a "Lead mode" section: opt-in; the full decide command with `--by human`; adding acceptance to an existing decide record needs `redo decide` (which deletes later records); commit your hand approvals; your approval covers the hash on the `**Checked**:` line; how the lead updates drafts, and that a change to an approved spec comes to you; a feature needs a review record; drafts prompt under `.claude/`; `decisions.md` and PR "Decisions made"; a hand-unblocked lead-approved spec keeps `approved_by: lead`; run `decision` from the session worktree; what stays yours (finalize, merge, ask-tier, refactor approval).
   - `README.md` lists lead mode; `CHANGELOG.md` `## Unreleased` names every new command and key.
-  - ADR-0006 gains a dated note under Consequences: `reopen --lead` moves a lead-approved, uncommitted spec back to draft (your decision, 2026-12-08). ADR-0003 gets the same one-line note next to its ADR-0006 amendment.
   - `tests/run.sh` passes.
 
 - **SPEC-012 Deferred status in execute's state script** — `skills/execute/SKILL.md` (state script, States table, §4 print line, §7 summary), tests in `tests/scripts/test_scripts.py`.
@@ -419,7 +411,7 @@ approved_by: lead
   - `undefer <item> SPEC-009 --by human` sets `status: draft`, removes `deferred_reason`, updates the README row, and commits.
   - `defer` refusals (exit 1, reason named, no file changed): no `--reason` or an empty one; no `--by human`; status `committed`, `done`, `blocked`, `skipped` or already `deferred`; an exact `Spec: <item>/SPEC-009` trailer on any local or remote branch (a mention in a commit body doesn't count); a `speclane/<item>/*` branch; `elsewhere` set; a `bug` or `chore` item; unknown id.
   - `undefer` refuses a spec that isn't `deferred`, and refuses after a finalize `pass` record. A reason containing `\n` or U+2028 is stored on one line.
-  - After `defer`, `approve --lead` and `reopen --lead` refuse the spec.
+  - After `defer`, `approve --lead` refuses the spec.
   - `tests/run.sh` passes.
 - **SPEC-015 Finalize gate accepts deferred** — `skills/finalize/SKILL.md` (finalize script, report template), tests.
   - The finalize script exits 0 when every spec is `done` or `deferred` (no trailer commit), and its output lists `deferred: [{spec, reason}]`. It exits 1 when a deferred spec has a trailer commit, or when nothing is `done`.
@@ -448,7 +440,7 @@ approved_by: lead
 - **Rule 1:** in-lane order follows `depends_on`. **Rule 2:** B depends on A (SPEC-008 → SPEC-007), C on B (SPEC-011 → SPEC-010), D on C (SPEC-012 → SPEC-011). **Rule 3:** SPEC-007, SPEC-010 and SPEC-011 are last in A, B and C. **Rule 4:** A → B → C → D is acyclic. **Rule 5:** no lane is purely mechanical, so every worker is `default`.
 - **Shared files:** `scripts/item_state.py` (001-004, 010), `scripts/item_records.py` (002, 005, 006, 007), `tests/static_test.py` (008-010), `skills/next/SKILL.md` (009, 010, 016), `skills/init/` (008, 016), `docs/runbook.md` and `CHANGELOG.md` (011, 016), `skills/execute/SKILL.md` (012), `scripts/item_state.py` and `item_status.py` also in 013, `scripts/item_records.py` also in 014. Lane D comes after C, so it builds on the lead specs and documents both. Each pair shares a lane or sits in dependent lanes.
 - **Why lane D is last:** the deferred status doesn't need lead mode, but its files overlap lanes A-C. The whole item merges as one PR, so running D last costs nothing at release and keeps every shared file in one chain.
-- **Size:** each spec has at most 4 non-test files and at most 6 functional criteria, except SPEC-011 and SPEC-016. Both are docs-and-text sweeps over 6 files: SPEC-011 because two files get one-line ADR notes, SPEC-016 because it adds exact sentences to two skills. SPEC-004 and SPEC-005 split revision 1's heaviest specs.
+- **Size:** each spec has at most 4 non-test files and at most 6 functional criteria, except SPEC-016, a docs-and-text sweep over 6 files that adds exact sentences to two skills. SPEC-004 and SPEC-005 split revision 1's heaviest specs.
 
 ---
 
@@ -501,7 +493,7 @@ Lane D: SPEC-012 → 013 → 014 → 015 → 016
 - [ ] All sixteen specs `done`, each one commit (plus fix rounds) under its `Spec:` trailer
 - [ ] `tests/run.sh` passes; `claude plugin validate .` passes
 - [ ] A scratch project without `flows.<type>.lead` behaves as before (existing tests unchanged)
-- [ ] **Live check** in a scratch repo with `flows.feature.lead: true` and `flows.refactor.lead: true`: (a) a refactor item with a hand-written decide record: `/speclane:next` runs `lead-check`, drafts through init `--lead`, and stops at `approve`, waiting on you; (b) a feature item with hand-written decide and review records and an accepted plan: drafts, approves with `approved_by: lead`, `reopen --lead` sends one spec back, the lead edits it, `handoff-record` runs and it is approved again, and `--until finalize` stops at finalize; (c) without the decide record, both stop at `spec`, waiting on you, with the acceptance hint
+- [ ] **Live check** in a scratch repo with `flows.feature.lead: true` and `flows.refactor.lead: true`: (a) a refactor item with a hand-written decide record: `/speclane:next` runs `lead-check`, drafts through init `--lead`, and stops at `approve`, waiting on you; (b) a feature item with hand-written decide and review records and an accepted plan: drafts, approves with `approved_by: lead`, the lead edits one draft after its check, `approve --lead` refuses it until `handoff-record` runs again, and `--until finalize` stops at finalize; (c) without the decide record, both stop at `spec`, waiting on you, with the acceptance hint
 - [ ] **Live check, deferred:** in a scratch legacy item, `defer` one draft that another spec depends on. Execute runs the rest and names the held spec. Finalize passes, and its report lists the deferred spec.
 - [ ] Rollback: `undefer` any deferred spec, then revert the merge commit. Opted-in projects then fail pre-flight on `flows.<type>.lead` until they remove it; `approved_by: lead` and `decisions.md` stay as inert text
 - [ ] Code review passed; `CHANGELOG.md` `## Unreleased` updated (the version bump is the release PR's)
@@ -562,7 +554,7 @@ A fresh subagent reviewed only revision 3's changes (Decision 17, SPEC-006, the 
 | Status line cites only Decision 13 | suggestion | Fixed |
 | Renumbering | — | Checked out: chain, lanes, rules 1-5, shared files, references |
 
-**For you to confirm:** `reopen --lead` (a backward move ADR-0003 and execute don't know). Approving revision 4 keeps it and adds ADR notes. To drop it, remove `reopen` from SPEC-006 and Decision 17.
+**Settled in revision 6 (dropped):** `reopen --lead` (a backward move ADR-0003 and execute don't know). Approving revision 4 keeps it and adds ADR notes. To drop it, remove `reopen` from SPEC-006 and Decision 17.
 
 ## Review of revision 5 (2026-12-08)
 
@@ -584,4 +576,8 @@ A fresh subagent reviewed only revision 5's changes (Decision 18, the deferred s
 | `deferred_reason` needs a path to the views | suggestion | Named fields in the state script and `reconcile` |
 | Stale "blocked or draft" text in execute | suggestion | SPEC-012 |
 | Ship lane D as its own item | suggestion | Not taken: it was asked for in this plan; noted under Risks |
+
+## Revision 6 (2026-12-08): `reopen --lead` dropped
+
+You chose to drop `reopen --lead`. The lead edits drafts only. A change to a spec that is already approved, by you or by the lead, comes to you through `decision --tier ask`. Removed: `reopen` from Decision 17, SPEC-006 (now the hand-off record command only), the init and next text, the live check, Key Interfaces, and SPEC-011's ADR notes. No spec moves backwards on the lead path, so ADR-0003 and execute's forward-only model need no amendment. The review rows above that mention `reopen` record what was found at the time.
 
