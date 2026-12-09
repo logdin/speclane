@@ -1,0 +1,9 @@
+{
+  "$schema": "../schema/speclane.schema.json",
+  "contextFiles": ["docs/runbook.md"],
+  "commands": {
+    "test": "tests/run.sh",
+    "analyze": "claude plugin validate ."
+  },
+  "highRisk": ["workflows/execute.js", "skills/execute/SKILL.md"]
+}

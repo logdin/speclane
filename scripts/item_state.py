@@ -400,12 +400,16 @@ def scan(root, only=None):
     uncommitted approvals count. Any other branch that holds items is read through a temporary
     detached worktree, removed afterwards."""
     cur = current_branch(root)
+    if cur.startswith('speclane/'):            # a lane worktree: the fallback below would read the lane branch as current
+        raise Error('run this from the session worktree, not a lane worktree')
     wts = worktrees(root)
     work_dir = load_config(root)['workDir']
     copies, seen_root = [], False
     # Full ref names: with a tag of the same name, %(refname:short) would say heads/<b>.
     _, refs = git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads')
     for ref in refs.splitlines():
+        if ref.startswith('refs/heads/speclane/'):   # parallel-run lane branches: never a copy of an item
+            continue
         b = ref[len('refs/heads/'):]
         if b in wts:
             if os.path.isdir(wts[b]):           # a worktree whose folder is gone is skipped

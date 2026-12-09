@@ -1,6 +1,6 @@
 ---
 name: execute
-description: Execute a speclane work item's approved specs. Pre-flight and reconcile state from git, run lanes one at a time through the speclane execute workflow, record results, and converge each lane.
+description: Execute a speclane work item's approved specs. Pre-flight and reconcile state from git, run lanes through the speclane execute workflow (one at a time, or in parallel waves of lane worktrees when maxParallelLanes is 2 or more), record results, converge each lane, and merge each wave's lanes back.
 argument-hint: {work-item} [SPEC-ID] [--dry-run]
 user-invocable: true
 allowed-tools:
@@ -19,7 +19,7 @@ allowed-tools:
 
 Execute: **$ARGUMENTS**
 
-> **Project config**: first `Read` `${CLAUDE_PROJECT_DIR}/.claude/speclane.json` (schema: `${CLAUDE_PLUGIN_ROOT}/schema/speclane.schema.json`, docs: `${CLAUDE_PLUGIN_ROOT}/docs/config.md`). Take `workDir` from it (default `.claude/work`); below, `{workDir}` means that value. If the file is missing, every default applies: say so once and continue. The state script reads the same file itself and passes `commands`, `derivedFiles`, `contextFiles`, `mcpTools` and `graderModel` to the workflow, so never copy them by hand.
+> **Project config**: first `Read` `${CLAUDE_PROJECT_DIR}/.claude/speclane.json` (schema: `${CLAUDE_PLUGIN_ROOT}/schema/speclane.schema.json`, docs: `${CLAUDE_PLUGIN_ROOT}/docs/config.md`). Take `workDir` from it (default `.claude/work`); below, `{workDir}` means that value. If the file is missing, every default applies: say so once and continue. The state script reads the same file itself and passes `commands`, `derivedFiles`, `contextFiles`, `mcpTools` and `graderModel` (plus `maxParallelLanes` and `worktreeDir`, only when the file sets them) to the workflow, so never copy them by hand.
 > **Grader model**: converge runs on `graderModel` (default: the agent's pinned `claude-opus-4-6`). Lane workers run on your session model. The state script passes it to the workflow as is; never change it. If it names the model you are running on (the default-lane workers' model), print one line before the run: "Warning: graderModel equals the session model, so converge isn't cross-model for default lanes." Then carry on.
 > **State model**: git is the authority. A spec's `Spec: <item>/SPEC-NNN` commit trailer says its code landed. Frontmatter is a cache this skill reconciles forward, and **this skill is its only writer** (workers write code and commits only). You (the user) write `draft → approved` and unblock.
 
@@ -73,6 +73,7 @@ if os.path.exists(cfg_path):
 settings = dict(workDir=cfg.get('workDir', '.claude/work'), contractFile=os.path.join(skill_dir, 'SKILL.md') if skill_dir else '',
                 commands=cfg.get('commands', {}), derivedFiles=cfg.get('derivedFiles', []),
                 contextFiles=cfg.get('contextFiles', []), mcpTools=cfg.get('mcpTools', []), graderModel=cfg.get('graderModel'))
+settings.update({k: cfg[k] for k in ('maxParallelLanes', 'worktreeDir') if k in cfg})  # only when set: output unchanged without them
 if not os.path.isdir(os.path.join(item, 'specs')):
     out['errors'].append(f'{item}: no specs/ folder (wrong item name, or workDir in .claude/speclane.json)'); print(json.dumps(out, indent=1)); sys.exit(1)
 # ---- §1 Pre-flight: parse specs + README, check v5 format and lane rules 1-5
@@ -126,15 +127,29 @@ if not out['errors']:
     for n in lanes:
         c = cyc(n)
         if c: out['errors'].append('rule 4: lane cycle ' + ' -> '.join(c)); break
+for head, what in (('MERGE_HEAD', 'merge'), ('CHERRY_PICK_HEAD', 'cherry-pick'), ('REVERT_HEAD', 'revert'), ('rebase-merge', 'rebase'), ('rebase-apply', 'rebase')):
+    gp = subprocess.run(['git', 'rev-parse', '--git-path', head], capture_output=True, text=True, cwd=root).stdout.strip()
+    if gp and os.path.exists(os.path.join(root, gp)):
+        out['errors'].append(f'a {what} is in progress in the main tree: finish or abort it (git {what} --continue / --abort), then re-run'); break
 if out['errors']:
     print(json.dumps(out, indent=1)); sys.exit(1)
-# ---- §2 Reconcile: commits from exact trailer values; forward-only status moves
-log = subprocess.run(['git', 'log', '--format=%H%x09%(trailers:key=Spec,valueonly)'], capture_output=True, text=True).stdout
+# ---- §2 Reconcile: commits from exact trailer values (HEAD and this item's lane branches); forward-only status moves
+def trailers(*revs):  # [(sha, specId)] for this item's Spec: trailers, newest first
+    log = subprocess.run(['git', 'log', *revs, '--format=%H%x09%(trailers:key=Spec,valueonly)'], capture_output=True, text=True, cwd=root).stdout
+    res = []
+    for line in log.splitlines():
+        if '\t' not in line: continue
+        sha, val = line.split('\t', 1)
+        if val.strip().startswith(slug + '/'): res.append((sha, val.strip()[len(slug) + 1:]))
+    return res
+lane_refs = subprocess.run(['git', 'for-each-ref', '--format=%(refname)', f'refs/heads/speclane/{slug}/'], capture_output=True, text=True, cwd=root).stdout.split()
 found = {}
-for line in log.splitlines():
-    if '\t' not in line: continue
-    sha, val = line.split('\t', 1)
-    if val.strip().startswith(slug + '/'): found.setdefault(val.strip()[len(slug) + 1:], []).insert(0, sha)  # oldest first
+for sha, sid in trailers('HEAD', f'--branches=speclane/{slug}/*'): found.setdefault(sid, []).insert(0, sha)  # oldest first
+unmerged = {}  # lane -> specs whose trailer commits are on speclane/<item>/<lane> but not in HEAD
+for ref in lane_refs:
+    for sha, sid in trailers(ref, '--not', 'HEAD'):
+        if sid in specs and sid not in unmerged.setdefault(ref.rsplit('/', 1)[1], []): unmerged[ref.rsplit('/', 1)[1]].append(sid)
+unmerged = {l: sorted(v) for l, v in sorted(unmerged.items()) if v}
 new = {}
 for sid, s in specs.items():
     have = s['commits']; add = [x for x in found.get(sid, []) if not any(x.startswith(h) or h.startswith(x) for h in have)]
@@ -147,6 +162,26 @@ for sid, s in specs.items():
         new[sid] = dict(status=nst, commits=have + add)
         out['changes'].append(f'{sid}: ' + (f'commits +{len(add)}' if add else 'has commits') + (f', {st} -> {nst}' if nst != st else ''))
     if sid in new: s['status'], s['commits'] = new[sid]['status'], new[sid]['commits']
+# Recorded shas no ref contains (e.g. a lane branch deleted with `prune --force`): cleared, spec back to approved.
+# The only backward move reconcile makes. A draft or blocked spec keeps its status.
+known = {x for v in found.values() for x in v}
+for sid, s in specs.items():
+    gone = [h for h in s['commits'] if not any(x.startswith(h) for x in known)
+            and subprocess.run(['git', 'merge-base', '--is-ancestor', h, 'HEAD'], capture_output=True, cwd=root).returncode
+            and not subprocess.run(['git', 'for-each-ref', '--contains', h], capture_output=True, text=True, cwd=root).stdout.strip()]
+    if not gone: continue
+    out.setdefault('unreachable', {})[sid] = gone
+    st = s['status']; s['commits'] = [h for h in s['commits'] if h not in gone]
+    if st not in ('draft', 'blocked'): s['status'] = 'approved'
+    new[sid] = dict(status=s['status'], commits=s['commits'])
+    out['changes'].append(f'{sid}: {len(gone)} recorded commit(s) on no branch, cleared' + (f', {st} -> approved' if s['status'] != st else ''))
+if unmerged:
+    out['unmerged'] = unmerged
+    par = cfg.get('maxParallelLanes')
+    if not (isinstance(par, int) and not isinstance(par, bool) and par >= 2):
+        out['errors'].append('unmerged lane branches ' + ', '.join(f'speclane/{slug}/{l} ({", ".join(v)})' for l, v in unmerged.items())
+                             + f' hold spec commits not in HEAD, and maxParallelLanes is not 2 or more: re-run with parallel lanes on to merge them, or delete them with the lane helper\'s `lane prune {slug} --force` (§9)')
+        print(json.dumps(out, indent=1)); sys.exit(1)
 blocked = {sid for sid, s in specs.items() if s['status'] == 'blocked'}
 holding = blocked | {sid for sid, s in specs.items() if s['status'] == 'draft'}  # a draft hasn't been approved: nothing builds on it
 _held = {}
@@ -174,6 +209,17 @@ for sid, s in specs.items():
     st = subprocess.run(['git', 'status', '--porcelain', '--'] + s['files'], capture_output=True, text=True, cwd=root).stdout
     paths = [l[3:] for l in st.splitlines() if l.strip()]
     if paths: out['dirty'].append({'spec': sid, 'paths': paths})
+wt_list, cur_wt = {}, None  # lane worktrees of this item: lane -> path
+for line in subprocess.run(['git', 'worktree', 'list', '--porcelain'], capture_output=True, text=True, cwd=root).stdout.splitlines():
+    if line.startswith('worktree '): cur_wt = line[9:]
+    elif line.startswith(f'branch refs/heads/speclane/{slug}/') and cur_wt: wt_list[line.rsplit('/', 1)[1]] = cur_wt
+for ln, wt in sorted(wt_list.items()):
+    for sid in lanes.get(ln, {}).get('specs', []):
+        s = specs[sid]
+        if s['status'] in ('draft', 'done') or not s['files'] or not os.path.isdir(wt): continue
+        st = subprocess.run(['git', 'status', '--porcelain', '--'] + s['files'], capture_output=True, text=True, cwd=wt).stdout
+        paths = [l[3:] for l in st.splitlines() if l.strip()]
+        if paths: out['dirty'].append({'spec': sid, 'paths': paths, 'worktree': wt})
 # ---- §4 Build the workflow input (workflows/execute.js args) + the serial order it would run
 done_lane = lambda n: all(specs[x]['status'] == 'done' for x in lanes[n]['specs'])
 inp = []
@@ -194,6 +240,26 @@ while True:
     nxt = next((l for l in inp if l['lane'] not in fin | bad and all(d in fin for d in l['dependsOn'])), None)
     if not nxt: break
     fin.add(nxt['lane']); out['order'].append(nxt['lane'] + ': ' + ' -> '.join(x['specId'] for x in nxt['specs']))
+# Waves (only with maxParallelLanes >= 2): greedy in input order, from lanes whose dependency lanes are all planned in an
+# earlier wave; a lane waits for the next wave when its ## Files meet a lane already in this one (rule 6). Every lane is
+# assumed to finish; the skill re-plans after each wave. Unmerged lanes whose specs all passed converge are merged first.
+par = cfg.get('maxParallelLanes')
+if isinstance(par, int) and not isinstance(par, bool) and par >= 2:
+    plan = [l for l in inp if l['lane'] not in bad
+            and not (l['lane'] in out.get('unmerged', {}) and all(specs[x['specId']]['converge'] == 'pass' for x in l['specs']))]
+    planned = {l['lane'] for l in plan}
+    lane_files = {l['lane']: {os.path.normpath(f) for x in l['specs'] for f in x['files']} for l in plan}
+    waves, placed = [], set()
+    while len(placed) < len(plan):
+        wave, used = [], set()
+        for l in plan:
+            n = l['lane']
+            if n in placed or len(wave) >= par or lane_files[n] & used: continue
+            if all(d in placed for d in l['dependsOn'] if d in planned):
+                wave.append(n); used |= lane_files[n]
+        if not wave: break
+        waves.append(wave); placed |= set(wave)
+    out['waves'] = waves
 # ---- Write the reconciled cache (only with --write, and only when nothing blocks the run)
 if write and not out['dirty']:
     for sid, ch in new.items():
@@ -207,7 +273,9 @@ sys.exit(2 if out['dirty'] else 0)
 PYEOF
 ```
 
-Exit code: `0` ready, `1` pre-flight errors, `2` dirty tree.
+Exit code: `0` ready, `1` pre-flight errors (including a merge, rebase, cherry-pick or revert in progress in the main tree, and unmerged lane branches while `maxParallelLanes` is unset or 1), `2` dirty tree.
+
+Two keys appear only when non-empty, so a run without lane branches prints what it always did: `unmerged` (`{lane: [specId]}`: specs whose `Spec:` commits are on `speclane/{item}/<lane>` but not in HEAD, left by a parallel run) and `unreachable` (`{specId: [sha]}`: recorded shas that no ref contains).
 
 The output's `specs` (every spec after reconcile: title, lane, status, deps, rounds, commits, converge, blocked_reason) and `laneTable` (the README lanes table) are read by `${CLAUDE_PLUGIN_ROOT}/scripts/item_state.py`. This skill doesn't print them.
 
@@ -220,8 +288,13 @@ Report `changes` to the user. Reconcile only moves forward:
 - `approved` becomes `committed` when a commit exists. It never sets `done` (that takes a converge pass, §8).
 - It never overrides `done`, `blocked`, `skipped` or `committed`.
 - A `skipped` spec returns to `approved` once it's no longer held.
+- Trailers are read from HEAD **and** from this item's lane branches (`git log HEAD --branches='speclane/{item}/*'`). A spec committed only on a lane branch is `committed` and listed in `unmerged` under its lane. With `maxParallelLanes` unset or 1, unmerged lane branches are a pre-flight error: re-run with parallel lanes on to merge them, or delete them with `lane prune {item} --force` (§9).
+- The one backward move: a recorded sha that no ref contains (listed in `unreachable`, e.g. after `lane prune --force`) is cleared from `commits`, and the spec goes back to `approved` (a `draft` or `blocked` spec keeps its status). `changes` says so.
+- It edits frontmatter one line at a time (`status:`, `commits:`), so keys it doesn't know, such as `approved_by`, are kept.
 
 ### §3 Guard
+The guard also checks every existing lane worktree of the item (`speclane/{item}/<lane>`) for uncommitted changes in its specs' `## Files`; those `dirty` entries carry the `worktree` path, and their recovery commands run there (`git -C <worktree> …`).
+
 On exit `2`, stop. For each `dirty` entry, print the spec and its paths, then offer the user the two recovery options, and run **neither** yourself:
 1. Commit the changes (if they're wanted work), or
 2. Discard them: `git restore --source=HEAD --staged --worktree -- <paths>`
@@ -231,15 +304,42 @@ Never set work aside with the stash stack: it's shared with other sessions and w
 ### §4 Build input and run
 Print `order` (lanes in run order, specs in each), `wouldSkip`, `held` ("held behind a blocked or draft spec") and `awaiting` ("awaiting approval: set `status: approved` to include").
 
+When the output has `waves` (only with `maxParallelLanes` ≥ 2), print them too, one line per wave (`wave 1: A, B`), in `--dry-run` as well. A wave is built greedily in lane order from lanes whose dependency lanes are in earlier waves, holds at most `maxParallelLanes` lanes, and never holds two lanes whose specs share a `## Files` path (lane rule 6). Lanes in `wouldSkip`, and unmerged lanes whose specs all passed converge (they are merged before the first wave), are not planned. The plan assumes every lane finishes; it is re-planned from real state after each wave. Without `waves` in the output, nothing here changes.
+
 - **`--dry-run`**: stop here. You've written nothing and committed nothing, so `git log -1` is unchanged.
-- If `input.lanes` is empty: say there's nothing to run, and stop.
-- Otherwise run the script again **with `--write`** to store the reconciled cache. Then:
+- If `input.lanes` is empty and there is no `unmerged` lane to merge: say there's nothing to run, and stop.
+- Otherwise run the script again **with `--write`** to store the reconciled cache. Then, **without `waves`** in the output (serial mode):
 
 ```
 Workflow({ name: 'speclane:execute-lanes', args: <input from the script output> })
 ```
 
-Pass `input` exactly as printed, `settings` included. The workflow runs one lane at a time and returns `{ lanes, skipped }` (see `${CLAUDE_PLUGIN_ROOT}/workflows/execute.js`). §5–§8 handle the worker contract, recording results, bookkeeping and converge results.
+Pass `input` exactly as printed, `settings` included. In serial mode the workflow runs one lane at a time and returns `{ lanes, skipped }` (see `${CLAUDE_PLUGIN_ROOT}/workflows/execute.js`). §5–§8 handle the worker contract, recording results, bookkeeping and converge results.
+
+#### Wave loop (`waves` in the output)
+
+Every git write between waves goes through the §9 lane helper, from the main tree. Each wave is a fresh Workflow run: never pass `resumeFromRunId`. Steps, in this order:
+
+1. **Baseline**: `lane baseline` (right after `--write`).
+2. **Pending unmerged lanes first**: for each lane in the state script's `unmerged` whose specs all have `converge: pass`, in lane order: `lane merge X`, `lane remove X` and the post-merge check, exactly as in step 6. Then record with §8 on an empty return (`{"lanes": [], "skipped": []}`) with `--merged` / `--stopped`, and make the §7 bookkeeping commit. A stop ends the run here. Otherwise run `lane baseline` again, so the check's output isn't charged to the first wave.
+3. **Plan**: re-run the state script with `--write` and take the first entry of `waves`. No `waves` left, or an empty `input.lanes`: the run is over (print the §7 summary).
+4. **Create**: `lane create X` for each lane of the wave (one Bash call each, with a long timeout: it runs `commands.setup`). `merged: true`: run `lane remove X` and count X as merged. `ok: false` (setup failed, or the worktree couldn't be made): skip the lane, as a stop with result `setup-failed`, and print the setup `tail`.
+5. **Run**: from `input`, keep the wave's lanes; give each its `workspace` (the `path` from `create`), make every `specPath` absolute (main-tree root + `specPath`) and set `dependsOn: []` (their dependency lanes are merged and `done`). Then:
+
+```
+Workflow({ name: 'speclane:execute-lanes', args: { ...input, mode: 'wave', lanes: <the wave's lanes> } })
+```
+
+6. **Compare, then merge in input order**:
+   - `lane compare`. A changed path with `lane: null` means something edited the main tree outside every worktree: every lane of the wave stops with `ambiguous` and nothing merges. Print the paths; never discard them.
+   - For each lane whose return has `finished: true`, in input order: `lane merge X`.
+     - `ff`: `lane remove X`. No check: the tree equals what converge graded.
+     - `merge`: `lane remove X`, then run the check in the main tree on the whole project, `commands.test` then `commands.analyze` (a command using `{files}` gets `.`). The check runs **only after a real merge commit, never after a fast-forward**. If it fails, the lane stops with `check-failed`: print `git revert -m 1 <merge sha>` (the `head` from `merge`) and **do not run it**: the user decides. Merge no more lanes in this wave (the rest stay unmerged; the next run merges them first, step 2).
+     - `conflict`, `dirty-overlap` or `wrong-branch`: the lane stops with that result.
+   - A lane that didn't finish (converge failed, blocked or untestable) isn't merged and isn't a stop: §8 records it as usual and its worktree stays for the next run.
+7. **Record**: save the return, then §6 and §8 with `--merged <lanes that merged and whose check passed or wasn't needed>` (comma-separated; `''` when none) and one `--stopped X:<result>` per stopped lane. §8 sets `done` only for merged lanes and writes one `questions.md` entry per stopped lane.
+8. **Bookkeeping**: the §7 bookkeeping commit (it includes `questions.md`).
+9. **Stop or next wave**: after any stop, start **no later wave**: print the §7 summary and end the run. The same holds when a lane of this wave didn't finish (step 6): the next run picks it up, so one run never re-runs an unfinished lane. A stop **keeps the lane's worktree and branch** (except `check-failed`, whose merge is already in HEAD), and its specs stay `committed` with `blocked_reason` set to the result. Otherwise run `lane baseline` again and go back to step 3.
 
 ## §5 Worker contract
 
@@ -270,6 +370,11 @@ Refs: #N
    - Use exactly one `Spec:` trailer. Add `Refs: #N` only if the work-item README names an issue. Never use `fixes`/`closes`: the closing keyword goes in the `--no-ff` merge commit, once the whole item is done.
 3. **Paths** = the spec's `## Files` (rule 1 limits any under `{workDir}/items/`) plus derived files (tests for the changed code, and the project's `derivedFiles` from `.claude/speclane.json`, which the workflow prompt lists). Anything else you had to change goes in `deviations`.
 4. **On failure, stop.** Return `failedAt`/`failure`. **Leave your partial edits in place**: don't discard, revert or set them aside. The user decides (§7 prints the commands).
+5. **In a lane worktree** (parallel runs: the prompt names a workspace, `<worktreeDir>/{item}/<lane>`):
+   - Your Bash cwd resets between calls, so run every Bash command as `cd <workspace> && …`, and use absolute paths in Read/Edit/Write/Glob/Grep (relative paths resolve to the session's tree, not yours).
+   - Read the spec, contract and context files from the absolute main-tree paths the prompt gives: the item folder is usually uncommitted and not in your worktree. Edit, stage and commit code only inside the workspace.
+   - Worktrees share one `.git`, so commit as `git -c gc.auto=0 -c maintenance.auto=false commit --only -F <msgfile> -- <paths>` (same paths and message file as rule 2). If it fails on an `index.lock` or `packed-refs.lock` error, retry it once; a second failure is a failure (rule 4).
+   - The grader grades at the workspace's HEAD (`git -C <workspace>`). Without a workspace, none of this applies.
 
 ## §6 Write results
 
@@ -387,6 +492,22 @@ git diff --cached --quiet -- "{workDir}/items/{item}" || git commit --only -m "c
 **Deviations**: {N} recorded in reports/deviations.md
 **Interrupted lanes**: {lane} (worker died; re-run to reconcile and continue)
 
+**Stopped lanes** (wave runs; each has a question in questions.md: {Q id})
+- Lane {X}: {result}, specs {ids} stay `committed`. {recovery for the result, below}
+
+**Kept workspaces** (wave runs: every lane worktree still on disk, from `lane status`)
+- Lane {X}: `{path}` on `speclane/{item}/{X}` ({result, or "not finished"})
+  Inspect: `git -C {path} log --oneline {target}..HEAD`
+  Delete it and its commits: the §9 helper's `remove {X} --force` (prints which specs' shas it clears)
+
+Recovery by result, then tick the question and run `/speclane:next {item}` (the next run retries the merge first):
+- `conflict`: merge by hand, `git merge --no-ff speclane/{item}/{X}`, resolve, commit; or fix the lane in its worktree.
+- `dirty-overlap`: commit or discard the listed main-tree paths ({paths}).
+- `wrong-branch`: `git switch {target}`.
+- `check-failed`: the merge is in HEAD. Fix forward, or undo it with `git revert -m 1 {merge sha}` (not run by this skill).
+- `ambiguous`: the listed paths changed in the main tree outside every worktree: commit them or `git restore --source=HEAD --staged --worktree -- {paths}`.
+- `setup-failed`: fix `commands.setup` (its output tail is above).
+
 **Needs your decision** (converge `untestable`: not a pass, so the spec stays `committed`)
 - SPEC-004: untestable (1/4)
   - {each untestable criterion's text}
@@ -398,7 +519,7 @@ git diff --cached --quiet -- "{workDir}/items/{item}" || git commit --only -m "c
 
 Omit empty rows and sections.
 
-**Single-spec mode** (`/speclane:execute {item} SPEC-NNN`): run §1–§3 as usual (the state script with `--write`; stop on exit `1` or `2` as usual). Then **always** run this check, even if you expect it to refuse: it is the only thing that decides whether the spec may run, and it builds the one-spec lane. It refuses unless every `depends_on` spec **and every earlier lane-mate** is `done`:
+**Single-spec mode** (`/speclane:execute {item} SPEC-NNN`): run §1–§3 as usual (the state script with `--write`; stop on exit `1` or `2` as usual). Then **always** run this check, even if you expect it to refuse: it is the only thing that decides whether the spec may run, and it builds the one-spec lane. It refuses unless every `depends_on` spec **and every earlier lane-mate** is `done`, and refuses a spec whose lane has unmerged commits on its lane branch (single-spec mode always runs in the main tree; a full run merges the lane first):
 
 ```bash
 python3 -I - "{workDir}/items/{item}" SPEC-NNN "${CLAUDE_SKILL_DIR}" <<'PYEOF'
@@ -412,6 +533,7 @@ except ValueError as e: print(json.dumps({'refused': f'.claude/speclane.json is 
 settings = dict(workDir=cfg.get('workDir', '.claude/work'), contractFile=os.path.join(skill_dir, 'SKILL.md') if skill_dir else '',
                 commands=cfg.get('commands', {}), derivedFiles=cfg.get('derivedFiles', []),
                 contextFiles=cfg.get('contextFiles', []), mcpTools=cfg.get('mcpTools', []), graderModel=cfg.get('graderModel'))
+settings.update({k: cfg[k] for k in ('maxParallelLanes', 'worktreeDir') if k in cfg})  # only when set: output unchanged without them
 def fm(t, k):  # frontmatter value; a trailing '# comment' is dropped unless the value is quoted
     m = re.search(r'^' + k + r':[ \t]*(.*)$', t, re.M)
     if not m: return None
@@ -429,6 +551,10 @@ lanes = {m.group(1): dict(specs=re.findall(r'SPEC-\d+', m.group(2)), worker=m.gr
          for m in re.finditer(r'^\|\s*([A-Z])\s*\|\s*(SPEC[^|]*)\|\s*(\w+)\s*\|', open(os.path.join(item, 'README.md')).read(), re.M)}
 if target not in specs: print(json.dumps({'refused': f'{target} not found'})); sys.exit(1)
 s = specs[target]; mates = lanes[s['lane']]['specs']
+lb = f'speclane/{os.path.basename(item)}/{s["lane"]}'  # single-spec mode stays serial: an unmerged lane goes through a full run
+if any(v.strip().startswith(os.path.basename(item) + '/') for v in subprocess.run(['git', 'log', lb, '--not', 'HEAD', '--format=%(trailers:key=Spec,valueonly)', '--'],
+                                                                                  capture_output=True, text=True, cwd=root).stdout.splitlines()):
+    print(json.dumps({'refused': f'lane {s["lane"]} has unmerged spec commits on {lb}: run the full /speclane:execute {os.path.basename(item)} to merge them first'})); sys.exit(1)
 blocking = [d for d in dict.fromkeys(s['deps'] + mates[:mates.index(target)]) if specs[d]['status'] != 'done']
 if blocking: print(json.dumps({'refused': f'{target} needs these done first: ' + ', '.join(f'{d} ({specs[d]["status"]})' for d in blocking)})); sys.exit(1)
 if s['status'] not in ('approved', 'committed'): print(json.dumps({'refused': f'{target} is {s["status"]}; only approved or committed specs run'})); sys.exit(1)
@@ -446,12 +572,22 @@ The workflow converges each lane with the independent `speclane:converge` agent 
 - `blocked`: `[{ specId, reason }]`
 - `notRun`: specIds
 
-Run this **after §6**, on the same saved return, and **before** the §7 bookkeeping commit:
+Run this **after §6**, on the same saved return, and **before** the §7 bookkeeping commit. A serial run passes neither option. A wave run (§4) always passes `--merged` (an empty value, `--merged ''`, when no lane merged) and one `--stopped <lane>:<result>` per stopped lane:
 
 ```bash
-python3 -I - "{workDir}/items/{item}" "{returnFile}" <<'PYEOF'
+python3 -I - "{workDir}/items/{item}" "{returnFile}" [--merged A,B] [--stopped <lane>:<result>]... <<'PYEOF'
 import json, os, re, sys, datetime
 item, ret = sys.argv[1].rstrip('/'), json.load(open(sys.argv[2]))
+merged, stopped, opts = None, {}, sys.argv[3:]  # merged None = serial mode: every pass may become done
+def one_line(t):  # every line terminator (whatever str.splitlines() splits on) becomes a space
+    return ''.join(l.splitlines()[0] + ' ' if l.splitlines()[0] != l else l for l in str(t).splitlines(True))
+while opts:
+    o = opts.pop(0); v = opts.pop(0) if opts else None
+    if o == '--merged' and v is not None: merged = (merged or set()) | {x.strip() for x in v.split(',') if x.strip()}
+    elif o == '--stopped' and v and ':' in v: stopped[v.split(':', 1)[0].strip()] = one_line(v.split(':', 1)[1].strip())
+    else: print(json.dumps({'error': f'bad option {o} {v!r}: use --merged A,B and --stopped <lane>:<result>'})); sys.exit(1)
+wave = merged is not None or bool(stopped)
+if wave: merged = (merged or set()) - set(stopped)  # a stopped lane never counts as merged
 def fm(t, k):  # frontmatter value; a trailing '# comment' is dropped unless the value is quoted
     m = re.search(r'^' + k + r':[ \t]*(.*)$', t, re.M)
     if not m: return None
@@ -472,6 +608,7 @@ blocked = {sid for sid, s in specs.items() if s['status'] == 'blocked'}
 for r in ret.get('lanes', []):
     for b in r.get('blocked', []): blocked.add(b['specId'])
 out = {'done': [], 'failed': [], 'untestable': [], 'blocked': [], 'skipped': [], 'heldPass': []}
+if wave: out.update(unmerged=[], stopped=[])
 today = datetime.date.today()
 for r in ret.get('lanes', []):
     for sid, c in r.get('converge', {}).items():
@@ -488,6 +625,7 @@ for r in ret.get('lanes', []):
         held = any(m in blocked for m in mates[:mates.index(sid)])
         if c['result'] == 'pass' and s['status'] == 'committed' and sid not in blocked:
             if held: out['heldPass'].append(sid)       # passed, but behind a blocked spec: stays committed
+            elif wave and s['lane'] not in merged: out['unmerged'].append(sid)  # passed, but its lane isn't merged
             else: setf(sid, 'status', 'done'); setf(sid, 'blocked_reason', 'null'); out['done'].append(sid)
         elif c['result'].startswith('untestable'):     # not a pass: stays committed until you decide
             out['untestable'].append({'spec': sid, 'result': c['result'],
@@ -497,6 +635,27 @@ for r in ret.get('lanes', []):
         setf(b['specId'], 'status', 'blocked'); setf(b['specId'], 'blocked_reason', json.dumps(b['reason'])); out['blocked'].append(b['specId'])
     for sid in r.get('notRun', []):
         if specs[sid]['status'] == 'approved': setf(sid, 'status', 'skipped'); setf(sid, 'blocked_reason', 'null'); out['skipped'].append(sid)
+if wave:  # lanes not in this return (e.g. pending lanes merged before the first wave) whose specs already passed converge
+    graded = {sid for r in ret.get('lanes', []) for sid in r.get('converge', {})}
+    for sid, s in sorted(specs.items()):
+        if sid in graded or sid in blocked or s['status'] != 'committed' or fm(s['text'], 'converge') != 'pass': continue
+        mates = lanes.get(s['lane']) or []
+        if any(m in blocked for m in (mates[:mates.index(sid)] if sid in mates else [])): out['heldPass'].append(sid)
+        elif s['lane'] in merged: setf(sid, 'status', 'done'); setf(sid, 'blocked_reason', 'null'); out['done'].append(sid)
+        else: out['unmerged'].append(sid)
+    qp = os.path.join(item, 'questions.md'); qt = open(qp).read() if os.path.exists(qp) else ''
+    for ln, res in stopped.items():  # the lane keeps its worktree and branch; its committed specs say why
+        for sid, s in sorted(specs.items()):
+            if (s['lane'] == ln or sid in lanes.get(ln, [])) and s['status'] == 'committed': setf(sid, 'blocked_reason', json.dumps(res))
+        lane_txt = one_line(ln)
+        if any(f'Lane {lane_txt} stopped:' in l and '(execute,' in l for l in qt.splitlines() if re.match(r'\s*- \[ \] ', l)):
+            out['stopped'].append({'lane': ln, 'result': res, 'question': None}); continue  # one open entry per lane
+        n = max([int(x) for x in re.findall(r'^\s*- \[[ xX]\] Q(\d+):', qt, re.M)] or [0]) + 1
+        line = one_line(f'- [ ] Q{n}: Lane {lane_txt} stopped: {res}. Resolve it (see the run summary), tick this entry, '
+                        f'then run /speclane:next {os.path.basename(item)}. (execute, {today.isoformat()})')
+        qt = (qt if not qt or qt.endswith('\n') else qt + '\n') + line + '\n'
+        out['stopped'].append({'lane': ln, 'result': res, 'question': f'Q{n}'})
+    if qt != (open(qp).read() if os.path.exists(qp) else ''): open(qp, 'w').write(qt)
 for s in specs.values():
     if s['text'] != open(s['path']).read(): open(s['path'], 'w').write(s['text'])
 def sync_readme(item, status):  # README "## Specifications" Status column <- frontmatter status
@@ -520,5 +679,207 @@ PYEOF
 - **`fail`** without hitting the cap only happens if the run was cut short. The spec stays `committed` with `converge: fail (n/m)`, and the next run converges it first.
 - **`blocked`**: status `blocked`, plus `blocked_reason` and `rounds`. Add these to the §7 summary with the unblock procedure.
 - **`notRun`**: approved specs the lane never reached become `skipped`. They return to `approved` automatically once they're no longer held (§2).
+- **Wave runs** (`--merged` / `--stopped`): a lane is finished only when converge passed, `lane merge` returned `ff` or `merge`, and the post-merge check passed or wasn't needed. So only specs of lanes in `--merged` become `done`; every other `pass` spec stays `committed` and is listed in `unmerged`. A lane in `--merged` that isn't in this return (a pending unmerged lane merged before the first wave) has its `committed` specs whose `converge` is already `pass` made `done`.
+- **`--stopped X:<result>`** (`conflict`, `dirty-overlap`, `wrong-branch`, `check-failed`, `ambiguous`, `setup-failed`): lane X's `committed` specs get `blocked_reason: "<result>"` (status unchanged, so the next run retries the merge), and `questions.md` (created if missing) gains one line, unless an open line already contains `Lane X stopped:` and `(execute,`:
+  `- [ ] Q<n>: Lane X stopped: <result>. Resolve it (see the run summary), tick this entry, then run /speclane:next {item}. (execute, <YYYY-MM-DD>)`
+  `<n>` is the highest existing `Q` number plus one. Every line terminator in the text becomes a space, so the entry is exactly one line (the open-entry reader matches `^\s*- \[ \] (Q\d+)\b` on any line). `stopped` in the output lists each lane, its result and the new `Q` id (`null` when an open entry already existed). The recovery commands go in the §7 summary, never in `questions.md`.
+- Without `--merged` and `--stopped` (serial runs), nothing in this list applies and the output has no `unmerged` or `stopped` key.
 
 Then make the §7 bookkeeping commit and print the summary.
+
+## §9 Lane helper (parallel runs)
+
+Parallel runs (`maxParallelLanes` ≥ 2) do every git write between waves through this helper: lane worktrees, their merges, their removal and the main-tree baseline. Run it from the repo root (the main tree, never a lane worktree) through Bash, one subcommand per call, and give `create` an explicit long timeout because it runs `commands.setup`. It prints JSON and exits `0` when `ok`, else `1`. A lane `X` lives in the worktree `<root>/<worktreeDir>/{item}/X` (`worktreeDir` defaults to `.speclane/worktrees`) on the branch `speclane/{item}/X`; the run's state (merge target, per-lane base, baseline) is kept in `$(git rev-parse --git-common-dir)/speclane/{item}.json`. Its delimiter is `LANEEOF`, not `PYEOF`, so readers of the first `PYEOF` heredoc (the state script) are unaffected.
+
+```bash
+python3 -I - "{workDir}/items/{item}" <create|merge|remove|prune|status|baseline|compare> [<lane>] [--force] <<'LANEEOF'
+import json, os, re, shutil, subprocess, sys
+args = [a for a in sys.argv[1:] if a != '--force']; force = '--force' in sys.argv[1:]
+item = args[0].rstrip('/') if args else ''; cmd = args[1] if len(args) > 1 else ''; lane = args[2] if len(args) > 2 else None
+slug = os.path.basename(item)
+def git(*a, cwd=None, check=False):
+    r = subprocess.run(['git', *a], capture_output=True, text=True, cwd=cwd or root)
+    if check and r.returncode: raise RuntimeError(f'git {" ".join(a)}: {r.stderr.strip()}')
+    return r
+def done(ok, **kw):
+    print(json.dumps(dict(ok=ok, **kw), indent=1)); sys.exit(0 if ok else 1)
+root = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True).stdout.strip()
+if not root: done(False, error='not inside a git repository')
+if cmd not in ('create', 'merge', 'remove', 'prune', 'status', 'baseline', 'compare'):
+    done(False, error=f'unknown command {cmd!r}: create|merge|remove|prune|status|baseline|compare')
+if cmd in ('create', 'merge', 'remove') and not (lane and re.fullmatch(r'[A-Z]', lane)): done(False, error=f'{cmd}: needs a lane (A-Z)')
+if not os.path.isdir(os.path.join(item, 'specs')): done(False, error=f'{item}: no specs/ folder')
+branch_now = git('symbolic-ref', '-q', '--short', 'HEAD').stdout.strip()
+if branch_now.startswith('speclane/'): done(False, error=f'the main tree is on lane branch {branch_now}: run this from the session worktree, not a lane worktree')
+item_rel = os.path.normpath(os.path.relpath(os.path.abspath(item), root))
+cfg_path = os.path.join(root, '.claude', 'speclane.json'); cfg = {}
+if os.path.exists(cfg_path):
+    try: cfg = json.load(open(cfg_path))
+    except ValueError as e: done(False, error=f'.claude/speclane.json is not valid JSON: {e}')
+wt_dir = os.path.normpath(cfg.get('worktreeDir') or '.speclane/worktrees').strip('/')
+common = os.path.join(root, git('rev-parse', '--git-common-dir', check=True).stdout.strip())
+state_path = os.path.join(common, 'speclane', slug + '.json')
+state = json.load(open(state_path)) if os.path.exists(state_path) else {}
+def save():
+    os.makedirs(os.path.dirname(state_path), exist_ok=True)
+    json.dump(state, open(state_path, 'w'), indent=1)
+def br(l): return f'speclane/{slug}/{l}'
+def wt_path(l): return os.path.join(root, wt_dir, slug, l)
+def rev(ref): r = git('rev-parse', '-q', '--verify', ref + '^{commit}'); return r.stdout.strip() if r.returncode == 0 else None
+def ahead(b): return int(git('rev-list', '--count', 'HEAD..' + b).stdout.strip() or 0)
+def merged(l):  # every lane commit is in HEAD, and the lane has commits of its own (a fresh branch isn't "merged")
+    tip = rev(br(l))
+    if not tip or ahead(br(l)): return False
+    base = state.get('lanes', {}).get(l, {}).get('base')
+    return tip != base
+def worktrees():  # path -> branch (refs/heads/... stripped), for every registered worktree
+    out, cur = {}, None
+    for line in git('worktree', 'list', '--porcelain').stdout.splitlines():
+        if line.startswith('worktree '): cur = os.path.realpath(line[9:]); out[cur] = None
+        elif line.startswith('branch ') and cur: out[cur] = line[7:].replace('refs/heads/', '', 1)
+    return out
+def has_wt(l): return os.path.realpath(wt_path(l)) in worktrees()
+def lane_branches(): return sorted(x.rsplit('/', 1)[1] for x in git('for-each-ref', '--format=%(refname:short)', f'refs/heads/speclane/{slug}/').stdout.split())
+def ensure_exclude():
+    p = os.path.join(common, 'info', 'exclude'); line = f'/{wt_dir}/'
+    t = open(p).read() if os.path.exists(p) else ''
+    if line not in t.splitlines():
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, 'a').write(('' if not t or t.endswith('\n') else '\n') + line + '\n')
+def fm(t, k):
+    m = re.search(r'^' + k + r':[ \t]*(.*)$', t, re.M)
+    if not m: return None
+    v = m.group(1).strip(); q = re.match(r'(["\'])((?:\\.|(?!\1).)*)\1', v)
+    return q.group(2) if q else re.sub(r'\s+#.*$', '', v).strip('"\'')
+specs = {}
+for f in sorted(os.listdir(os.path.join(item, 'specs'))):
+    if not f.endswith('.md'): continue
+    t = open(os.path.join(item, 'specs', f)).read(); sid = fm(t, 'id')
+    if not sid: continue
+    sec = re.search(r'^## Files[ \t]*\n(.*?)(?=^## |\Z)', t, re.M | re.S)
+    specs[sid] = dict(lane=fm(t, 'lane'), commits=re.findall(r'[0-9a-f]{7,40}', fm(t, 'commits') or ''),
+                      files=[m.strip() for m in re.findall(r'^\|\s*(?:CREATE|MODIFY|DELETE|TEST)\s*\|\s*`([^`]+)`', sec.group(1), re.M)] if sec else [])
+def remove(l):  # -> (ok, removed, cleared, error)
+    b, p = br(l), wt_path(l); tip = rev(b)
+    if tip and ahead(b) and not force:
+        return False, False, [], f'{b} has {ahead(b)} commit(s) not in HEAD: merge it, or re-run with --force to delete them'
+    if has_wt(l) and not force and git('status', '--porcelain', '--untracked-files=no', cwd=p).stdout.strip():
+        return False, False, [], f'{p} has uncommitted changes: commit or discard them, or re-run with --force'
+    cleared = []
+    if tip and ahead(b):
+        others = [x for x in git('for-each-ref', '--format=%(objectname) %(refname)').stdout.splitlines() if x.split(' ', 1)[1] != 'refs/heads/' + b]
+        only = set(git('rev-list', b, '--not', 'HEAD', *[x.split(' ', 1)[0] for x in others]).stdout.split())
+        cleared = sorted(sid for sid, s in specs.items() if any(o.startswith(h) for h in s['commits'] for o in only))
+    removed = False
+    if has_wt(l): git('worktree', 'remove', '--force', p, check=True); removed = True
+    elif os.path.isdir(p) and not os.listdir(p): os.rmdir(p)
+    git('worktree', 'prune')
+    if tip: git('branch', '-D', b, check=True); removed = True
+    try: os.rmdir(os.path.dirname(p))  # the item's folder, once its last lane is gone
+    except OSError: pass
+    state.get('lanes', {}).pop(l, None); save()
+    return True, removed, cleared, None
+def snapshot():  # path -> [XY, blob hash or None]; skips this item's folder and the worktree folder
+    raw = git('status', '--porcelain', '-z', '--untracked-files=all').stdout.split('\0'); snap, i = {}, 0
+    while i < len(raw):
+        e = raw[i]; i += 1
+        if len(e) < 4: continue
+        xy, p = e[:2], e[3:]
+        if xy[0] in 'RC': i += 1  # rename/copy: the next field is the old path
+        np = os.path.normpath(p)
+        if np == item_rel or np.startswith(item_rel + os.sep) or np == wt_dir or np.startswith(wt_dir + os.sep): continue
+        full = os.path.join(root, p)
+        h = git('hash-object', '--', p).stdout.strip() if os.path.isfile(full) else None
+        snap[np] = [xy, h]
+    return snap
+try:
+    if cmd == 'create':
+        if not branch_now: done(False, error='the main tree has a detached HEAD: check out the branch the lanes should merge into')
+        b, p = br(lane), wt_path(lane); head = rev('HEAD')
+        if not lane_branches() or 'target' not in state: state['target'] = branch_now
+        ensure_exclude()
+        lanes = state.setdefault('lanes', {})
+        res = dict(path=p, branch=b, target=state['target'], reused=False, merged=False, setup=dict(ran=False, ok=True, tail=''))
+        if rev(b) and merged(lane):
+            save(); done(True, base=lanes.get(lane, {}).get('base'), **{**res, 'merged': True})
+        git('worktree', 'prune')
+        if has_wt(lane): res['reused'] = True
+        elif os.path.exists(p): done(False, error=f'{p} exists but is not a worktree of this repo: move it away', **res)
+        elif rev(b):
+            git('worktree', 'add', '-q', p, b, check=True)
+            lanes.setdefault(lane, {'base': git('merge-base', 'HEAD', b).stdout.strip()})
+        else:
+            git('worktree', 'add', '-q', '-b', b, p, head, check=True); lanes[lane] = {'base': head}
+        lanes.setdefault(lane, {'base': head}); save()
+        res['base'] = lanes[lane]['base']
+        setup = (cfg.get('commands') or {}).get('setup')
+        run = setup.get('run') if isinstance(setup, dict) else setup
+        marker = os.path.join(git('rev-parse', '--absolute-git-dir', cwd=p).stdout.strip(), 'speclane-setup-done')
+        if run and not os.path.exists(marker):
+            r = subprocess.run([shutil.which('zsh') or 'sh', '-c', run], cwd=p, capture_output=True, text=True)
+            ok = r.returncode == 0
+            res['setup'] = dict(ran=True, ok=ok, tail='\n'.join((r.stdout + r.stderr).strip().splitlines()[-20:]))
+            if ok: open(marker, 'w').write(run + '\n')
+        done(res['setup']['ok'], **res)
+    elif cmd == 'merge':
+        b = br(lane); res = dict(result=None, head=rev('HEAD'), paths=[])
+        if not rev(b): done(False, error=f'no branch {b}', **res)
+        if not state.get('target') or branch_now != state['target']:
+            done(False, error=f'the main tree is on {branch_now or "a detached HEAD"}, the lanes were created from {state.get("target")}: switch back first',
+                 **{**res, 'result': 'wrong-branch'})
+        dirty = set(snapshot())
+        lane_paths = {os.path.normpath(x) for x in git('diff', '--name-only', '-z', 'HEAD...' + b).stdout.split('\0') if x}
+        overlap = sorted(dirty & lane_paths)
+        if overlap: done(False, **{**res, 'result': 'dirty-overlap', 'paths': overlap})
+        before = rev('HEAD'); tip = rev(b)
+        r = git('-c', 'merge.log=false', 'merge', '--ff', '--no-edit', '-m', f'speclane: merge lane {lane} of {slug}', b)
+        if r.returncode:
+            conflicted = git('diff', '--name-only', '--diff-filter=U').stdout.split()
+            if rev('MERGE_HEAD'): git('merge', '--abort')
+            done(False, error=(r.stderr or r.stdout).strip()[-500:], **{**res, 'result': 'conflict', 'head': rev('HEAD'), 'paths': conflicted})
+        after = rev('HEAD')
+        done(True, **{**res, 'result': 'ff' if after in (tip, before) else 'merge', 'head': after,
+                      'paths': sorted(git('diff', '--name-only', before, after).stdout.split())})
+    elif cmd == 'remove':
+        ok, removed, cleared, err = remove(lane)
+        done(ok, removed=removed, cleared=cleared, **({'error': err} if err else {}))
+    elif cmd == 'prune':
+        base = os.path.join(root, wt_dir, slug)
+        lanes = sorted(set(lane_branches()) | {d for d in (os.listdir(base) if os.path.isdir(base) else []) if re.fullmatch(r'[A-Z]', d)})
+        removed, cleared, refused = [], set(), []
+        for l in lanes:
+            ok, rm, cl, err = remove(l)
+            if rm: removed.append(l)
+            cleared |= set(cl)
+            if not ok: refused.append({'lane': l, 'error': err})
+        done(not refused, removed=removed, cleared=sorted(cleared), **({'refused': refused} if refused else {}))
+    elif cmd == 'status':
+        base = os.path.join(root, wt_dir, slug)
+        names = sorted(set(lane_branches()) | {d for d in (os.listdir(base) if os.path.isdir(base) else []) if re.fullmatch(r'[A-Z]', d)})
+        done(True, target=state.get('target'), lanes=[dict(lane=l, path=wt_path(l), branch=br(l), exists=has_wt(l), merged=merged(l),
+                                                           ahead=ahead(br(l)) if rev(br(l)) else 0) for l in names])
+    elif cmd == 'baseline':
+        ensure_exclude(); snap = snapshot(); state['baseline'] = snap; save()
+        done(True, entries=sorted(snap))
+    elif cmd == 'compare':
+        if 'baseline' not in state: done(False, error=f'no baseline recorded for {slug}: run baseline first')
+        old, now = state['baseline'], snapshot()
+        owners = {}
+        for sid, s in specs.items():
+            for f in s['files']: owners.setdefault(os.path.normpath(f), set()).add(s['lane'])
+        changed = sorted(p for p in set(old) | set(now) if old.get(p) != now.get(p))
+        done(True, changed=[dict(path=p, lane=next(iter(owners[p])) if len(owners.get(p, ())) == 1 else None) for p in changed])
+except RuntimeError as e:
+    done(False, error=str(e))
+LANEEOF
+```
+
+| Subcommand | Output (besides `ok`, and `error` when not ok) | What it does |
+|------------|-----------------------------------------------|--------------|
+| `create X` | `path, branch, base, target, reused, merged, setup: {ran, ok, tail}` | Worktree on `speclane/{item}/X` from the main tree's HEAD. Records the main tree's branch as `target` on the first create. Adds `/<worktreeDir>/` to `info/exclude` once. Runs `commands.setup` in the worktree unless its marker (in the worktree's git dir, written only on success) exists. A branch already merged into HEAD returns `merged: true` and creates nothing |
+| `merge X` | `result: ff\|merge\|conflict\|dirty-overlap\|wrong-branch, head, paths` | Refuses (`wrong-branch`) if the main tree left `target`, and (`dirty-overlap`, no merge attempted) when dirty main-tree paths meet the lane's changes. Otherwise fast-forwards or makes the merge commit `speclane: merge lane X of {item}` (no `Spec:` trailer); a failed merge is aborted, only when `MERGE_HEAD` exists, as `conflict` |
+| `remove X [--force]` | `removed, cleared` | Deletes the worktree and branch. Refuses a branch with commits not in HEAD (or a worktree with uncommitted changes) unless `--force`; then `cleared` names the specs whose recorded shas exist only on that branch |
+| `prune [--force]` | `removed: [lane], cleared` | `remove` for every lane of the item (`refused` lists the ones it kept) |
+| `status` | `target, lanes: [{lane, path, branch, exists, merged, ahead}]` | Read-only |
+| `baseline` | `entries` | Snapshots the main tree's dirty paths (with blob hashes), skipping the item folder and the worktree folder |
+| `compare` | `changed: [{path, lane}]` | Paths changed since `baseline`, each attributed to the one lane whose specs' `## Files` list it (`null` when no lane or several do) |

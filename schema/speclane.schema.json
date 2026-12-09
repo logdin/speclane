@@ -99,6 +99,9 @@
         "codegen": {
           "$ref": "#/$defs/command"
         },
+        "setup": {
+          "$ref": "#/$defs/command"
+        },
         "gate": {
           "type": "array",
           "items": {
@@ -215,6 +218,18 @@
       "minLength": 1,
       "default": "claude-opus-4-6",
       "description": "Model for speclane:converge, speclane:handoff-check and the finalize verifier. Default: their pinned claude-opus-4-6. Pick a model different from your session (worker) model."
+    },
+    "maxParallelLanes": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1,
+      "description": "How many lanes /speclane:execute may run at the same time, each in its own git worktree. 1 (the default) runs lanes one at a time in the session's working tree, exactly as before. See docs/runbook.md#parallel-runs."
+    },
+    "worktreeDir": {
+      "type": "string",
+      "minLength": 1,
+      "default": ".speclane/worktrees",
+      "description": "Folder, relative to the repo root, that holds lane worktrees as <worktreeDir>/<item>/<lane> during a parallel run. Used only when maxParallelLanes >= 2."
     },
     "flows": {
       "type": "object",

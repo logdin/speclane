@@ -10,7 +10,7 @@ Workflow scripts can't read files, so the skills read the config and pass what's
 
 | Reader | Keys | How |
 |--------|------|-----|
-| `/speclane:execute` state script and single-spec script | `workDir`, `commands`, `derivedFiles`, `contextFiles`, `mcpTools` | Read from `<repo root>/.claude/speclane.json` and embedded in the workflow input as `settings`. The workflow puts them in worker, fix and converge prompts |
+| `/speclane:execute` state script and single-spec script | `workDir`, `commands`, `derivedFiles`, `contextFiles`, `mcpTools`, `maxParallelLanes`, `worktreeDir` | Read from `<repo root>/.claude/speclane.json` and embedded in the workflow input as `settings`. The workflow puts them in worker, fix and converge prompts. `maxParallelLanes` and `worktreeDir` are passed only when the file sets them |
 | `/speclane:finalize` gate script | `reviewers.default`, `reviewers.aliases`, `highRisk` | Read by the script itself |
 | `/speclane:execute` workflow, `/speclane:init`, `/speclane:finalize` | `graderModel` | Passed as `model` to converge, the hand-off check and the verifier |
 | `/speclane:finalize` skill | `workDir`, `commands`, `contextFiles`, `mcpTools` | Read at the start (fix/format, gate, reviewer prompts, verifier brief) |
@@ -41,11 +41,28 @@ Files read before anything else: by the planner (`init`, `plan`), by every worke
 | `fix` | workers, finalize step 3 | changed paths |
 | `format` | workers, finalize step 3 | changed paths |
 | `codegen` | workers only. `converge` is told never to run it | not used |
+| `setup` | `/speclane:execute` parallel runs: once in each new lane worktree (see [`commands.setup`](#commandssetup)) | not used |
 | `gate` | finalize serial gate: a list run in order. Default: `analyze` then `test` | not used |
 
 A command is a string, `null`, or `{ "run": "...", "when": "..." }`. `when` is shown to workers as a condition ("only when a spec touches @freezed models"). With no gate commands, finalize records the gate as **not run**, never as a pass.
 
 Commands run in the session's shell (zsh on macOS, usually bash on Linux). Keep them POSIX-compatible, and avoid GNU-only flags if anyone runs speclane on a Mac.
+
+### `commands.setup` (default unset)
+
+A command run once in each new lane worktree when a parallel run creates it (`maxParallelLanes` ≥ 2), with the worktree as its working directory: for example `pnpm install` or `uv sync`, whatever a fresh checkout needs before tests can run. A string or `{ "run": "...", "when": "..." }`, like the other commands. A marker in the worktree's git dir records that it finished; a reused worktree without the marker runs it again. A failed setup blocks that lane before its agents start. With lanes running one at a time it is never run. See [Parallel runs](runbook.md#parallel-runs).
+
+### `maxParallelLanes` (default `1`)
+
+How many lanes `/speclane:execute` may run at the same time. An integer, at least `1`. At `1` (or unset) lanes run one at a time in the session's working tree, exactly as before, and the dry-run output is unchanged. At `2` or more, independent lanes run in waves, each lane in its own git worktree under [`worktreeDir`](#worktreedir) on a branch `speclane/<item>/<lane>`; between waves the skill merges each finished lane and runs the project's checks. Lanes whose specs share a `## Files` path never run in the same wave. This key is the feature's switch: set it back to `1` to turn parallel runs off, after merging or pruning any lane branches a parallel run left behind. See [Parallel runs](runbook.md#parallel-runs).
+
+### `worktreeDir` (default `.speclane/worktrees`)
+
+Folder, relative to the repo root, that holds lane worktrees during a parallel run, as `<worktreeDir>/<item>/<lane>`. Used only when `maxParallelLanes` is `2` or more. The default sits inside the project (so the file tools need no extra folder permission) and outside `.claude/` (so worker edits don't ask for approval each time). speclane adds the folder to `.git/info/exclude`, so git never shows it.
+
+> **Warning**: each lane worktree is a full checkout of the repo. Test runners and linters that don't honour `.gitignore` will find a second copy of every file there: exclude the folder in their config. Recursive greps need `--exclude-dir=.speclane` (or the folder you set), or use `git grep`.
+
+See [Parallel runs](runbook.md#parallel-runs).
 
 ### `mcpTools` (default `[]`)
 

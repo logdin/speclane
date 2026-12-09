@@ -293,4 +293,85 @@ await scenario('settings absent: no project-specific text, neutral fallbacks', a
   assert(w.includes("if it has any") && w.includes('(none configured)'), 'fallback text')
 })
 
+// ---------------------------------------------------------------- parallel-lanes SPEC-005: workspace-aware prompts
+await scenario('workspace/1: no workspace -> worker prompt has no cd and no gc flags', async () => {
+  const replies = { 'lane:A': worker('A', ['S1']), 'converge:S1': (n) => (n === 1 ? failG('S1') : pass('S1')), 'fix:S1:1': fixOk('S1') }
+  const { calls } = await run(body, { workItem: 'it', lanes: [lane('A', [spec('S1')])] }, replies)
+  for (const l of ['lane:A', 'converge:S1', 'fix:S1:1']) {
+    const p = calls.find((c) => c.label === l).prompt
+    assert(!p.includes('cd ') && !p.includes('gc.auto') && !p.includes('Workspace:'), l + ' has workspace text')
+  }
+})
+
+await scenario('workspace/2: workspace -> worker, converge, fix prompts carry it, the spec path and cd; worker + fix carry gc flags and one lock retry', async () => {
+  const sp = '/m/.claude/work/items/x/specs/SPEC-001-a.md'
+  const l = { ...lane('A', [{ ...spec('SPEC-001'), specPath: sp }]), workspace: '/w/A' }
+  const replies = { 'lane:A': worker('A', ['SPEC-001']), 'converge:SPEC-001': (n) => (n === 1 ? failG('SPEC-001') : pass('SPEC-001')), 'fix:SPEC-001:1': fixOk('SPEC-001') }
+  const { calls } = await run(body, { workItem: 'x', lanes: [l] }, replies)
+  const P = (lbl) => calls.find((c) => c.label === lbl).prompt
+  for (const lbl of ['lane:A', 'converge:SPEC-001', 'fix:SPEC-001:1'])
+    for (const w of ['/w/A', sp, 'cd /w/A &&', 'absolute paths in Read/Edit/Write/Glob/Grep']) assert(P(lbl).includes(w), `${lbl} missing ${w}`)
+  for (const lbl of ['lane:A', 'fix:SPEC-001:1'])
+    for (const w of ['gc.auto=0', 'maintenance.auto=false', 'index.lock', 'retry it once']) assert(P(lbl).includes(w), `${lbl} missing ${w}`)
+  assert(P('converge:SPEC-001').includes("Grade at the workspace's HEAD") && P('converge:SPEC-001').includes('git -C /w/A'), 'converge HEAD rule')
+})
+
+// ---------------------------------------------------------------- parallel-lanes SPEC-006: wave mode + identity checks
+await scenario('wave/1: lanes A and B run concurrently (B starts before A ends), maxActive counts both', async () => {
+  const lanes = [lane('A', [spec('A1')]), lane('B', [spec('B1')])]
+  const replies = { 'lane:A': worker('A', ['A1']), 'lane:B': worker('B', ['B1']), ...all(['A1', 'B1']) }
+  const { out, calls, maxActive, logs } = await run(body, { workItem: 'w', mode: 'wave', settings: { maxParallelLanes: 2 }, lanes }, replies, { delays: { 'lane:A': 30 } })
+  const A = calls.find((c) => c.label === 'lane:A')
+  const B = calls.find((c) => c.label === 'lane:B')
+  assert(B.start < A.end, `B started ${B.start}, A ended ${A.end}`)
+  assert(maxActive >= 2, 'maxActive ' + maxActive)
+  assert(out.lanes.map((l) => l.lane).join() === 'A,B' && out.lanes.every((l) => l.finished), JSON.stringify(out.lanes.map((l) => [l.lane, l.finished])))
+  assert(logs.some((l) => l.includes('(wave, at most 2 at a time)')) && !logs.some((l) => l.includes('(serial)')), JSON.stringify(logs))
+})
+
+await scenario('wave/2: three lanes, maxParallelLanes 2 -> never more than two workers active; results in input order', async () => {
+  const lanes = [lane('A', [spec('A1')]), lane('B', [spec('B1')]), lane('C', [spec('C1')])]
+  const replies = { 'lane:A': worker('A', ['A1']), 'lane:B': worker('B', ['B1']), 'lane:C': worker('C', ['C1']), ...all(['A1', 'B1', 'C1']) }
+  const { out, calls } = await run(body, { workItem: 'w', mode: 'wave', settings: { maxParallelLanes: 2 }, lanes }, replies, { delays: { 'lane:A': 20, 'lane:B': 5, 'lane:C': 5 } })
+  const ws = calls.filter((c) => c.label.startsWith('lane:'))
+  const peak = Math.max(...ws.map((w) => ws.filter((x) => x.start <= w.start && w.start < x.end).length))
+  assert(ws.length === 3 && peak <= 2, 'peak workers ' + peak)
+  assert(out.lanes.map((l) => l.lane).join() === 'A,B,C', out.lanes.map((l) => l.lane).join())
+})
+
+await scenario('wave/3: a lane with dependsOn is skipped (wave lanes must be independent); the others run', async () => {
+  const lanes = [lane('A', [spec('A1')]), lane('B', [spec('B1')], ['A'])]
+  const { out, labels } = await run(body, { workItem: 'w', mode: 'wave', settings: { maxParallelLanes: 2 }, lanes }, { 'lane:A': worker('A', ['A1']), ...all(['A1']) })
+  assert(!labels.includes('lane:B') && out.skipped.length === 1 && out.skipped[0].lane === 'B' && out.skipped[0].reason === 'wave lanes must be independent', JSON.stringify(out.skipped))
+  assert(out.lanes.map((l) => l.lane).join() === 'A' && out.lanes[0].finished, 'A')
+})
+
+await scenario('identity/1: a WORKER reply for lane B to lane A -> A not finished, failure names the mismatch, no B commits recorded', async () => {
+  const { out, labels } = await run(body, { workItem: 'w', lanes: [lane('A', [spec('A1')])] }, { 'lane:A': worker('B', ['A1', 'B1']), ...all(['A1']) })
+  const A = out.lanes[0]
+  assert(!A.finished && A.failedAt === 'A1' && /lane mismatch/.test(A.failure) && A.failure.includes('lane B'), A.failure)
+  assert(Object.keys(A.commits).length === 0 && A.completed.length === 0, JSON.stringify(A.commits))
+  assert(!labels.some((l) => l.startsWith('converge:')), 'converged a mismatched result')
+})
+
+await scenario('identity/2: a converge reply for another specId -> that spec is not graded pass', async () => {
+  const { out } = await run(body, { workItem: 'w', lanes: [lane('A', [spec('A1')])] }, { 'lane:A': worker('A', ['A1']), 'converge:A1': pass('A9') })
+  const A = out.lanes[0]
+  assert(A.converge.A1?.result !== 'pass' && !A.finished, JSON.stringify(A.converge))
+  assert(A.blocked[0]?.specId === 'A1' && A.blocked[0].reason.includes('A9'), JSON.stringify(A.blocked))
+})
+
+await scenario('identity/3: a FIX reply for another specId -> treated as no result (blocked)', async () => {
+  const replies = { 'lane:A': worker('A', ['A1']), 'converge:A1': (n) => (n === 1 ? failG('A1') : pass('A1')), 'fix:A1:1': fixOk('A9') }
+  const { out, labels } = await run(body, { workItem: 'w', lanes: [lane('A', [spec('A1')])] }, replies)
+  const A = out.lanes[0]
+  assert(labels.filter((l) => l === 'converge:A1').length === 1 && !A.finished, labels.join())
+  assert(A.blocked[0]?.specId === 'A1' && A.blocked[0].reason.includes('A9') && !A.commits.A1.includes('fix'), JSON.stringify(A))
+})
+
+await scenario('serial: no mode -> log still says (serial)', async () => {
+  const { logs } = await run(body, { workItem: 'w', lanes: [lane('A', [spec('A1')])] }, { 'lane:A': worker('A', ['A1']), ...all(['A1']) })
+  assert(logs.some((l) => l === 'Lanes for w: A (serial)'), JSON.stringify(logs))
+})
+
 summary('execute.test.mjs')

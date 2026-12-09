@@ -16,21 +16,25 @@ export function load(name) {
 }
 
 // replies: { [label]: value | (count, prompt, opts) => value }
-export async function run(body, args, replies = {}) {
+// delays:  { [label]: ms } — how long that label's agent call takes (default 1 ms)
+// Each call records start/end as monotonic counters (one shared clock), so tests can check overlap and order.
+export async function run(body, args, replies = {}, { delays = {} } = {}) {
   const calls = [] // { label, prompt, opts, start, end }
   const counts = {}
   const logs = []
   let active = 0
   let maxActive = 0
+  let tick = 0
   const agent = async (prompt, opts) => {
     const k = opts.label
     counts[k] = (counts[k] || 0) + 1
-    const call = { label: k, prompt, opts }
+    const call = { label: k, prompt, opts, start: ++tick, end: null }
     calls.push(call)
     active++
     maxActive = Math.max(maxActive, active)
-    await new Promise((r) => setTimeout(r, 1))
+    await new Promise((r) => setTimeout(r, delays[k] ?? 1))
     active--
+    call.end = ++tick
     const r = replies[k]
     return typeof r === 'function' ? r(counts[k], prompt, opts) : r
   }

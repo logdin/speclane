@@ -345,6 +345,37 @@ class Inbox(unittest.TestCase):
         code, here = run(self.wt, ITEM_STATE, r.item)  # in the furthest worktree itself: nothing elsewhere
         self.assertIsNone(here['elsewhere'])
 
+    def approve_on(self, cwd):
+        p = os.path.join(cwd, self.r.item, 'specs', 'SPEC-001-x.md')
+        t = open(p).read().replace('status: draft', 'status: approved')
+        open(p, 'w').write(t)
+
+    def test_lane_branches_are_never_copies(self):
+        # parallel-lanes SPEC-003: lane branches (with or without a lane worktree) hold copies of the item
+        r = self.r
+        sh(r.dir, 'git', 'switch', '-q', '-c', 'speclane/fx/A')      # no worktree: would get a temporary checkout
+        self.approve_on(r.dir); r.commit_all('approve on lane A')
+        sh(r.dir, 'git', 'switch', '-q', self.base)
+        sh(r.dir, 'git', 'worktree', 'add', '-q', '-b', 'speclane/fx/B', self.wt)
+        self.approve_on(self.wt)                                     # a lane worktree, further than the session branch
+        code, out = run(r.dir, ITEM_STATE, '--inbox')
+        self.assertEqual(code, 0, out)
+        rows = [i for i in out['items'] if i['item'] == 'fx']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual([c['branch'] for c in rows[0]['copies']], [self.base])
+        self.assertEqual((rows[0]['branch'], rows[0]['current']), (self.base, True))
+        code, one = run(r.dir, ITEM_STATE, r.item)
+        self.assertEqual((code, one['elsewhere']), (0, None))
+
+    def test_refuses_inside_a_lane_worktree(self):
+        r = self.r
+        sh(r.dir, 'git', 'worktree', 'add', '-q', '-b', 'speclane/fx/B', self.wt)
+        for arg in ('--inbox', r.item):
+            code, out = run(self.wt, ITEM_STATE, arg)
+            self.assertNotEqual(code, 0, arg)
+            self.assertEqual(out['state'], 'error')
+            self.assertIn('run this from the session worktree, not a lane worktree', out['errors'])
+
     def test_branch_in_no_worktree_is_read_and_leaves_nothing_behind(self):
         r = self.r
         sh(r.dir, 'git', 'switch', '-q', '-c', 'other')
