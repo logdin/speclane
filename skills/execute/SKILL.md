@@ -43,8 +43,9 @@ Every run resumes: there is no separate resume flag. Re-running after a crash, a
 | `done` | Committed **and** converge `pass` (or `manual`: a criterion checked by hand) | This skill (§8), or you for `manual` |
 | `blocked` | 3 failed converge rounds, or the worker failed before committing | This skill |
 | `skipped` | Didn't run because a dependency or earlier lane-mate is blocked | This skill |
+| `deferred` | Parked on purpose: never runs, and counts as finished for lane order and finalize. Carries `deferred_reason` | You, only through `item_records.py defer` (`undefer` returns it to `draft`) |
 
-A spec is **held** while any spec in its `depends_on`, or any earlier spec in its lane, is `blocked`, is still `draft`, or is itself held (so holding passes down a chain of dependencies). Held specs are never sent to the workflow, not even `committed` ones, so nothing builds past a blocked spec.
+A spec is **held** while any spec in its `depends_on`, or any earlier spec in its lane, is `blocked`, is still `draft`, is `deferred`, or is itself held (so holding passes down a chain of dependencies). Held specs are never sent to the workflow, not even `committed` ones, so nothing builds past a blocked spec.
 
 ## §1 Pre-flight, §2 Reconcile, §3 Guard, §4 Build Input: the state script
 
@@ -57,7 +58,7 @@ item = sys.argv[1].rstrip('/'); write = '--write' in sys.argv[2:]
 skill_dir = next((a for a in sys.argv[2:] if a != '--write'), '')
 slug = os.path.basename(item)
 root = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True).stdout.strip()
-STATUSES = {'draft', 'approved', 'committed', 'done', 'blocked', 'skipped'}
+STATUSES = {'draft', 'approved', 'committed', 'done', 'blocked', 'skipped', 'deferred'}
 def fm(t, k):  # frontmatter value; a trailing '# comment' is dropped unless the value is quoted
     m = re.search(r'^' + k + r':[ \t]*(.*)$', t, re.M)
     if not m: return None
@@ -93,7 +94,16 @@ for f in sorted(os.listdir(os.path.join(item, 'specs'))):
         files = [m.strip() for m in re.findall(r'^\|\s*(?:CREATE|MODIFY|DELETE|TEST)\s*\|\s*`([^`]+)`', sec.group(1), re.M)]
     specs[sid] = dict(path=p, status=st, lane=ln, deps=re.findall(r'SPEC-\d+', fm(t, 'depends_on') or ''),
                       commits=re.findall(r'[0-9a-f]{7,40}', fm(t, 'commits') or ''), rounds=int(fm(t, 'rounds') or 0), files=files,
-                      title=re.sub(r'\\(.)', r'\1', fm(t, 'title') or ''), converge=fm(t, 'converge'), blocked_reason=fm(t, 'blocked_reason'))
+                      title=re.sub(r'\\(.)', r'\1', fm(t, 'title') or ''), converge=fm(t, 'converge'), blocked_reason=fm(t, 'blocked_reason'),
+                      deferred_reason=fm(t, 'deferred_reason'))
+    if st == 'deferred':  # only `item_records.py defer` sets it: a reason, a clean file, and its commit last changed status:
+        if (fm(t, 'deferred_reason') or '').strip() in ('', 'null'):
+            out['errors'].append(f'{sid}: deferred without a deferred_reason: defer a spec with item_records.py defer')
+        if subprocess.run(['git', 'status', '--porcelain', '--', p], capture_output=True, text=True).stdout.strip():
+            out['errors'].append(f'{sid}: deferred, but its file has uncommitted changes: defer a spec with item_records.py defer')
+        subj = subprocess.run(['git', 'log', '-1', '-G^status:', '--format=%s', '--', p], capture_output=True, text=True).stdout.strip()
+        if subj != f'chore(items): {slug} defer {sid}':
+            out['errors'].append(f'{sid}: deferred, but its status: line was last changed by {subj or "no commit"!r}, not `chore(items): {slug} defer {sid}`: defer a spec with item_records.py defer')
 lanes, order_in = {}, []
 for m in re.finditer(r'^\|\s*([A-Z])\s*\|\s*(SPEC[^|]*)\|\s*(\w+)\s*\|\s*([^|]*)\|', open(os.path.join(item, 'README.md')).read(), re.M):
     lanes[m.group(1)] = dict(specs=re.findall(r'SPEC-\d+', m.group(2)), worker=m.group(3), deps=re.findall(r'\b[A-Z]\b', m.group(4)))
@@ -155,6 +165,7 @@ for sid, s in specs.items():
     have = s['commits']; add = [x for x in found.get(sid, []) if not any(x.startswith(h) or h.startswith(x) for h in have)]
     st = s['status']
     if add and st == 'draft': out['changes'].append(f'{sid}: has trailer commits but is still draft; left as draft')
+    elif add and st == 'deferred': out['changes'].append(f'{sid}: has trailer commits but is deferred; left as deferred (undefer it, approve it, then execute)')
     elif add or (st == 'approved' and have):
         # approved + any commit (new or already recorded, e.g. after an unblock) -> committed;
         # never touches done / blocked / skipped / committed
@@ -172,7 +183,7 @@ for sid, s in specs.items():
     if not gone: continue
     out.setdefault('unreachable', {})[sid] = gone
     st = s['status']; s['commits'] = [h for h in s['commits'] if h not in gone]
-    if st not in ('draft', 'blocked'): s['status'] = 'approved'
+    if st not in ('draft', 'blocked', 'deferred'): s['status'] = 'approved'
     new[sid] = dict(status=s['status'], commits=s['commits'])
     out['changes'].append(f'{sid}: {len(gone)} recorded commit(s) on no branch, cleared' + (f', {st} -> approved' if s['status'] != st else ''))
 if unmerged:
@@ -183,9 +194,9 @@ if unmerged:
                              + f' hold spec commits not in HEAD, and maxParallelLanes is not 2 or more: re-run with parallel lanes on to merge them, or delete them with the lane helper\'s `lane prune {slug} --force` (§9)')
         print(json.dumps(out, indent=1)); sys.exit(1)
 blocked = {sid for sid, s in specs.items() if s['status'] == 'blocked'}
-holding = blocked | {sid for sid, s in specs.items() if s['status'] == 'draft'}  # a draft hasn't been approved: nothing builds on it
+holding = blocked | {sid for sid, s in specs.items() if s['status'] in ('draft', 'deferred')}  # a draft hasn't been approved, a deferred spec never runs: nothing builds on either
 _held = {}
-def held(sid, seen=()):  # transitive: behind a blocked or draft spec, or behind a spec that is itself held
+def held(sid, seen=()):  # transitive: behind a blocked, draft or deferred spec, or behind a spec that is itself held
     if sid not in _held:
         s = specs[sid]; mates = lanes[s['lane']]['specs']
         before = [d for d in s['deps'] + mates[:mates.index(sid)] if d not in seen]
@@ -197,15 +208,28 @@ for sid, s in specs.items():
         out['changes'].append(f'{sid}: skipped -> approved (no longer held)')
     if s['status'] in ('approved', 'committed', 'skipped') and held(sid): out['held'].append(sid)
     if s['status'] == 'draft': out['awaiting'].append(sid)
+def holders(sid, seen=()):  # the holding specs a spec sits behind, through every chain of deps and earlier lane-mates
+    s = specs[sid]; mates = lanes[s['lane']]['specs']; res = set()
+    for d in s['deps'] + mates[:mates.index(sid)]:
+        if d in seen: continue
+        if d in holding: res.add(d)
+        res |= holders(d, seen + (sid,))
+    return res
+held_by = {}
+for sid in out['held']:
+    for h in holders(sid):
+        if specs[h]['status'] in ('blocked', 'deferred'): held_by.setdefault(h, []).append(sid)
+if held_by: out['heldBy'] = {h: sorted(v) for h, v in sorted(held_by.items())}
 # Every spec after reconcile (in memory), for readers other than the workflow (scripts/item_state.py)
 nul = lambda v: None if v in (None, '', 'null') else v
 out['specs'] = {sid: dict(title=s['title'], lane=s['lane'], status=s['status'], deps=s['deps'], rounds=s['rounds'],
-                          commits=s['commits'], converge=nul(s['converge']), blocked_reason=nul(s['blocked_reason']))
+                          commits=s['commits'], converge=nul(s['converge']), blocked_reason=nul(s['blocked_reason']),
+                          deferred_reason=nul(s['deferred_reason']))
                 for sid, s in specs.items()}
 out['laneTable'] = {n: dict(specs=l['specs'], worker=l['worker'], deps=l['deps']) for n, l in lanes.items()}  # not input.lanes (the workflow's)
-# ---- §3 Guard: uncommitted changes in any non-draft, non-done spec's ## Files (pathspecs passed as argv, never shell-globbed)
+# ---- §3 Guard: uncommitted changes in any non-draft, non-done, non-deferred spec's ## Files (pathspecs passed as argv, never shell-globbed)
 for sid, s in specs.items():
-    if s['status'] in ('draft', 'done') or not s['files']: continue
+    if s['status'] in ('draft', 'done', 'deferred') or not s['files']: continue
     st = subprocess.run(['git', 'status', '--porcelain', '--'] + s['files'], capture_output=True, text=True, cwd=root).stdout
     paths = [l[3:] for l in st.splitlines() if l.strip()]
     if paths: out['dirty'].append({'spec': sid, 'paths': paths})
@@ -216,12 +240,12 @@ for line in subprocess.run(['git', 'worktree', 'list', '--porcelain'], capture_o
 for ln, wt in sorted(wt_list.items()):
     for sid in lanes.get(ln, {}).get('specs', []):
         s = specs[sid]
-        if s['status'] in ('draft', 'done') or not s['files'] or not os.path.isdir(wt): continue
+        if s['status'] in ('draft', 'done', 'deferred') or not s['files'] or not os.path.isdir(wt): continue
         st = subprocess.run(['git', 'status', '--porcelain', '--'] + s['files'], capture_output=True, text=True, cwd=wt).stdout
         paths = [l[3:] for l in st.splitlines() if l.strip()]
         if paths: out['dirty'].append({'spec': sid, 'paths': paths, 'worktree': wt})
 # ---- §4 Build the workflow input (workflows/execute.js args) + the serial order it would run
-done_lane = lambda n: all(specs[x]['status'] == 'done' for x in lanes[n]['specs'])
+done_lane = lambda n: all(specs[x]['status'] in ('done', 'deferred') for x in lanes[n]['specs'])  # a deferred spec counts as finished
 inp = []
 for n in order_in:
     send = [x for x in lanes[n]['specs'] if specs[x]['status'] in ('approved', 'committed') and x not in out['held']]
@@ -275,9 +299,11 @@ PYEOF
 
 Exit code: `0` ready, `1` pre-flight errors (including a merge, rebase, cherry-pick or revert in progress in the main tree, and unmerged lane branches while `maxParallelLanes` is unset or 1), `2` dirty tree.
 
-Two keys appear only when non-empty, so a run without lane branches prints what it always did: `unmerged` (`{lane: [specId]}`: specs whose `Spec:` commits are on `speclane/{item}/<lane>` but not in HEAD, left by a parallel run) and `unreachable` (`{specId: [sha]}`: recorded shas that no ref contains).
+Pre-flight rejects a `deferred` spec that `item_records.py defer` didn't set: it needs a non-empty `deferred_reason`, no uncommitted change to its file, and the last commit changing its `status:` line (`git log -1 -G'^status:' -- <spec>`) must have the subject `chore(items): {item} defer SPEC-NNN`.
 
-The output's `specs` (every spec after reconcile: title, lane, status, deps, rounds, commits, converge, blocked_reason) and `laneTable` (the README lanes table) are read by `${CLAUDE_PLUGIN_ROOT}/scripts/item_state.py`. This skill doesn't print them.
+`heldBy` (`{specId: [held specIds]}`, keyed by each `blocked` or `deferred` spec that holds others back) appears only when non-empty. Two more keys appear only when non-empty, so a run without lane branches prints what it always did: `unmerged` (`{lane: [specId]}`: specs whose `Spec:` commits are on `speclane/{item}/<lane>` but not in HEAD, left by a parallel run) and `unreachable` (`{specId: [sha]}`: recorded shas that no ref contains).
+
+The output's `specs` (every spec after reconcile: title, lane, status, deps, rounds, commits, converge, blocked_reason, deferred_reason) and `laneTable` (the README lanes table) are read by `${CLAUDE_PLUGIN_ROOT}/scripts/item_state.py`. This skill doesn't print them.
 
 ### §1 Pre-flight
 Always run the script **without** `--write` first. On exit `1`, stop before anything else: print each entry of `errors` and change nothing. A spec without `status:`/`lane:` is in an older format, or was written by hand without the template. Point the user to `${CLAUDE_PLUGIN_ROOT}/docs/upgrading-v4.md`.
@@ -286,10 +312,10 @@ Always run the script **without** `--write` first. On exit `1`, stop before anyt
 Report `changes` to the user. Reconcile only moves forward:
 - It fills `commits` from trailer values that match `<item>/SPEC-NNN` exactly. It doesn't search commit messages.
 - `approved` becomes `committed` when a commit exists. It never sets `done` (that takes a converge pass, §8).
-- It never overrides `done`, `blocked`, `skipped` or `committed`.
+- It never overrides `done`, `blocked`, `skipped`, `committed` or `deferred`. A trailer commit on a `deferred` spec leaves it `deferred` (a `changes` note says so) and `--write` never records it: undefer it, approve it, then execute.
 - A `skipped` spec returns to `approved` once it's no longer held.
 - Trailers are read from HEAD **and** from this item's lane branches (`git log HEAD --branches='speclane/{item}/*'`). A spec committed only on a lane branch is `committed` and listed in `unmerged` under its lane. With `maxParallelLanes` unset or 1, unmerged lane branches are a pre-flight error: re-run with parallel lanes on to merge them, or delete them with `lane prune {item} --force` (§9).
-- The one backward move: a recorded sha that no ref contains (listed in `unreachable`, e.g. after `lane prune --force`) is cleared from `commits`, and the spec goes back to `approved` (a `draft` or `blocked` spec keeps its status). `changes` says so.
+- The one backward move: a recorded sha that no ref contains (listed in `unreachable`, e.g. after `lane prune --force`) is cleared from `commits`, and the spec goes back to `approved` (a `draft`, `blocked` or `deferred` spec keeps its status). `changes` says so.
 - It edits frontmatter one line at a time (`status:`, `commits:`), so keys it doesn't know, such as `approved_by`, are kept.
 
 ### §3 Guard
@@ -302,7 +328,7 @@ On exit `2`, stop. For each `dirty` entry, print the spec and its paths, then of
 Never set work aside with the stash stack: it's shared with other sessions and worktrees. The dirty spec is usually the one a killed run or a failed worker was in the middle of.
 
 ### §4 Build input and run
-Print `order` (lanes in run order, specs in each), `wouldSkip`, `held` ("held behind a blocked or draft spec") and `awaiting` ("awaiting approval: set `status: approved` to include").
+Print `order` (lanes in run order, specs in each), `wouldSkip`, `held` ("held behind a blocked, draft or deferred spec", naming the holder from `heldBy`) and `awaiting` ("awaiting approval: set `status: approved` to include").
 
 When the output has `waves` (only with `maxParallelLanes` ≥ 2), print them too, one line per wave (`wave 1: A, B`), in `--dry-run` as well. A wave is built greedily in lane order from lanes whose dependency lanes are in earlier waves, holds at most `maxParallelLanes` lanes, and never holds two lanes whose specs share a `## Files` path (lane rule 6). Lanes in `wouldSkip`, and unmerged lanes whose specs all passed converge (they are merged before the first wave), are not planned. The plan assumes every lane finishes; it is re-planned from real state after each wave. Without `waves` in the output, nothing here changes.
 
@@ -488,6 +514,7 @@ git diff --cached --quiet -- "{workDir}/items/{item}" || git commit --only -m "c
   Uncommitted edits it left: {dirty paths}. Keep them by committing, or discard them:
   `git restore --source=HEAD --staged --worktree -- {dirty paths}`
 
+**Held behind a blocked, draft or deferred spec**: {held spec} (behind {holder from heldBy})
 **Skipped lanes**: {lane}: {reason}
 **Deviations**: {N} recorded in reports/deviations.md
 **Interrupted lanes**: {lane} (worker died; re-run to reconcile and continue)

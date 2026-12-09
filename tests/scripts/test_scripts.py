@@ -917,6 +917,124 @@ class ReviewFindings(unittest.TestCase):
         self.assertIn('SPEC-001-x.md: no id: in frontmatter', out['errors'])
 
 
+# ======================================================================= adr-0006 SPEC-012: deferred specs in the state script
+def defer(r, sid, reason='"outbox not built"', subject=None):
+    """What `item_records.py defer` does: status deferred, deferred_reason after it, one commit with the defer subject."""
+    p = r.p(r.item, 'specs', f'{sid}-x.md')
+    text = re.sub(r'^status:.*$', 'status: deferred' + (f'\ndeferred_reason: {reason}' if reason is not None else ''),
+                  open(p).read(), count=1, flags=re.M)
+    open(p, 'w').write(text)
+    sh(r.dir, 'git', 'add', '--', p)
+    sh(r.dir, 'git', 'commit', '-qm', subject or f'chore(items): {r.slug} defer {sid}')
+
+
+class DeferredState(unittest.TestCase):
+    LANES = [('A', ['SPEC-001', 'SPEC-002', 'SPEC-003'], 'default', []), ('B', ['SPEC-004'], 'default', ['A']),
+             ('C', ['SPEC-005'], 'default', [])]
+
+    def item(self):
+        specs = [S('SPEC-001', 'A'), S('SPEC-002', 'A'), S('SPEC-003', 'A'), S('SPEC-004', 'B', deps=['SPEC-003']), S('SPEC-005', 'C')]
+        return Repo(self, specs, self.LANES)
+
+    def test_deferred_holds_and_is_not_in_input(self):
+        r = self.item()
+        defer(r, 'SPEC-002')
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0, out['errors'])
+        sent = [x['specId'] for l in out['input']['lanes'] for x in l['specs']]
+        self.assertEqual(sent, ['SPEC-001', 'SPEC-005'])
+        self.assertEqual(sorted(out['held']), ['SPEC-003', 'SPEC-004'])
+        self.assertEqual(out['heldBy'], {'SPEC-002': ['SPEC-003', 'SPEC-004']})
+        self.assertEqual(out['specs']['SPEC-002']['status'], 'deferred')
+        self.assertEqual(out['specs']['SPEC-002']['deferred_reason'], 'outbox not built')
+        self.assertIsNone(out['specs']['SPEC-001']['deferred_reason'])
+        self.assertNotIn('SPEC-002', out['awaiting'])
+
+    def test_no_heldBy_without_blocked_or_deferred(self):
+        r = Repo(self, [S('SPEC-001', 'A', status='draft'), S('SPEC-002', 'A')], [('A', ['SPEC-001', 'SPEC-002'], 'default', [])])
+        _, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(out['held'], ['SPEC-002'])
+        self.assertNotIn('heldBy', out)
+
+    def test_blocked_spec_in_heldBy(self):
+        r = Repo(self, [S('SPEC-001', 'A', status='blocked', reason='"x"'), S('SPEC-002', 'A')], [('A', ['SPEC-001', 'SPEC-002'], 'default', [])])
+        _, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(out['heldBy'], {'SPEC-001': ['SPEC-002']})
+
+    def test_preflight_rejects_hand_written_deferred(self):
+        cases = {
+            'no reason': dict(reason=None),
+            'empty reason': dict(reason='""'),
+            'other commit': dict(subject='chore: park SPEC-002'),
+        }
+        for name, kw in cases.items():
+            with self.subTest(name):
+                r = self.item()
+                defer(r, 'SPEC-002', **kw)
+                h = r.head()
+                code, out = r.run(STATE, r.item, '/s', '--write')
+                self.assertEqual(code, 1, name)
+                self.assertTrue(any(e.startswith('SPEC-002: deferred') for e in out['errors']), out['errors'])
+                self.assertEqual(r.head(), h)
+        with self.subTest('uncommitted'):
+            r = self.item()
+            defer(r, 'SPEC-002')
+            open(r.p(r.item, 'specs', 'SPEC-002-x.md'), 'a').write('\nedit\n')
+            code, out = r.run(STATE, r.item, '/s')
+            self.assertEqual(code, 1)
+            self.assertTrue(any('uncommitted' in e for e in out['errors']), out['errors'])
+        with self.subTest('later commit changes the status line'):
+            r = self.item()
+            defer(r, 'SPEC-002')
+            r.set_fm('SPEC-002', 'status', 'approved'); r.commit_all()
+            r.set_fm('SPEC-002', 'status', 'deferred'); r.commit_all('chore: back')
+            code, out = r.run(STATE, r.item, '/s')
+            self.assertEqual(code, 1)
+        with self.subTest('a later body edit keeps the defer commit as the last status change'):
+            r = self.item()
+            defer(r, 'SPEC-002')
+            open(r.p(r.item, 'specs', 'SPEC-002-x.md'), 'a').write('\nnote\n'); r.commit_all('docs: note')
+            code, out = r.run(STATE, r.item, '/s')
+            self.assertEqual(code, 0, out['errors'])
+
+    def test_trailer_commit_on_deferred_is_not_recorded(self):
+        r = self.item()
+        defer(r, 'SPEC-002')
+        r.commit_spec('SPEC-002')
+        code, out = r.run(STATE, r.item, '/s', '--write')
+        self.assertEqual(code, 0, out['errors'])
+        self.assertIn('SPEC-002: has trailer commits but is deferred; left as deferred (undefer it, approve it, then execute)', out['changes'])
+        self.assertEqual((r.fm('SPEC-002', 'status'), r.fm('SPEC-002', 'commits')), ('deferred', '[]'))
+        self.assertNotIn('SPEC-002', out.get('written', []))
+        self.assertEqual(out['specs']['SPEC-002']['commits'], [])
+
+    def test_lane_after_a_lane_ending_in_deferred_runs(self):
+        specs = [S('SPEC-001', 'A', status='done', converge='pass'), S('SPEC-002', 'A'), S('SPEC-003', 'B')]
+        r = Repo(self, specs, [('A', ['SPEC-001', 'SPEC-002'], 'default', []), ('B', ['SPEC-003'], 'default', ['A'])])
+        r.commit_spec('SPEC-001')
+        defer(r, 'SPEC-002')
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertEqual(code, 0, out['errors'])
+        self.assertEqual(out['wouldSkip'], [])
+        self.assertEqual([(l['lane'], l['dependsOn']) for l in out['input']['lanes']], [('B', [])])
+        self.assertEqual(out['order'], ['B: SPEC-003'])
+        self.assertEqual(out['held'], [])
+
+    def test_dirty_files_of_a_deferred_spec_do_not_trip_the_guard(self):
+        r = self.item()
+        defer(r, 'SPEC-002')
+        os.makedirs(r.p('out'), exist_ok=True)
+        open(r.p('out', 'SPEC-002.txt'), 'w').write('half')
+        code, out = r.run(STATE, r.item, '/s', '--write')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out['dirty'], [])
+
+    def test_skill_text(self):
+        self.assertIn('held behind a blocked, draft or deferred spec', EXEC_MD.split('### §4')[1].split('####')[0])
+        self.assertIn('Held behind a blocked, draft or deferred spec', EXEC_MD.split('## §7')[1])
+        self.assertIn('| `deferred` |', EXEC_MD)
+
+
 # ======================================================================= SPEC-007: finalize gate
 CFG = {'reviewers': {'default': 'code-quality', 'aliases': {'ux-specialist': 'ux-reviewer'}},
        'highRisk': ['src/core/', 'lib/features/*/domain/**', 'CLAUDE.md']}
