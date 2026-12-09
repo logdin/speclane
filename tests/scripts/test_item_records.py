@@ -852,6 +852,32 @@ class Decisions(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('Proposed', out['errors'][0])
 
+    def test_ask_with_an_adr_from_the_template(self):
+        # adr-0006-followups SPEC-002: the bundled template, placeholders filled in, is a usable Proposed ADR.
+        import re
+        r = self.r
+        text = open(os.path.join(ROOT, 'skills', 'init', 'adr-template.md')).read()
+        os.makedirs(r.p('docs', 'adr'), exist_ok=True)
+        open(r.p('docs', 'adr', '0009-x.md'), 'w').write(re.sub(r'\{[^{}\n]*\}', 'filled', text))
+        code, out = self.dec('--tier', 'ask', '--adr', 'ADR-0009', '--text', 't')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.files(), sorted([f'{r.item}/decisions.md', f'{r.item}/questions.md', 'docs/adr/0009-x.md']))
+
+    def test_ask_with_an_unparseable_status_header(self):
+        r = self.r
+        os.makedirs(r.p('docs', 'adr'), exist_ok=True)
+        open(r.p('docs', 'adr', '0009-x.md'), 'w').write('# ADR-0009: x\n\n> **Status**: Proposed\n\n## Context\n')
+        code, out = self.dec('--tier', 'ask', '--adr', 'ADR-0009', '--text', 't')
+        self.assertEqual(code, 1)
+        self.assertIn('has no `- **Status:**` header line', out['errors'][0])
+
+    def test_template_header_parses(self):
+        from test_item_state import load_module
+        m = load_module()
+        path = os.path.join(ROOT, 'skills', 'init', 'adr-template.md')
+        self.assertEqual(m.adr_status(path), 'Proposed')
+        self.assertFalse(m.is_ask_tier(path))
+
     def test_text_is_one_line_and_a_checkbox_is_escaped(self):
         code, out = self.dec('--tier', 'fits', '--adr', 'none', '--text', 'a\nb\rc\x85d\u2028e\u2029f')
         self.assertEqual(code, 0, out)

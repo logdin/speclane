@@ -1,8 +1,12 @@
-# ADR-{NNN}: {Title}
+# ADR-{NNNN}: {Title}
 
-> **Status**: Proposed | Accepted | Superseded by ADR-XXX | Deprecated
-> **Date**: {YYYY-MM-DD}
-> **Spec**: {SPEC-ID if related, or "N/A"}
+- **Status:** Proposed
+- **Date:** {YYYY-MM-DD}
+- **Spec:** {SPEC-ID or N/A}
+
+<!-- Status: a new ADR stays Proposed until you decide it. You change it to Accepted or Rejected;
+     later it may become Superseded by ADR-NNNN or Deprecated. For a decision only you may make
+     (ask tier), add the line `- **Tier:** ask` under the header lines above. -->
 
 ---
 

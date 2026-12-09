@@ -17,6 +17,13 @@ Lead mode (ADR-0006), opt-in per type.
 - Guards: a spec you approved by hand that changes after its approval commit is a reconcile error; a lead approval without a current acceptance waits on you. Inbox copies of other branches now include `docs/adr/`.
 - Docs: runbook "Lead mode" section; design §3.2, §3.4, §3.5, §4.2 and §5 updated.
 
+ADR-0006 follow-ups.
+
+- **A committed edit to a spec you approved by hand is now caught.** With lead mode on, the hand-approval guard compares the spec with the first hand-approved version of its current approval run (walked with `--first-parent`), not the latest committed `approved` version, so an edit committed with `status: approved` kept is a reconcile error too. `approved_by: human` is checked as well. Execute's `committed`, `done` and `skipped` moves don't reset the baseline, and its `### Converge Checklist` section is ignored; `draft`, `blocked`, `deferred` and a lead approval do. The error now says how to clear it: revert the edit, or set the spec to draft and approve it again.
+- **The lead can write the Proposed ADR that `decision --tier ask` needs.** `/speclane:init --lead` step 4 and `/speclane:next` "Lead decisions" give the path: number it after the repo's `docs/adr/` and the item's `docs/`, copy the ADR template to `docs/adr/NNNN-<slug>.md`, keep `Proposed`, run `decision`, and delete the file if it refuses. Both next allow-lists permit that new ADR. You accept or reject it by its status.
+- **The ADR template parses.** `skills/init/adr-template.md` now uses a four-digit `ADR-{NNNN}` id and `- **Key:** value` header lines, with the other statuses and the optional `- **Tier:** ask` line in a comment. `decision --tier ask` on an ADR with no `- **Status:**` header line now says so instead of "is not a file".
+- **An accepted ask-tier ADR no longer stops `--until finalize` on every pass.** `item_state.py` reports a new `lead.ask_tier_open`: the ask-tier ADRs except those you accepted (in `accepted_files`) that are unchanged since the decide record's commit, committed or not. `/speclane:next --until finalize` stop 4 reads it and says how to clear it (`--redo decide`). `lead.ask_tier` is unchanged, and specs that cite an ask-tier ADR still wait for your approval.
+
 Deferred specs (plan Decision 18).
 
 - **New spec status `deferred`**, yours only: a parked spec that never runs. It holds its dependents and later lane-mates like a draft, counts as finished for lane order, and lets the item reach finalize once at least one spec is `done`. Execute's pre-flight rejects a `deferred` status that `defer` didn't set. `item_state` waits on you when deferred specs leave nothing runnable; `/speclane:status` shows the reason.

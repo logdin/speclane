@@ -442,19 +442,45 @@ LEAD_RULES = {
 }
 
 
+def decide_sha(root, item_abs):
+    """The commit that last touched {item}/phases/decide.md, or None."""
+    code, sha = git(root, 'log', '-1', '--format=%H', '--', f'{_rel(root, item_abs)}/phases/decide.md')
+    return sha.strip() if code == 0 and sha.strip() else None
+
+
+def settled_adr(root, path, accepted_paths, sha):
+    """An ask-tier ADR you accepted (its path is an accepted_files entry's) that is unchanged since the decide commit.
+
+    `git diff --quiet <sha> -- <rel>` compares with the working tree, so committed and uncommitted edits both count."""
+    if not sha or not path:
+        return False
+    norm = os.path.normpath
+    if norm(path) not in {norm(p) for p in accepted_paths}:
+        return False
+    rel = _rel(root, path)
+    if git(root, 'cat-file', '-e', f'{sha}:{rel}')[0] != 0:
+        return False
+    return git(root, 'diff', '--quiet', sha, '--', rel)[0] == 0
+
+
 def lead_configured(cfg, typ):
     return bool(TYPES.get(typ, {}).get('leadable')) and (cfg.get('flows') or {}).get(typ, {}).get('lead') is True
 
 
 def lead_status(root, item_abs, cfg, typ, records):
-    """{'on', 'why', 'leadable', 'accepted', 'ask_tier'}. Never raises: any failure is on: false with a why."""
+    """{'on', 'why', 'leadable', 'accepted', 'ask_tier', 'ask_tier_open'}. Never raises: any failure is on: false with a why.
+
+    `ask_tier_open` is `ask_tier` without the settled ADRs (accepted and unchanged since the decide commit)."""
     leadable = list(TYPES.get(typ, {}).get('leadable') or [])
-    out = dict(on=False, why='', leadable=leadable, accepted=[], ask_tier=[])
+    out = dict(on=False, why='', leadable=leadable, accepted=[], ask_tier=[], ask_tier_open=[])
     try:
         rec = (records or {}).get('decide') or {}
         acc = resolve_entries(root, item_abs, rec.get('accepted_files'))
         out['accepted'] = [e['entry'] for e in acc[0]]
-        out['ask_tier'] = [e['entry'] for e in acc[0] if is_adr(e) and is_ask_tier(e['path'])]
+        ask = [e for e in acc[0] if is_adr(e) and is_ask_tier(e['path'])]
+        out['ask_tier'] = [e['entry'] for e in ask]
+        sha, paths = decide_sha(root, item_abs), [e['path'] for e in acc[0]]
+        out['ask_tier_open'] = [e['entry'] for e in ask if not settled_adr(root, e['path'], paths, sha)]
         if not leadable:
             out['why'] = f'{typ} has no leadable phases'
             return out
@@ -601,21 +627,47 @@ def _body(text):
     return re.sub(r'^\ufeff?---[ \t]*\n.*?\n---[ \t]*(\n|$)', '', text or '', count=1, flags=re.S)
 
 
+RUN_CONTINUES = ('committed', 'done', 'skipped')   # execute's own status moves: they don't end an approval run
+
+
+def _hand_approved(fm):
+    return fm.get('status') == 'approved' and fm.get('approved_by') in (None, 'human')
+
+
+def _compared_text(text):
+    """The body up to (not including) execute's `### Converge Checklist` heading, trailing whitespace stripped."""
+    body = _body(text)
+    m = re.search(r'^### Converge Checklist[ \t]*$', body, re.M)
+    return (body[:m.start()] if m else body).rstrip()
+
+
 def changed_hand_approvals(root, item_abs, specs):
-    """Specs you approved by hand whose body differs from the last committed version with status: approved."""
+    """Specs you approved by hand whose body differs from the first version of the current approval run.
+
+    Walks the spec's first-parent history newest first. Hand-approved versions (status approved, approved_by
+    absent or human) and execute's statuses (committed, done, skipped) continue the run; anything else ends it
+    (draft, blocked, deferred, approved_by: lead, an unknown status, the file missing). The baseline is the
+    oldest hand-approved version in the run; an empty run is not flagged."""
     res = []
     for sid, path in spec_files(item_abs).items():
-        fm = parse_fm(read(path))
-        if (specs.get(sid) or {}).get('status') != 'approved' or fm.get('status') != 'approved' or fm.get('approved_by'):
+        text = read(path)
+        fm = parse_fm(text)
+        if (specs.get(sid) or {}).get('status') != 'approved' or not _hand_approved(fm):
             continue
         rel = _rel(root, path)
-        _, shas = git(root, 'log', '--format=%H', '--', rel)
+        _, shas = git(root, 'log', '--first-parent', '--format=%H', '--', rel)
+        baseline = None
         for sha in shas.split():
             code, old = git(root, 'show', f'{sha}:{rel}')
-            if code == 0 and parse_fm(old).get('status') == 'approved':
-                if _body(old) != _body(read(path)):
-                    res.append(sid)
+            if code != 0:
                 break
+            ofm = parse_fm(old)
+            if _hand_approved(ofm):
+                baseline = old
+            elif ofm.get('status') not in RUN_CONTINUES:
+                break
+        if baseline is not None and _compared_text(baseline) != _compared_text(text):
+            res.append(sid)
     return res
 
 
@@ -754,12 +806,19 @@ def reconcile(root, item_abs, cfg):
         files = spec_files(item_abs)
         acc, _ = resolve_entries(root, item_abs, ', '.join(lead['accepted']))
         plan = accepted_plan(acc)
+        sha, paths = decide_sha(root, item_abs), [e['path'] for e in acc]
+        lead.setdefault('ask_tier_open', [])
         for sid in sorted(specs):
             if sid in files:
-                lead['ask_tier'] += [a for a in cited_ask_tier(root, item_abs, sid, files[sid], plan) if a not in lead['ask_tier']]
+                cited = cited_ask_tier(root, item_abs, sid, files[sid], plan)
+                lead['ask_tier'] += [a for a in cited if a not in lead['ask_tier']]
+                for e in resolve_entries(root, item_abs, ', '.join(cited))[0]:
+                    if e['entry'] not in lead['ask_tier_open'] and not settled_adr(root, e['path'], paths, sha):
+                        lead['ask_tier_open'].append(e['entry'])
         changed = changed_hand_approvals(root, item_abs, specs)
         if changed:
-            guard['error'] = '; '.join(f'{k} changed after you approved it' for k in changed)
+            guard['error'] = '; '.join(f'{k} changed after you approved it: revert the edit, or set it to draft and approve it again'
+                                       for k in changed)
         revoked = []
     else:
         revoked = lead_approved(item_abs, specs)   # acceptance gone: the lead's approvals wait on you
