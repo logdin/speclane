@@ -110,6 +110,41 @@ def fails_so_far(prev):
     return 0
 
 
+ACCEPT_KEYS = ('accepted_by', 'accepted_files')
+
+
+def check_acceptance(root, item_abs, phase, exit_, by, outputs):
+    """ADR-0006 decision 1: `accepted_by: human` and `accepted_files` on a decide record. Both optional,
+    validated when present; `files` and `accepted_files` entries must resolve (st.resolve_entries)."""
+    given = [k for k in ACCEPT_KEYS if k in outputs]
+    if given and phase != 'decide':
+        raise st.Error(f'{", ".join(given)}: only a decide record takes acceptance keys, not {phase}')
+    if phase != 'decide':
+        return
+    if given and exit_ == 'fail':
+        raise st.Error(f'{", ".join(given)}: a fail record accepts nothing')
+    if 'accepted_by' in outputs:
+        if outputs['accepted_by'] != 'human':
+            raise st.Error(f'accepted_by: must be human, got {outputs["accepted_by"]!r}')
+        if by != 'human':
+            raise st.Error('accepted_by=human needs --by human: you write the acceptance yourself')
+    if ('accepted_by' in outputs) != bool(str(outputs.get('accepted_files') or '').strip()):
+        raise st.Error('accepted_by and a non-empty accepted_files go together: give both or neither')
+    for k in ('files', 'accepted_files'):
+        if k not in outputs:
+            continue
+        resolved, unresolved = st.resolve_entries(root, item_abs, outputs[k])
+        if unresolved:
+            raise st.Error(f'{k}: unresolved entries: {", ".join(unresolved)} (paths are files inside the item folder; '
+                           f'ADR-NNNN is a file in the item\'s docs/ or the repo\'s docs/adr/)')
+        if k == 'accepted_files':
+            for e in resolved:
+                status = st.adr_status(e['path']) if st.is_adr(e) else 'Accepted'
+                if status != 'Accepted':
+                    raise st.Error(f'accepted_files: {e["entry"]} has Status {status or "(none)"}, not Accepted: '
+                                   'accept the ADR before accepting it here')
+
+
 def write(root, item_abs, phase, exit_='pass', by='agent', why=None, outputs=None, extra=(), also=None):
     """Write and commit one record. `extra`: files (on disk) committed with it. `also`: {path: text}
     written and committed with it, e.g. questions.md."""
@@ -126,6 +161,7 @@ def write(root, item_abs, phase, exit_='pass', by='agent', why=None, outputs=Non
     missing = [k for k in st.PHASES[phase]['keys'] if k not in outputs]
     if exit_ != 'fail' and missing:
         raise st.Error(f'{phase}: a {exit_} record needs {", ".join(missing)}')
+    check_acceptance(root, item_abs, phase, exit_, by, outputs)
     path = os.path.join(item_abs, 'phases', f'{phase}.md')
     prev = st.parse_fm(st.read(path)) if os.path.isfile(path) else {}
     if prev.get('exit') == 'pass':

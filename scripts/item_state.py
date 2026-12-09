@@ -288,6 +288,83 @@ def check_waivers(w, typ, where):
             raise Error(f'{where}.{ph}: a waiver needs a reason (text)')
 
 
+# ----------------------------------------------------------------------------- doc-set entries (ADR-0006)
+ADR_ID = re.compile(r'^ADR-(\d{4})$')
+
+
+def resolve_entries(root, item_abs, value):
+    """'docs/plan.md, ADR-0007' -> ([{'entry': str, 'path': abs_path}...], [unresolved entries]). Never raises.
+
+    A path entry is relative to the item folder, normalised, and must be an existing file inside it.
+    `ADR-NNNN` is the first sorted match of {item}/docs/**/NNNN-*.md, else {root}/docs/adr/NNNN-*.md.
+    Entries that resolve to the same file collapse to one (the first spelling is kept)."""
+    resolved, unresolved, seen = [], [], set()
+    try:
+        entries = [e.strip() for e in str(value or '').split(',')]
+    except Exception:
+        return [], [str(value)]
+    for e in entries:
+        if not e:
+            continue
+        try:
+            path = _resolve_entry(root, item_abs, e)
+        except Exception:
+            path = None
+        if path is None:
+            unresolved.append(e)
+        elif path not in seen:
+            seen.add(path)
+            resolved.append(dict(entry=e, path=path))
+    return resolved, unresolved
+
+
+def _resolve_entry(root, item_abs, e):
+    m = ADR_ID.match(e)
+    if m:
+        n = m.group(1)
+        found = []
+        docs = os.path.join(item_abs, 'docs')
+        for d, _, fs in os.walk(docs):
+            found += [os.path.join(d, f) for f in fs if f.startswith(n + '-') and f.endswith('.md')]
+        if not found:
+            adr = os.path.join(root, 'docs', 'adr')
+            found = [os.path.join(adr, f) for f in (os.listdir(adr) if os.path.isdir(adr) else [])
+                     if f.startswith(n + '-') and f.endswith('.md') and os.path.isfile(os.path.join(adr, f))]
+        return os.path.normpath(sorted(found)[0]) if found else None
+    if os.path.isabs(e):
+        return None
+    base = os.path.realpath(item_abs)
+    real = os.path.realpath(os.path.join(item_abs, e))
+    if not real.startswith(base + os.sep) or not os.path.isfile(real):
+        return None
+    return os.path.normpath(os.path.join(item_abs, os.path.relpath(real, base)))
+
+
+def is_adr(entry):
+    """A resolved entry that is an ADR: named by id, or a NNNN-*.md file in an `adr` folder."""
+    return bool(ADR_ID.match(entry['entry'])) or (
+        re.match(r'^\d{4}-.+\.md$', os.path.basename(entry['path'])) is not None
+        and os.path.basename(os.path.dirname(entry['path'])) == 'adr')
+
+
+def _header(path):
+    """The ADR's lines before its first `## ` heading."""
+    text = read(path) or ''
+    m = re.search(r'^## ', text, re.M)
+    return text[:m.start()] if m else text
+
+
+def adr_status(path):
+    """First word of the ADR's `- **Status:**` header value ('Accepted', 'Proposed' ...), or None."""
+    m = re.search(r'^- \*\*Status:\*\*[ \t]*([A-Za-z]+)', _header(path), re.M)
+    return m.group(1) if m else None
+
+
+def is_ask_tier(adr_path):
+    """ADR-0006 Consequences: ask-tier only when a header line says `- **Tier:** ask`."""
+    return re.search(r'^- \*\*Tier:\*\* ask\b', _header(adr_path), re.M) is not None
+
+
 # ----------------------------------------------------------------------------- spec state (execute's state script)
 def state_script():
     text = read(EXECUTE_SKILL)

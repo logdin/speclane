@@ -332,6 +332,62 @@ class LeadConfig(unittest.TestCase):
         self.assertTrue(m.check({'flows': {'bug': {'lead': True}}}, m.SCHEMA, '$', []))
 
 
+def load_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('item_state', ITEM_STATE)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+class Entries(unittest.TestCase):
+    """ADR-0006 SPEC-002: resolve_entries and is_ask_tier."""
+
+    def setUp(self):
+        import tempfile
+        self.m = load_module()
+        self.root = tempfile.mkdtemp(prefix='speclane-entries-')
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.item = os.path.join(self.root, 'items', 'fx')
+        os.makedirs(os.path.join(self.item, 'docs', 'adr'))
+        os.makedirs(os.path.join(self.root, 'docs', 'adr'))
+        open(os.path.join(self.item, 'docs', 'a.md'), 'w').write('a\n')
+
+    def touch(self, *a, text='x\n'):
+        p = os.path.join(*a)
+        open(p, 'w').write(text)
+        return p
+
+    def test_adr_prefers_the_item_then_the_repo(self):
+        root_adr = self.touch(self.root, 'docs', 'adr', '0007-y.md')
+        res, bad = self.m.resolve_entries(self.root, self.item, 'ADR-0007')
+        self.assertEqual((res, bad), ([dict(entry='ADR-0007', path=root_adr)], []))
+        item_adr = self.touch(self.item, 'docs', 'adr', '0007-x.md')
+        res, bad = self.m.resolve_entries(self.root, self.item, 'ADR-0007')
+        self.assertEqual([e['path'] for e in res], [item_adr])
+
+    def test_paths_normalise_and_collapse(self):
+        res, bad = self.m.resolve_entries(self.root, self.item, './docs/a.md, docs/a.md, docs//a.md')
+        self.assertEqual(bad, [])
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]['path'], os.path.join(self.item, 'docs', 'a.md'))
+
+    def test_unresolved_never_raises(self):
+        self.touch(self.root, 'x.md')
+        res, bad = self.m.resolve_entries(self.root, self.item, 'docs/missing.md, ADR-9999, ../../x.md, /etc/hosts, docs')
+        self.assertEqual((res, bad), ([], ['docs/missing.md', 'ADR-9999', '../../x.md', '/etc/hosts', 'docs']))
+        self.assertEqual(self.m.resolve_entries(self.root, self.item, None), ([], []))
+        self.assertEqual(self.m.resolve_entries(self.root, '/nonexistent', 'ADR-0001, a.md')[0], [])
+
+    def test_ask_tier_reads_the_header_only(self):
+        ask = self.touch(self.root, 'ask.md', text='# ADR\n\n- **Status:** Proposed\n- **Tier:** ask\n\n## Context\n')
+        below = self.touch(self.root, 'below.md', text='# ADR\n\n- **Status:** Proposed\n\n## Context\n\n- **Tier:** ask\n')
+        self.assertTrue(self.m.is_ask_tier(ask))
+        self.assertFalse(self.m.is_ask_tier(below))
+        self.assertFalse(self.m.is_ask_tier(os.path.join(self.root, 'missing.md')))
+        self.assertEqual(self.m.adr_status(ask), 'Proposed')
+
+
 class StatusViewKeys(unittest.TestCase):
     """Plan phase 5: the status view needs titles and lanes, which reconcile now passes through."""
 

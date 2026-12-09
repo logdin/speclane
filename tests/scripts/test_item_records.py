@@ -138,6 +138,75 @@ class Records(unittest.TestCase):
 WAIVE = {'decide': 'test', 'review': 'test', 'deploy': 'test', 'verify-deployed': 'test'}
 
 
+def adr(path, status='Accepted (2026-12-08)', tier=None, body=''):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    head = f'# ADR\n\n- **Status:** {status}\n' + (f'- **Tier:** {tier}\n' if tier else '')
+    open(path, 'w').write(head + '\n## Context\n\n' + body)
+
+
+class DecideAcceptance(unittest.TestCase):
+    """ADR-0006 SPEC-002: accepted_by / accepted_files on the decide record."""
+
+    def setUp(self):
+        self.r = r = typed(self, 'feature')
+        os.makedirs(r.p(r.item, 'docs'))
+        open(r.p(r.item, 'docs', 'a.md'), 'w').write('# a\n')
+        adr(r.p('docs', 'adr', '0009-ask.md'), status='Proposed', tier='ask')
+        adr(r.p('docs', 'adr', '0004-prov.md'), status='Accepted, provisional (2026-12-07). Revisit later.')
+        r.commit_all('docs')
+
+    def dec(self, *a):
+        return run(self.r.dir, RECORDS, 'write', self.r.item, 'decide', *a)
+
+    def assert_refused(self, args, msg=None):
+        r = self.r
+        head = sh(r.dir, 'git', 'rev-parse', 'HEAD')
+        code, out = self.dec(*args)
+        self.assertEqual(code, 1, (args, out))
+        if msg:
+            self.assertIn(msg, out['errors'][0], args)
+        self.assertFalse(os.path.exists(r.p(r.item, 'phases', 'decide.md')), args)
+        self.assertEqual(sh(r.dir, 'git', 'rev-parse', 'HEAD'), head)
+        self.assertEqual(sh(r.dir, 'git', 'diff', '--cached', '--name-only'), '', args)
+
+    def test_acceptance_keys_are_written(self):
+        code, out = self.dec('--by', 'human', 'files=docs/a.md', 'accepted_by=human', 'accepted_files=docs/a.md')
+        self.assertEqual(code, 0, out)
+        text = open(self.r.p(self.r.item, 'phases', 'decide.md')).read()
+        self.assertIn('accepted_by: "human"', text)
+        self.assertIn('accepted_files: "docs/a.md"', text)
+
+    def test_refusals_write_and_stage_nothing(self):
+        ok = ['files=docs/a.md']
+        self.assert_refused(['--by', 'human', *ok, 'accepted_by=lead', 'accepted_files=docs/a.md'], 'must be human')
+        self.assert_refused([*ok, 'accepted_by=human', 'accepted_files=docs/a.md'], '--by human')
+        self.assert_refused(['--fail', '--by', 'human', *ok, 'accepted_by=human', 'accepted_files=docs/a.md'], 'fail record')
+        self.assert_refused(['--by', 'human', *ok, 'accepted_by=human'], 'go together')
+        self.assert_refused(['--by', 'human', *ok, 'accepted_files=docs/a.md'], 'go together')
+        for bad in ('docs/missing.md', 'ADR-9999', '../x.md'):
+            self.assert_refused(['--by', 'human', *ok, 'accepted_by=human', f'accepted_files=docs/a.md, {bad}'], bad)
+            self.assert_refused(['--by', 'human', f'files=docs/a.md, {bad}', 'accepted_by=human', 'accepted_files=docs/a.md'], bad)
+        self.assert_refused(['--by', 'human', *ok, 'accepted_by=human', 'accepted_files=docs/a.md, ADR-0009'], 'not Accepted')
+        r = self.r
+        head = sh(r.dir, 'git', 'rev-parse', 'HEAD')
+        code, out = run(r.dir, RECORDS, 'write', r.item, 'intake', '--by', 'human', 'type=feature', 'ask=x', 'source=y',
+                        'accepted_by=human', 'accepted_files=docs/a.md')
+        self.assertEqual(code, 1)
+        self.assertIn('only a decide record', out['errors'][0])
+        self.assertFalse(os.path.exists(r.p(r.item, 'phases', 'intake.md')))
+        self.assertEqual(sh(r.dir, 'git', 'rev-parse', 'HEAD'), head)
+
+    def test_provisional_accepted_adr_is_accepted(self):
+        code, out = self.dec('--by', 'human', 'files=docs/a.md, ADR-0004', 'accepted_by=human', 'accepted_files=docs/a.md, ADR-0004')
+        self.assertEqual(code, 0, out)
+
+    def test_files_only_still_writes(self):
+        run(self.r.dir, RECORDS, 'human', self.r.item)
+        code, out = self.dec('files=docs/a.md')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.r.state()[1]['phase'], 'review')
+
+
 class Finalize(unittest.TestCase):
     """plan phase 3b: finalize's record, committed with its reports; verdicts pass, fail, unverified."""
 
