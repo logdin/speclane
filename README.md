@@ -16,13 +16,15 @@ Everything project-specific lives in one config file, `.claude/speclane.json`.
 | `/speclane:review-plan <plan.md>` | Fan reviewers out over a plan; consolidated report in `{workDir}/reviews/` |
 | `/speclane:init <plan.md \| feature>` | Draft specs + lanes in `{workDir}/items/<slug>/`, then the `speclane:handoff-check` agent. User-invoked only |
 | `/speclane:execute <slug> [SPEC-NNN] [--dry-run]` | Pre-flight, reconcile from git, run lanes (in order by default; in parallel waves with `maxParallelLanes` ≥ 2), converge, merge and check lane branches, record state, bookkeeping commit |
-| `/speclane:next [slug] [--redo <phase>]` | With a slug: work out the item's phase and run it (execute) or say the one step that's yours (init, approval, finalize, a question). Alone: the inbox of every item on every local branch, waiting on you first |
+| `/speclane:next [slug] [--redo <phase> \| --until finalize]` | With a slug: work out the item's phase and run it (execute) or say the one step that's yours (init, approval, finalize, a question). In lead mode it drafts and approves too, and `--until finalize` loops the item up to finalize. Alone: the inbox of every item on every local branch, waiting on you first |
 | `/speclane:status [slug]` | Read-only status view: every item on every local branch by phase (waived phases struck through, waiting on you first), plus an HTML copy in `${TMPDIR}`. With a slug: its lanes and specs by status |
 | `/speclane:finalize <slug>` | (Runs on Sonnet.) Gate on `done`, reviewers per group, cross-model verify for high-risk paths, one serial analyze/test pass, validation report |
 
 Agents: `speclane:converge` (grader) and `speclane:handoff-check` (spec checker), both pinned to `claude-opus-4-6`. Workflows (called by the skills, not meant to be run by hand): `speclane:execute-lanes`, `speclane:finalize-agents`, `speclane:review-plan-agents`. Their names differ from the skills' on purpose: a plugin workflow is also a slash command, and one named like a skill shadows it.
 
 The full flow, state machine and rules are in [`docs/runbook.md`](docs/runbook.md).
+
+**Lead mode (opt-in).** Set `flows.feature.lead` (or `flows.refactor.lead`) to `true`, and once you record that you accepted an item's doc set (a `decide` record with `accepted_by: human`), `/speclane:next` owns the spec phase and, for features, approval: it drafts specs from the accepted plan through `/speclane:init --lead`, and approves the drafts that trace to the plan and pass the hand-off check (`approved_by: lead`). Script guards in `scripts/item_records.py` back every step, and each lead decision goes into the item's `decisions.md`. Finalize, merge and anything under an ask-tier ADR stay yours. See the runbook's "Lead mode" section and [ADR-0006](docs/adr/0006-lead-owns-delivery-after-doc-set-acceptance.md).
 
 ## Install
 
