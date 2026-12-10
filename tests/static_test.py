@@ -46,13 +46,17 @@ class Static(unittest.TestCase):
         self.assertRegex(frontmatter(os.path.join(ROOT, 'skills/next/SKILL.md')), r'(?m)^  - Skill$')
 
     def test_agents_pinned(self):
-        for a in ('converge', 'handoff-check'):
+        for a in ('converge', 'handoff-check', 'suite'):
             fm = frontmatter(os.path.join(ROOT, 'agents', f'{a}.md'))
             self.assertRegex(fm, rf'(?m)^name: {a}$')
             self.assertRegex(fm, r'(?m)^model: claude-opus-4-6$')
             self.assertNotRegex(fm, r'(?m)^permissionMode:')
             self.assertIn('generator/verifier split', open(os.path.join(ROOT, 'agents', f'{a}.md')).read())
         self.assertNotRegex(frontmatter(os.path.join(ROOT, 'agents/handoff-check.md')), r'(?m)^tools:.*\b(Edit|Write|Bash)\b')
+        # The shared-suite runner only runs commands; graders read its logs, and the shell writes the exit marker.
+        self.assertRegex(frontmatter(os.path.join(ROOT, 'agents/suite.md')), r'(?m)^tools: Bash$')
+        for a in ('suite', 'converge'):
+            self.assertIn('SPECLANE_EXIT=', open(os.path.join(ROOT, 'agents', f'{a}.md')).read(), a)
 
     def test_dispatch_names(self):
         allt = '\n'.join(open(p).read() for p in SHIPPED)
