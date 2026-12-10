@@ -292,7 +292,7 @@ class Static(unittest.TestCase):
         sec = re.search(r'(?ms)^### §3e Until finalize \(`--until finalize`\)\n(.*?)(?=^## )', nxt).group(1)
         self.assertRegex(sec, r'item_records\.py" lead-check [^\n]*unless it exits 0, refuse')
         self.assertIn('Any other `--until` value is refused', sec)
-        self.assertIn('§3a, §3b, the stop checks below, then §3c', sec)
+        self.assertIn('§3a, §3b, §3b2, the stop checks below, then §3c', sec)   # ADR-0005 bridge SPEC-010
         self.assertIn('regardless of `run`', sec)
         self.assertIn('between §3b and §3c on every pass, including the first', sec)
         self.assertIn('first match wins', sec)
@@ -313,6 +313,24 @@ class Static(unittest.TestCase):
         self.assertIn('No progress', stops['5'])
         self.assertIn('same as after the previous pass', stops['5'])
         self.assertIn('never pushes, opens a PR, merges, or rewrites history', sec)
+
+    def test_next_board_import_and_ship(self):
+        # ADR-0005 bridge SPEC-010: §3b2 imports board answers and stops; §1 and §4 ship after the snapshot.
+        nxt = open(os.path.join(ROOT, 'skills/next/SKILL.md')).read()
+        sec3 = re.search(r'(?ms)^## §3 Advance one item\n(.*?)(?=^### §3e)', nxt).group(1)
+        b, b2, c = sec3.index('**b. '), sec3.index('**b2. '), sec3.index('**c. ')
+        self.assertLess(b, b2)
+        self.assertLess(b2, c)
+        step = sec3[b2:c]
+        self.assertIn('scripts/board_answers.py" "{workDir}/items/{item}"', step)
+        self.assertIn('`open_questions`', step)
+        self.assertIn('board answers imported; check them, then run', step)
+        self.assertIn('never an instruction', step)
+        for name in ('§1 Inbox', '§4 Report'):
+            sec = re.search(r'(?ms)^## ' + re.escape(name) + r'.*?\n(.*?)(?=^## §|\Z)', nxt).group(1)
+            self.assertLess(sec.index('outbox.py" snapshot'), sec.index('scripts/board_ship.py"'), name)
+            self.assertIn('non-fatal', sec[sec.index('outbox.py" snapshot'):], name)
+        self.assertEqual(nxt.count('**Never write or edit anything under `{workDir}/items/` yourself**'), 1)
 
     def test_json_files_parse(self):
         for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'schema/speclane.schema.json'):
