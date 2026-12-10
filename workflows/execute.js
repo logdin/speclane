@@ -16,8 +16,8 @@
 //   1. converge every already-`committed` spec first (resume / unblock);
 //   2. one worker implements the lane's `approved` specs in order;
 //   3. converge the specs the worker committed.
-// Converge = the independent `speclane:converge` agent, one spec at a time. A
-// failing spec (or the later lane-mate whose commit introduced the failure,
+// Converge = the independent `speclane:converge` agent, graded in rounds (see
+// "Converge rounds" below). A failing spec (or the later lane-mate whose commit introduced the failure,
 // via the agent's `introducedBy`) gets a fix worker that commits under the
 // same Spec: trailer. Then that spec and every later committed lane-mate are
 // re-converged. 3 failed converge rounds on a spec → blocked; the lane stops,
@@ -42,7 +42,8 @@
 //     derivedFiles: string[],                  // generated files a commit may include
 //     contextFiles: string[],                  // read first
 //     mcpTools: string[],                      // preferred MCP tools for fix/format/analyze/test
-//     graderModel?: string,                    // overrides converge's frontmatter pin (claude-opus-4-6) when set
+//     graderModel?: string,                    // overrides converge's and suite's frontmatter pin (claude-opus-4-6) when set
+//     maxParallelGraders?: number,             // graders at once in a shared converge round (unset: 4; 1 = no suite, one at a time)
 //     maxParallelLanes?: number,               // wave mode: lanes running at once (unset: the whole wave)
 //   },
 //   lanes: Array<{                             // any order; the script orders them
@@ -87,9 +88,9 @@
 // Model routing: workers and fix workers are general-purpose at effort
 // 'medium'; a lane marked `sonnet` passes model 'sonnet' (stated reason: every
 // spec in it is mechanical), otherwise the session's model is inherited.
-// Converge is agentType 'speclane:converge' at effort 'high'. With no `graderModel`
-// in settings it passes NO model
-// argument: its frontmatter pins claude-opus-4-6 (generator/verifier split).
+// Converge is agentType 'speclane:converge' at effort 'high', and the shared suite run
+// agentType 'speclane:suite' at effort 'low'. With no `graderModel` in settings both
+// get NO model argument: their frontmatter pins claude-opus-4-6 (generator/verifier split).
 // If a run's journal ever shows converge on another model, pass
 // model: 'claude-opus-4-6' in that call and record the reason here.
 //
@@ -102,6 +103,25 @@
 //
 // Identity checks (both modes): a WORKER result for another lane is treated like a dead worker; a
 // CONVERGE or FIX result for another spec is treated like a missing result for the dispatched spec.
+//
+// Converge rounds: before grading at a new HEAD (the start of a converge, and after
+// every fix), the read-only `speclane:suite` agent runs the project's whole-project
+// test/analyze commands (those without {files}) ONCE, writing each output to a log
+// outside the repo with a shell-appended `SPECLANE_EXIT=<n>` line. Graders read that
+// log for criteria that run those commands instead of each re-running the suite.
+// The suite result picks the round's mode:
+//   legacy      maxParallelGraders 1, no shared command, or no usable suite result
+//               (none, no HEAD, dirty tree, a run missing): no shared block,
+//               one grader at a time: exactly the original loop.
+//   shared      every shared command exited 0 (or was skipped by its `when`): graders
+//               in chunks of maxParallelGraders (default 4), in lane order.
+//   shared-red  a shared command failed: one grader at a time, with the logs, so the
+//               first spec in lane order attributes the failure, as before.
+// Results are always processed in lane order with the same code: the first fail
+// in lane order gets the fix round, and every later result of its chunk is dropped
+// (graded at a HEAD the fix moves) and logged. Later chunks are never dispatched
+// before the fix. Rounds, introducedBy routing, blocking and the return are those of
+// the one-at-a-time loop.
 //
 // Resume: a killed run is safe to re-run from the skill. The skill's
 // reconcile marks committed specs; they're converged first here, and workers
@@ -177,7 +197,31 @@ const FIX = {
   },
 }
 
+const SUITE = {
+  type: 'object',
+  required: ['head', 'dirty', 'runs'],
+  properties: {
+    head: { type: 'string' },
+    dirty: { type: 'boolean' },
+    runs: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['kind', 'command', 'log', 'exitCode', 'skipped'],
+        properties: {
+          kind: { enum: ['test', 'analyze'] },
+          command: { type: 'string' },
+          log: { type: ['string', 'null'] },
+          exitCode: { type: ['integer', 'null'] },
+          skipped: { type: 'boolean' },
+        },
+      },
+    },
+  },
+}
+
 const MAX_ROUNDS = 3
+const DEFAULT_GRADERS = 4
 
 const lanes = args?.lanes ?? []
 const workItem = args?.workItem ?? '(unknown item)'
@@ -203,6 +247,18 @@ const checkLine = () => {
     : "3. Run the project's fix, format and analyze checks on the files you changed, if it has any.") +
     `${tools} Then run the spec's TEST rows and every backtick command in its ## Acceptance${test}.`
 }
+// Graders at once in a shared converge round. 1 = the original one-at-a-time loop, with no suite agent.
+const graderCap = Number.isInteger(S.maxParallelGraders) && S.maxParallelGraders >= 1 ? S.maxParallelGraders : DEFAULT_GRADERS
+// Whole-project commands the suite agent runs once per round. A {files} command depends on
+// which files a spec changed, so graders keep running it themselves.
+const sharedCmds = ['test', 'analyze']
+  .map((kind) => {
+    const c = cmds[kind]
+    const run = typeof c === 'string' ? c : c && c.run
+    if (!run || run.includes('{files}')) return null
+    return { kind, run, when: (c && typeof c === 'object' && c.when) || null }
+  })
+  .filter(Boolean)
 const contextLine = contextFiles.length ? `Read these project files first: ${contextFiles.join(', ')}.` : null
 if (lanes.length === 0) {
   log('No lanes passed — nothing to implement.')
@@ -259,6 +315,9 @@ const lanePhase = (l) => {
   const chars = Array.from(full)
   return chars.length <= LANE_LABEL_MAX ? full : `${chars.slice(0, LANE_LABEL_MAX - 1).join('').trimEnd()}…`
 }
+// Progress group of every converge-side agent (suite, graders, fix workers). One helper on purpose:
+// item-pipeline-view swaps it for a separate converge section without touching the call sites.
+const convergePhase = (l) => lanePhase(l)
 // A spec stops the lane: record it and say so in the run log.
 const block = (r, specId, reason) => {
   r.blocked.push({ specId, reason })
@@ -323,7 +382,19 @@ function workerPrompt(l, specs) {
   ].join('\n')
 }
 
-function convergePrompt(l, s, r) {
+// The shared-suite block of a grader prompt (absent in legacy rounds, so those prompts are unchanged).
+function suiteBlock(suite) {
+  const runs = suite.st.runs.filter((x) => !x.skipped)
+  return [
+    `Shared suite (round: ${suite.mode}): the speclane:suite agent ran these once at head ${suite.st.head}; follow "Shared suite" in your agent instructions.`,
+    ...runs.map((x) => `- ${x.kind} \`${x.command}\`: log ${x.log} (read its last line, SPECLANE_EXIT=<n>, yourself)`),
+    suite.mode === 'shared'
+      ? 'Other graders run at the same time: never run these commands yourself; grade criteria that match them from the logs.'
+      : 'A shared command failed and you are the only grader running: read the log, narrow it down, and attribute the failure.',
+  ]
+}
+
+function convergePrompt(l, s, r, suite = null) {
   const idx = l.specs.findIndex((x) => x.specId === s.specId)
   const later = l.specs
     .slice(idx + 1)
@@ -342,8 +413,76 @@ function convergePrompt(l, s, r) {
     `Derived files (may be committed without being in ## Files): ${derived.join(', ')}`,
     `Project commands: ${['test', 'analyze'].map((k) => `${k} ${cmdText(k) || '(none configured)'}`).join('; ')}. Never run: ${['fix', 'format', 'codegen'].map(cmdText).filter(Boolean).join(', ') || 'formatters or code generators'}.`,
     ...(contextLine ? [contextLine] : []),
+    ...(suite ? suiteBlock(suite) : []),
     'Return { specId, criteria, outOfScope }.',
   ].join('\n')
+}
+
+function suitePrompt(l) {
+  const where = l.workspace ? l.workspace : 'the repository root (your starting directory)'
+  const dir = `\${TMPDIR:-/tmp}/speclane-suite/${workItem}/${l.lane}`
+  return [
+    `Shared suite run for lane ${l.lane} of work item "${workItem}", per your agent instructions.`,
+    ...wsRules(l),
+    `Run from ${where}.` + (l.workspace ? ` Use \`git -C ${l.workspace} rev-parse HEAD\` and \`git -C ${l.workspace} status --porcelain --untracked-files=no\`.` : ''),
+    `Log folder: \`d="${dir}"; mkdir -p "$d" && (cd "$d" && pwd -P)\` (a subshell, so your directory doesn't change); give every log path in your result as that absolute path.`,
+    'Commands, in order (<head12> = the first 12 characters of HEAD):',
+    ...sharedCmds.map((c) =>
+      `- ${c.kind}: \`${l.workspace ? `cd ${l.workspace} && ` : ''}${c.run} > "$d/<head12>-${c.kind}.log" 2>&1; echo "SPECLANE_EXIT=$?" >> "$d/<head12>-${c.kind}.log"\`` +
+      (c.when ? ` (only when ${c.when}; otherwise report it skipped)` : ''),
+    ),
+    `Never run: ${['fix', 'format', 'codegen'].map(cmdText).filter(Boolean).join(', ') || 'formatters or code generators'}.`,
+    'Return { head, dirty, runs }.',
+  ].join('\n')
+}
+
+// Why a suite result can't be shared (null when it can).
+function suiteProblem(st) {
+  if (!st) return 'no result'
+  if (typeof st.head !== 'string' || !/^[0-9a-f]{40,64}$/.test(st.head)) return 'no HEAD in the result'
+  if (st.dirty) return 'uncommitted changes in the tree'
+  for (const c of sharedCmds) {
+    const x = (st.runs || []).find((y) => y.kind === c.kind)
+    if (!x) return `no ${c.kind} run`
+    if (x.skipped) {
+      if (!c.when) return `${c.kind} skipped without a condition`
+    } else if (!x.log || !Number.isInteger(x.exitCode)) return `${c.kind} run has no log or exit code`
+  }
+  return null
+}
+
+const suiteRounds = new Map() // lane -> suite runs so far (labels suite:<lane>:<n>)
+// One shared suite run for the lane's current HEAD. Returns { mode: 'shared' | 'shared-red', st }, or null
+// for a legacy round. Never blocks a spec: a missing or unusable result only costs speed.
+async function shareRound(l) {
+  if (graderCap === 1 || sharedCmds.length === 0) return null
+  const n = (suiteRounds.get(l.lane) || 0) + 1
+  suiteRounds.set(l.lane, n)
+  let st = null
+  try {
+    st = await agent(suitePrompt(l), {
+      label: `suite:${l.lane}:${n}`,
+      phase: convergePhase(l),
+      agentType: 'speclane:suite',
+      effort: 'low',
+      ...(S.graderModel ? { model: S.graderModel } : {}),
+      schema: SUITE,
+    })
+  } catch (e) {
+    st = null
+  }
+  const why = suiteProblem(st)
+  if (why) {
+    log(`Lane ${l.lane}: shared suite unavailable (${why}); grading one at a time`)
+    return null
+  }
+  const red = st.runs.filter((x) => !x.skipped && x.exitCode !== 0)
+  if (red.length) {
+    log(`Lane ${l.lane}: shared suite red at ${st.head.slice(0, 7)} (${red.map((x) => `${x.kind} exit ${x.exitCode}`).join(', ')}); grading one at a time`)
+    return { mode: 'shared-red', st }
+  }
+  log(`Lane ${l.lane}: shared suite green at ${st.head.slice(0, 7)}; grading up to ${graderCap} at a time`)
+  return { mode: 'shared', st }
 }
 
 function fixPrompt(l, resp, graded, g, round) {
@@ -374,86 +513,107 @@ function fixPrompt(l, resp, graded, g, round) {
 async function convergeSpecs(l, ids, r, rounds) {
   const pos = (id) => l.specs.findIndex((x) => x.specId === id)
   let queue = l.specs.filter((s) => ids.includes(s.specId))
+  let suite // undefined: no suite run yet for the current HEAD; null: legacy round
+  const grade = (s) => agent(convergePrompt(l, s, r, suite), {
+    label: `converge:${s.specId}`,
+    phase: convergePhase(l),
+    agentType: 'speclane:converge',
+    effort: 'high',
+    ...(S.graderModel ? { model: S.graderModel } : {}),
+    schema: CONVERGE,
+  })
+  // Results after index k of a chunk were graded at a HEAD that's about to change (or the lane stops): never recorded.
+  const dropAfter = (chunk, k, why) => {
+    for (const x of chunk.slice(k + 1)) log(`${x.specId} converge result dropped: graded before ${why}`)
+  }
   while (queue.length) {
-    const s = queue.shift()
-    const g = await agent(convergePrompt(l, s, r), {
-      label: `converge:${s.specId}`,
-      phase: lanePhase(l),
-      agentType: 'speclane:converge',
-      effort: 'high',
-      ...(S.graderModel ? { model: S.graderModel } : {}),
-      schema: CONVERGE,
-    })
-    if (!g || g.specId !== s.specId) {
-      // A result for another spec (a confused agent, a positional resume cache) is no result for this one.
-      block(r, s.specId, g
-        ? `converge result names ${g.specId}, not ${s.specId}; re-run /speclane:execute to grade it again`
-        : 'converge agent returned no result; re-run /speclane:execute to grade it again')
-      return false
-    }
-    const failed = g.criteria.filter((c) => c.status === 'fail')
-    const unknown = g.criteria.filter((c) => c.status === 'untestable')
-    const oos = g.outOfScope || []
-    const clean = failed.length === 0 && oos.length === 0 // nothing a fix worker could act on
-    const pass = clean && unknown.length === 0
-    r.converge[s.specId] = {
-      result: pass
-        ? 'pass'
-        : clean
-          ? `untestable (${unknown.length}/${g.criteria.length})`
-          : `fail (${failed.length + (oos.length ? 1 : 0)}/${g.criteria.length + (oos.length ? 1 : 0)})`,
-      rounds: rounds[s.specId],
-      criteria: g.criteria,
-      outOfScope: oos,
-    }
-    r.untestable = r.untestable.filter((x) => x !== s.specId)
-    if (pass) {
-      log(`${s.specId} converge pass`)
-      continue
-    }
-    if (clean) {
-      // Untestable only: the user decides. No fix round, no round counted.
-      r.untestable.push(s.specId)
-      log(`${s.specId} converge untestable (${unknown.length}/${g.criteria.length}): needs the user's decision`)
-      continue
-    }
+    if (suite === undefined) suite = await shareRound(l)
+    const cap = suite && suite.mode === 'shared' ? graderCap : 1
+    const chunk = queue.slice(0, cap)
+    // A chunk of one is awaited directly, exactly as the one-at-a-time loop did.
+    const results = chunk.length === 1 ? [await grade(chunk[0])] : await parallel(chunk.map((s) => () => grade(s)))
+    let fixed = false
+    for (let k = 0; k < chunk.length && !fixed; k++) {
+      const s = chunk[k]
+      const g = results[k]
+      queue.shift()
+      if (!g || g.specId !== s.specId) {
+        // A result for another spec (a confused agent, a positional resume cache) is no result for this one.
+        block(r, s.specId, g
+          ? `converge result names ${g.specId}, not ${s.specId}; re-run /speclane:execute to grade it again`
+          : 'converge agent returned no result; re-run /speclane:execute to grade it again')
+        dropAfter(chunk, k, `${s.specId} was blocked`)
+        return false
+      }
+      const failed = g.criteria.filter((c) => c.status === 'fail')
+      const unknown = g.criteria.filter((c) => c.status === 'untestable')
+      const oos = g.outOfScope || []
+      const clean = failed.length === 0 && oos.length === 0 // nothing a fix worker could act on
+      const pass = clean && unknown.length === 0
+      r.converge[s.specId] = {
+        result: pass
+          ? 'pass'
+          : clean
+            ? `untestable (${unknown.length}/${g.criteria.length})`
+            : `fail (${failed.length + (oos.length ? 1 : 0)}/${g.criteria.length + (oos.length ? 1 : 0)})`,
+        rounds: rounds[s.specId],
+        criteria: g.criteria,
+        outOfScope: oos,
+      }
+      r.untestable = r.untestable.filter((x) => x !== s.specId)
+      if (pass) {
+        log(`${s.specId} converge pass`)
+        continue
+      }
+      if (clean) {
+        // Untestable only: the user decides. No fix round, no round counted.
+        r.untestable.push(s.specId)
+        log(`${s.specId} converge untestable (${unknown.length}/${g.criteria.length}): needs the user's decision`)
+        continue
+      }
 
-    // Responsibility: a later lane-mate with commits that introduced the failing lines.
-    const introId = failed
-      .map((c) => c.introducedBy)
-      .find((x) => x && pos(x) > pos(s.specId) && (r.commits[x] || []).length)
-    const resp = introId ? l.specs[pos(introId)] : s
-    rounds[resp.specId] += 1
-    if (r.converge[resp.specId]) r.converge[resp.specId].rounds = rounds[resp.specId]
-    else r.converge[resp.specId] = { result: 'fail (introduced)', rounds: rounds[resp.specId], criteria: [], outOfScope: [] }
-    log(`${s.specId} converge fail${introId ? ` (introduced by ${introId})` : ''}: ${resp.specId} round ${rounds[resp.specId]}/${MAX_ROUNDS}`)
+      // Responsibility: a later lane-mate with commits that introduced the failing lines.
+      const introId = failed
+        .map((c) => c.introducedBy)
+        .find((x) => x && pos(x) > pos(s.specId) && (r.commits[x] || []).length)
+      const resp = introId ? l.specs[pos(introId)] : s
+      rounds[resp.specId] += 1
+      if (r.converge[resp.specId]) r.converge[resp.specId].rounds = rounds[resp.specId]
+      else r.converge[resp.specId] = { result: 'fail (introduced)', rounds: rounds[resp.specId], criteria: [], outOfScope: [] }
+      log(`${s.specId} converge fail${introId ? ` (introduced by ${introId})` : ''}: ${resp.specId} round ${rounds[resp.specId]}/${MAX_ROUNDS}`)
 
-    if (rounds[resp.specId] >= MAX_ROUNDS) {
-      const why = failed.map((c) => c.text).concat(oos.map((p) => `out of scope: ${p}`)).join('; ')
-      block(r, resp.specId, `converge failed ${MAX_ROUNDS} rounds: ${why}`)
-      return false
+      if (rounds[resp.specId] >= MAX_ROUNDS) {
+        const why = failed.map((c) => c.text).concat(oos.map((p) => `out of scope: ${p}`)).join('; ')
+        block(r, resp.specId, `converge failed ${MAX_ROUNDS} rounds: ${why}`)
+        dropAfter(chunk, k, `${resp.specId} was blocked`)
+        return false
+      }
+
+      const fx = await agent(fixPrompt(l, resp, s, g, rounds[resp.specId]), {
+        label: `fix:${resp.specId}:${rounds[resp.specId]}`,
+        phase: convergePhase(l),
+        agentType: 'general-purpose',
+        effort: 'medium',
+        ...sonnetOpt(l),
+        schema: FIX,
+      })
+      if (!fx || fx.specId !== resp.specId || !fx.ok) {
+        const why = !fx ? 'no result' : fx.specId !== resp.specId ? `result names ${fx.specId}, not ${resp.specId}` : fx.failure || 'no result'
+        block(r, resp.specId, `fix round ${rounds[resp.specId]} failed: ${why}`)
+        dropAfter(chunk, k, `${resp.specId} was blocked`)
+        return false
+      }
+      r.commits[resp.specId] = [...(r.commits[resp.specId] || []), ...fx.commits]
+      log(`${resp.specId} fix committed (round ${rounds[resp.specId]}, lane ${l.lane})`)
+      r.deviations.push(...(fx.deviations || []))
+
+      // Re-converge from the earlier of (graded, responsible): that spec and every later lane-mate with commits.
+      const from = Math.min(pos(s.specId), pos(resp.specId))
+      queue = l.specs.slice(from).filter((x) => (r.commits[x.specId] || []).length)
+      dropAfter(chunk, k, `the ${resp.specId} fix`)
+      suite = undefined // HEAD moved: the next round gets a fresh suite run
+      fixed = true
     }
-
-    const fx = await agent(fixPrompt(l, resp, s, g, rounds[resp.specId]), {
-      label: `fix:${resp.specId}:${rounds[resp.specId]}`,
-      phase: lanePhase(l),
-      agentType: 'general-purpose',
-      effort: 'medium',
-      ...sonnetOpt(l),
-      schema: FIX,
-    })
-    if (!fx || fx.specId !== resp.specId || !fx.ok) {
-      const why = !fx ? 'no result' : fx.specId !== resp.specId ? `result names ${fx.specId}, not ${resp.specId}` : fx.failure || 'no result'
-      block(r, resp.specId, `fix round ${rounds[resp.specId]} failed: ${why}`)
-      return false
-    }
-    r.commits[resp.specId] = [...(r.commits[resp.specId] || []), ...fx.commits]
-    log(`${resp.specId} fix committed (round ${rounds[resp.specId]}, lane ${l.lane})`)
-    r.deviations.push(...(fx.deviations || []))
-
-    // Re-converge from the earlier of (graded, responsible): that spec and every later lane-mate with commits.
-    const from = Math.min(pos(s.specId), pos(resp.specId))
-    queue = l.specs.slice(from).filter((x) => (r.commits[x.specId] || []).length)
   }
   return true
 }

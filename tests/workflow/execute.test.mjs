@@ -395,4 +395,188 @@ await scenario('serial: no mode -> log still says (serial)', async () => {
   assert(logs.some((l) => l === 'Lanes for w: A (serial)'), JSON.stringify(logs))
 })
 
+// ---------------------------------------------------------------- converge rounds: shared suite + parallel graders
+const HEAD = 'a'.repeat(40)
+const SHARED = { commands: { test: 'tests/run.sh', analyze: 'lint .' } }
+const run1 = (kind, exitCode = 0, extra = {}) => ({ kind, command: kind === 'test' ? 'tests/run.sh' : 'lint .', log: `/tmp/speclane-suite/w/A/${HEAD.slice(0, 12)}-${kind}.log`, exitCode, skipped: false, ...extra })
+const suiteOk = (extra = {}) => ({ head: HEAD, dirty: false, runs: [run1('test'), run1('analyze')], ...extra })
+const committedLane = (n, name = 'A') => lane(name, Array.from({ length: n }, (_, i) => spec(`${name}${i + 1}`, 'committed', [`sha${name}${i + 1}`])))
+const ids = (n, name = 'A') => Array.from({ length: n }, (_, i) => `${name}${i + 1}`)
+const graders = (calls) => calls.filter((c) => c.label.startsWith('converge:'))
+const slow = (n, name = 'A') => Object.fromEntries(ids(n, name).map((id) => [`converge:${id}`, 10]))
+
+await scenario('legacy/1: maxParallelGraders 1 -> no suite agent, one grader at a time, prompts carry no shared block', async () => {
+  const settings = { ...SHARED, maxParallelGraders: 1 }
+  const { out, labels, calls, maxActive } = await run(body, { workItem: 'w', settings, lanes: [committedLane(3)] }, all(ids(3)), { delays: slow(3) })
+  assert(labels.join() === 'converge:A1,converge:A2,converge:A3', labels.join())
+  assert(maxActive === 1, 'maxActive ' + maxActive)
+  assert(calls.every((c) => !c.prompt.includes('Shared suite')), 'shared block in a legacy prompt')
+  assert(out.lanes[0].finished, 'not finished')
+})
+
+await scenario('legacy/2: no test/analyze command, or only {files} ones -> no suite call, serial', async () => {
+  for (const settings of [{}, { commands: { test: 'pytest {files}', analyze: { run: 'ruff {files}' } } }]) {
+    const { labels, maxActive } = await run(body, { workItem: 'w', settings, lanes: [committedLane(3)] }, all(ids(3)), { delays: slow(3) })
+    assert(!labels.some((l) => l.startsWith('suite:')) && maxActive === 1, JSON.stringify([settings, labels, maxActive]))
+  }
+})
+
+await scenario('shared/1: green suite -> graders overlap, 4 at a time by default, 2 with maxParallelGraders 2', async () => {
+  for (const [cap, want] of [[undefined, 4], [2, 2]]) {
+    const settings = { ...SHARED, ...(cap ? { maxParallelGraders: cap } : {}) }
+    const { out, calls, maxActive } = await run(body, { workItem: 'w', settings, lanes: [committedLane(6)] }, { 'suite:A:1': suiteOk(), ...all(ids(6)) }, { delays: slow(6) })
+    assert(maxActive === want, `cap ${cap}: maxActive ${maxActive}`)
+    assert(graders(calls).length === 6 && out.lanes[0].finished, JSON.stringify(out.lanes[0].converge))
+    assert(Object.keys(out.lanes[0].converge).join() === ids(6).join(), 'converge keys in lane order')
+  }
+})
+
+await scenario('shared/2: one suite call per round, and it ends before any grader of the round starts', async () => {
+  const { calls, labels } = await run(body, { workItem: 'w', settings: SHARED, lanes: [committedLane(5)] }, { 'suite:A:1': suiteOk(), ...all(ids(5)) }, { delays: { 'suite:A:1': 10 } })
+  assert(labels.filter((l) => l.startsWith('suite:')).join() === 'suite:A:1', labels.join())
+  const s = calls.find((c) => c.label === 'suite:A:1')
+  assert(graders(calls).every((g) => g.start > s.end), 'a grader started before the suite ended')
+  assert(s.opts.agentType === 'speclane:suite' && s.opts.effort === 'low' && !('model' in s.opts), JSON.stringify(s.opts))
+  assert(s.opts.phase === calls.find((c) => c.label === 'converge:A1').opts.phase, 'suite not in the lane group')
+})
+
+await scenario('shared/3: grader prompts carry head, every log path and the never-run rule; suite prompt carries the commands', async () => {
+  const { calls } = await run(body, { workItem: 'w', settings: SHARED, lanes: [committedLane(2)] }, { 'suite:A:1': suiteOk(), ...all(ids(2)) })
+  for (const g of graders(calls)) {
+    assert(g.prompt.includes(`Shared suite (round: shared)`) && g.prompt.includes(HEAD), g.prompt)
+    assert(g.prompt.includes(run1('test').log) && g.prompt.includes(run1('analyze').log), 'log paths')
+    assert(g.prompt.includes('never run these commands yourself'), 'never-run rule')
+  }
+  const sp = calls.find((c) => c.label === 'suite:A:1').prompt
+  assert(sp.includes('tests/run.sh > "$d/<head12>-test.log" 2>&1; echo "SPECLANE_EXIT=$?" >> "$d/<head12>-test.log"'), sp)
+  assert(sp.includes('lint . > "$d/<head12>-analyze.log"') && sp.includes('speclane-suite/w/A'), sp)
+})
+
+await scenario('shared/3b: wave workspace -> suite prompt cds into it and reads HEAD with git -C', async () => {
+  const ws = '/abs/wt/w/A'
+  const l = { ...committedLane(2), workspace: ws }
+  const { calls } = await run(body, { workItem: 'w', mode: 'wave', settings: SHARED, lanes: [l] }, { 'suite:A:1': suiteOk(), ...all(ids(2)) })
+  const sp = calls.find((c) => c.label === 'suite:A:1').prompt
+  assert(sp.includes(`cd ${ws} && tests/run.sh >`) && sp.includes(`git -C ${ws} rev-parse HEAD`) && sp.includes(`Workspace: ${ws}`), sp)
+})
+
+await scenario('shared/3c: a {files} analyze command is not shared; a when-condition is passed on', async () => {
+  const settings = { commands: { test: { run: 'tests/run.sh', when: 'tests/ changed' }, analyze: 'lint {files}' } }
+  const st = { head: HEAD, dirty: false, runs: [run1('test', null, { skipped: true, log: null })] }
+  const { calls, logs } = await run(body, { workItem: 'w', settings, lanes: [committedLane(2)] }, { 'suite:A:1': st, ...all(ids(2)) })
+  const sp = calls.find((c) => c.label === 'suite:A:1').prompt
+  assert(sp.includes('(only when tests/ changed; otherwise report it skipped)') && !sp.includes('lint'), sp)
+  assert(logs.some((l) => l.includes('shared suite green')), JSON.stringify(logs))
+  assert(graders(calls).every((g) => !g.prompt.includes('- test `')), 'a skipped command listed as shared')
+})
+
+await scenario('shared/4: A2 and A4 fail in one chunk -> one fix, for A2; A3/A4 results dropped and logged; new suite, re-grade from A2', async () => {
+  const replies = {
+    'suite:A:1': suiteOk(), 'suite:A:2': suiteOk(), ...all(['A1', 'A3']),
+    'converge:A2': (n) => (n === 1 ? failG('A2') : pass('A2')),
+    'converge:A4': (n) => (n === 1 ? failG('A4') : pass('A4')),
+    'fix:A2:1': fixOk('A2'),
+  }
+  const { out, labels, logs } = await run(body, { workItem: 'w', settings: SHARED, lanes: [committedLane(4)] }, replies)
+  assert(labels.filter((l) => l.startsWith('fix:')).join() === 'fix:A2:1', labels.join())
+  const afterFix = labels.slice(labels.indexOf('fix:A2:1') + 1)
+  assert(afterFix.join() === 'suite:A:2,converge:A2,converge:A3,converge:A4', afterFix.join())
+  assert(logs.includes('A3 converge result dropped: graded before the A2 fix') && logs.includes('A4 converge result dropped: graded before the A2 fix'), JSON.stringify(logs))
+  const A = out.lanes[0]
+  assert(A.finished && A.converge.A2.rounds === 1 && A.converge.A4.rounds === 0 && A.converge.A4.result === 'pass', JSON.stringify(A.converge))
+})
+
+await scenario('shared/5: A1 failure introduced by A3 in the same chunk -> fix goes to A3, round on A3, re-grade from A1', async () => {
+  const replies = {
+    'suite:A:1': suiteOk(), 'suite:A:2': suiteOk(), ...all(['A2', 'A3']),
+    'converge:A1': (n) => (n === 1 ? failG('A1', 'A3') : pass('A1')), 'fix:A3:1': fixOk('A3'),
+  }
+  const { out, labels } = await run(body, { workItem: 'w', settings: SHARED, lanes: [committedLane(3)] }, replies)
+  assert(labels.includes('fix:A3:1') && !labels.some((l) => l.startsWith('fix:A1')), labels.join())
+  assert(labels.slice(labels.indexOf('fix:A3:1') + 1).join() === 'suite:A:2,converge:A1,converge:A2,converge:A3', labels.join())
+  const A = out.lanes[0]
+  assert(A.converge.A3.rounds === 1 && A.converge.A1.rounds === 0 && A.commits.A3.includes('fix'), JSON.stringify(A))
+})
+
+await scenario('shared/6: 6 specs, cap 2, A1 fails -> A3-A6 never graded before the fix', async () => {
+  const replies = { 'suite:A:1': suiteOk(), 'suite:A:2': suiteOk(), ...all(ids(6).slice(1)), 'converge:A1': (n) => (n === 1 ? failG('A1') : pass('A1')), 'fix:A1:1': fixOk('A1') }
+  const { labels, out } = await run(body, { workItem: 'w', settings: { ...SHARED, maxParallelGraders: 2 }, lanes: [committedLane(6)] }, replies)
+  const before = labels.slice(0, labels.indexOf('fix:A1:1'))
+  assert(before.join() === 'suite:A:1,converge:A1,converge:A2', before.join())
+  assert(out.lanes[0].finished, 'not finished')
+})
+
+await scenario('shared/7: cap hit mid-chunk -> blocked as serial; later results dropped, not recorded; dependents skipped', async () => {
+  const lanes = [lane('A', [spec('A1', 'committed', ['s1'], 2), spec('A2', 'committed', ['s2']), spec('A3', 'approved')]), lane('B', [spec('B1')], ['A'])]
+  const replies = { 'suite:A:1': suiteOk(), 'converge:A1': failG('A1'), ...all(['A2']) }
+  const { out, labels, logs } = await run(body, { workItem: 'w', settings: SHARED, lanes }, replies)
+  const A = out.lanes[0]
+  assert(A.blocked.map((b) => b.specId).join() === 'A1' && !('A2' in A.converge), JSON.stringify(A))
+  assert(A.notRun.join() === 'A3' && !labels.includes('lane:A') && !labels.some((l) => l.startsWith('fix:')), labels.join())
+  assert(logs.includes('A2 converge result dropped: graded before A1 was blocked'), JSON.stringify(logs))
+  assert(out.skipped.map((s) => s.lane).join() === 'B', JSON.stringify(out.skipped))
+})
+
+await scenario('shared/8: a null or mismatched result mid-chunk before a later fail -> blocked, no fix', async () => {
+  for (const bad of [null, pass('A9')]) {
+    const replies = { 'suite:A:1': suiteOk(), ...all(['A1']), 'converge:A2': bad, 'converge:A3': failG('A3') }
+    const { out, labels } = await run(body, { workItem: 'w', settings: SHARED, lanes: [committedLane(3)] }, replies)
+    const A = out.lanes[0]
+    assert(A.blocked.map((b) => b.specId).join() === 'A2' && !labels.some((l) => l.startsWith('fix:')), JSON.stringify([bad, A.blocked, labels]))
+    assert(A.converge.A1.result === 'pass' && !('A3' in A.converge), JSON.stringify(A.converge))
+  }
+})
+
+await scenario('shared/9: untestable then fail in one chunk -> untestable kept, fix for the failing spec', async () => {
+  const unt = { specId: 'A1', criteria: [crit('untestable')], outOfScope: [] }
+  const replies = { 'suite:A:1': suiteOk(), 'suite:A:2': suiteOk(), 'converge:A1': unt, 'converge:A2': (n) => (n === 1 ? failG('A2') : pass('A2')), 'fix:A2:1': fixOk('A2') }
+  const { out, labels } = await run(body, { workItem: 'w', settings: SHARED, lanes: [committedLane(2)] }, replies)
+  const A = out.lanes[0]
+  assert(labels.includes('fix:A2:1') && labels.filter((l) => l === 'converge:A1').length === 1, labels.join())
+  assert(A.untestable.join() === 'A1' && A.converge.A2.result === 'pass' && !A.finished, JSON.stringify(A))
+})
+
+await scenario('fallback/1: suite null, dirty, no HEAD, or a missing run -> one at a time, no shared block, one log line with the reason', async () => {
+  const cases = [
+    [null, 'no result'],
+    [suiteOk({ dirty: true }), 'uncommitted changes in the tree'],
+    [suiteOk({ head: '' }), 'no HEAD in the result'],
+    [suiteOk({ runs: [run1('test')] }), 'no analyze run'],
+    [suiteOk({ runs: [run1('test'), run1('analyze', null)] }), 'analyze run has no log or exit code'],
+  ]
+  for (const [st, why] of cases) {
+    const { calls, maxActive, logs } = await run(body, { workItem: 'w', settings: SHARED, lanes: [committedLane(3)] }, { 'suite:A:1': st, ...all(ids(3)) }, { delays: slow(3) })
+    assert(maxActive === 1 && graders(calls).every((g) => !g.prompt.includes('Shared suite')), `${why}: maxActive ${maxActive}`)
+    assert(logs.includes(`Lane A: shared suite unavailable (${why}); grading one at a time`), JSON.stringify([why, logs]))
+  }
+})
+
+await scenario('red/1: a shared command exits non-zero -> graders one at a time, each with the red-round block', async () => {
+  const st = suiteOk({ runs: [run1('test', 1), run1('analyze')] })
+  const { calls, maxActive, logs } = await run(body, { workItem: 'w', settings: SHARED, lanes: [committedLane(3)] }, { 'suite:A:1': st, ...all(ids(3)) }, { delays: slow(3) })
+  assert(maxActive === 1, 'maxActive ' + maxActive)
+  assert(graders(calls).every((g) => g.prompt.includes('round: shared-red') && g.prompt.includes('you are the only grader running')), 'red block')
+  assert(logs.some((l) => l.includes('shared suite red at aaaaaaa (test exit 1)')), JSON.stringify(logs))
+})
+
+await scenario('graders cap: invalid maxParallelGraders (0, "4", 2.5) -> default 4', async () => {
+  for (const cap of [0, '4', 2.5]) {
+    const { maxActive } = await run(body, { workItem: 'w', settings: { ...SHARED, maxParallelGraders: cap }, lanes: [committedLane(6)] }, { 'suite:A:1': suiteOk(), ...all(ids(6)) }, { delays: slow(6) })
+    assert(maxActive === 4, `cap ${JSON.stringify(cap)}: maxActive ${maxActive}`)
+  }
+})
+
+await scenario('graderModel: the suite agent gets it too', async () => {
+  const { calls } = await run(body, { workItem: 'w', settings: { ...SHARED, graderModel: 'm-x' }, lanes: [committedLane(1)] }, { 'suite:A:1': suiteOk(), ...all(ids(1)) })
+  assert(calls.find((c) => c.label === 'suite:A:1').opts.model === 'm-x', 'suite model')
+})
+
+await scenario('fresh + pre: committed specs and the worker\'s specs each get their own suite round', async () => {
+  const lanes = [lane('A', [spec('A1', 'committed', ['s1']), spec('A2'), spec('A3')])]
+  const replies = { 'suite:A:1': suiteOk(), 'suite:A:2': suiteOk(), 'lane:A': worker('A', ['A2', 'A3']), ...all(ids(3)) }
+  const { labels, out } = await run(body, { workItem: 'w', settings: SHARED, lanes }, replies)
+  assert(labels.join() === 'suite:A:1,converge:A1,lane:A,suite:A:2,converge:A2,converge:A3', labels.join())
+  assert(out.lanes[0].finished, 'not finished')
+})
+
 summary('execute.test.mjs')

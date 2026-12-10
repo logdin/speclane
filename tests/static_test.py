@@ -63,6 +63,7 @@ class Static(unittest.TestCase):
         self.assertEqual(set(re.findall(r"Workflow\(\{ name: '([^']+)'", allt)), {'speclane:execute-lanes', 'speclane:finalize-agents', 'speclane:review-plan-agents'})
         self.assertEqual(set(re.findall(r"subagent_type: \"(speclane:[^\"]+)\"", allt)), {'speclane:handoff-check'})
         self.assertIn("agentType: 'speclane:converge'", open(os.path.join(ROOT, 'workflows/execute.js')).read())
+        self.assertIn("agentType: 'speclane:suite'", open(os.path.join(ROOT, 'workflows/execute.js')).read())
         for f, n in (('execute.js', 'execute-lanes'), ('finalize.js', 'finalize-agents'), ('review-plan.js', 'review-plan-agents')):
             self.assertRegex(open(os.path.join(ROOT, 'workflows', f)).read(), rf"(?m)^  name: '{n}',$")
         # A plugin workflow is also a slash command (/speclane:<meta.name>) and shadows a skill of the same name.
