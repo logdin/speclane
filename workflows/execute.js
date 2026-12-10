@@ -113,7 +113,8 @@
 // The suite result picks the round's mode:
 //   legacy      maxParallelGraders 1, no shared command, the worker stopped mid-lane
 //               (its partial edits may be in the tree), or no usable suite result
-//               (none, no HEAD, dirty tree, a run missing, every command skipped): no shared block,
+//               (none, no HEAD or not the latest fix commit, dirty tree, a run missing,
+//               skipped or naming another command, a log not named after this HEAD): no shared block,
 //               one grader at a time: exactly the original loop.
 //   shared      every shared command exited 0 (or was skipped by its `when`): graders
 //               in chunks of maxParallelGraders (default 4), in lane order.
@@ -420,47 +421,56 @@ function convergePrompt(l, s, r, suite = null) {
   ].join('\n')
 }
 
+// Where a lane's suite logs live: inside the project (the git common dir), never tracked, shared by worktrees.
+const suiteDir = (l) => `speclane/suite/${workItem}/${l.lane}`
+// One self-contained shell line per shared command (shell variables don't survive between Bash calls). The shell, not the
+// agent, works out the log path from the git dir and HEAD, writes SPECLANE_HEAD first and SPECLANE_EXIT last, and groups
+// the command in a subshell so a compound command (`a; b`, `a && b`) is logged and judged as a whole.
+function suiteLine(l, c) {
+  const log = `"$(git rev-parse --path-format=absolute --git-common-dir)/${suiteDir(l)}/$(git rev-parse HEAD | cut -c1-12)-${c.kind}.log"`
+  return (l.workspace ? `cd ${l.workspace} && ` : '') +
+    `L=${log} && mkdir -p "\${L%/*}" && { echo "SPECLANE_HEAD=$(git rev-parse HEAD)"; ( ${c.run} ); } > "$L" 2>&1; ` +
+    `echo "SPECLANE_EXIT=$?" >> "$L"; echo "SPECLANE_LOG=$L"`
+}
+
 function suitePrompt(l) {
   const where = l.workspace ? l.workspace : 'the repository root (your starting directory)'
-  const git = l.workspace ? `git -C ${l.workspace}` : 'git'
-  const dir = `$(${git} rev-parse --path-format=absolute --git-common-dir)/speclane/suite/${workItem}/${l.lane}`
   return [
     `Shared suite run for lane ${l.lane} of work item "${workItem}", per your agent instructions.`,
     ...wsRules(l),
     `Run from ${where}.` + (l.workspace ? ` Use \`git -C ${l.workspace} rev-parse HEAD\` and \`git -C ${l.workspace} status --porcelain --untracked-files=no\`.` : ''),
-    `Log folder: \`d="${dir}"; mkdir -p "$d" && (cd "$d" && pwd -P)\` (a subshell, so your directory doesn't change); give every log path in your result as that absolute path.`,
-    'Commands, in order (<head12> = the first 12 characters of HEAD):',
-    ...sharedCmds.map((c) =>
-      `- ${c.kind}: \`${l.workspace ? `cd ${l.workspace} && ` : ''}${c.run} > "$d/<head12>-${c.kind}.log" 2>&1; echo "SPECLANE_EXIT=$?" >> "$d/<head12>-${c.kind}.log"\`` +
-      (c.when ? ` (only when ${c.when}; otherwise report it skipped)` : ''),
-    ),
+    'Commands, in order. Run each line exactly as given, as ONE Bash call with run_in_background; its last output line, SPECLANE_LOG=<path>, is the log path to report:',
+    ...sharedCmds.map((c) => `- ${c.kind} (\`${c.run}\`): \`${suiteLine(l, c)}\`` + (c.when ? ` (only when ${c.when}; otherwise report it skipped)` : '')),
     `Never run: ${['fix', 'format', 'codegen'].map(cmdText).filter(Boolean).join(', ') || 'formatters or code generators'}.`,
-    'Return { head, dirty, runs }.',
+    'Return { head, dirty, runs } with each run\'s `command` exactly as given in parentheses above.',
   ].join('\n')
 }
 
-// Why a suite result can't be shared (null when it can).
-function suiteProblem(st) {
+// Why a suite result can't be shared (null when it can). `expectHead`: the latest fix commit, when one is known.
+function suiteProblem(l, st, expectHead) {
   if (!st) return 'no result'
   if (typeof st.head !== 'string' || !/^[0-9a-f]{40,64}$/.test(st.head)) return 'no HEAD in the result'
+  if (expectHead && !st.head.startsWith(expectHead)) return `HEAD ${st.head.slice(0, 7)} is not the latest fix commit ${expectHead.slice(0, 7)}`
   if (st.dirty) return 'uncommitted changes in the tree'
-  let ran = 0
   for (const c of sharedCmds) {
     const x = (st.runs || []).find((y) => y.kind === c.kind)
     if (!x) return `no ${c.kind} run`
-    if (x.skipped) {
-      if (!c.when) return `${c.kind} skipped without a condition`
-    } else if (!x.log || !Number.isInteger(x.exitCode)) return `${c.kind} run has no log or exit code`
-    else ran++
+    if (x.command !== c.run) return `${c.kind} run names another command`
+    // A skipped command isn't shared, so parallel graders that need it would each run it at once.
+    if (x.skipped) return c.when ? `${c.kind} skipped by its condition` : `${c.kind} skipped without a condition`
+    if (!Number.isInteger(x.exitCode)) return `${c.kind} run has no exit code`
+    // The log must be this round's: this item and lane, named after this HEAD.
+    if (typeof x.log !== 'string' || !x.log.startsWith('/') || !x.log.endsWith(`/${suiteDir(l)}/${st.head.slice(0, 12)}-${c.kind}.log`)) {
+      return `${c.kind} log is not this round's`
+    }
   }
-  // Nothing shared: parallel graders whose specs need a skipped command would each run it at once.
-  return ran ? null : 'every shared command skipped by its condition'
+  return null
 }
 
 const suiteRounds = new Map() // lane -> suite runs so far (labels suite:<lane>:<n>)
 // One shared suite run for the lane's current HEAD. Returns { mode: 'shared' | 'shared-red', st }, or null
 // for a legacy round. Never blocks a spec: a missing or unusable result only costs speed.
-async function shareRound(l, r) {
+async function shareRound(l, r, expectHead) {
   if (graderCap === 1 || sharedCmds.length === 0) return null
   if (r.failedAt) {
     // A worker that stopped leaves its partial edits in place, untracked files included: never share that tree.
@@ -482,7 +492,7 @@ async function shareRound(l, r) {
   } catch (e) {
     st = null
   }
-  const why = suiteProblem(st)
+  const why = suiteProblem(l, st, expectHead)
   if (why) {
     log(`Lane ${l.lane}: shared suite unavailable (${why}); grading one at a time`)
     return null
@@ -525,6 +535,7 @@ async function convergeSpecs(l, ids, r, rounds) {
   const pos = (id) => l.specs.findIndex((x) => x.specId === id)
   let queue = l.specs.filter((s) => ids.includes(s.specId))
   let suite // undefined: no suite run yet for the current HEAD; null: legacy round
+  let expectHead = null // the latest fix commit, which the next suite run must report as HEAD
   const grade = (s) => agent(convergePrompt(l, s, r, suite), {
     label: `converge:${s.specId}`,
     phase: convergePhase(l),
@@ -538,11 +549,12 @@ async function convergeSpecs(l, ids, r, rounds) {
     for (const x of chunk.slice(k + 1)) log(`${x.specId} converge result dropped: graded before ${why}`)
   }
   while (queue.length) {
-    if (suite === undefined) suite = await shareRound(l, r)
+    if (suite === undefined) suite = await shareRound(l, r, expectHead)
     const cap = suite && suite.mode === 'shared' ? graderCap : 1
     const chunk = queue.slice(0, cap)
-    // A chunk of one is awaited directly, exactly as the one-at-a-time loop did.
-    const results = chunk.length === 1 ? [await grade(chunk[0])] : await parallel(chunk.map((s) => () => grade(s)))
+    // One-at-a-time rounds await each grader directly, exactly as the original loop did (a throw propagates).
+    // Green rounds always go through parallel(), so a thrown grader is a null result there, whatever the chunk size.
+    const results = cap === 1 && !(suite && suite.mode === 'shared') ? [await grade(chunk[0])] : await parallel(chunk.map((s) => () => grade(s)))
     let fixed = false
     for (let k = 0; k < chunk.length && !fixed; k++) {
       const s = chunk[k]
@@ -623,6 +635,8 @@ async function convergeSpecs(l, ids, r, rounds) {
       queue = l.specs.slice(from).filter((x) => (r.commits[x.specId] || []).length)
       dropAfter(chunk, k, `the ${resp.specId} fix`)
       suite = undefined // HEAD moved: the next round gets a fresh suite run
+      const last = fx.commits[fx.commits.length - 1]
+      expectHead = typeof last === 'string' && /^[0-9a-f]{7,64}$/.test(last) ? last : null
       fixed = true
     }
   }

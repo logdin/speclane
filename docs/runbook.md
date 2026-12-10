@@ -123,7 +123,7 @@ A lane is the specs one worker implements in sequence, keeping its context. Lane
 5. `worker: sonnet` only when every spec in the lane is mechanical.
 6. Two lanes whose specs share a `## Files` path never run in the same wave (parallel runs only).
 
-While `/speclane:execute` runs, `/workflows` shows one group per lane, named by the titles of the specs it is running (`Lane A · Config keys → Lane helper`, cut at 60 characters; plain `Lane A` when the specs have no titles), holding that lane's worker, shared-suite (`suite:<lane>:<n>`, one per converge round), converge and fix agents. The run log has a line for each spec event: committed, converge pass or fail, fix committed, blocked, plus one line per converge round on the shared suite (green, red or unavailable) and one per grader result dropped because an earlier spec's fix moved HEAD. A converge pass is not yet `done`: the skill decides that when it records the results.
+While `/speclane:execute` runs, `/workflows` shows one group per lane, named by the titles of the specs it is running (`Lane A · Config keys → Lane helper`, cut at 60 characters; plain `Lane A` when the specs have no titles), holding that lane's worker, shared-suite (`suite:<lane>:<n>`, one per converge round), converge and fix agents. The run log has a line for each spec event: committed, converge pass or fail, fix committed, blocked, plus, when a converge round runs the shared suite, one line on it (green, red or unavailable, with why), a line when a stopped worker rules the shared run out, and one per grader result dropped because an earlier spec's fix moved HEAD or the lane stopped. A converge pass is not yet `done`: the skill decides that when it records the results.
 
 ## Parallel runs
 
