@@ -1351,6 +1351,13 @@ def _timeline(root, ref, item_rel, row, now):
             else:
                 state_of[ph] = 'dropped' if dropped else 'pending' if stopped else 'current'
                 stopped = True
+    # A record phase that was redone (its record committed once, then deleted at `ref`) is pending again:
+    # no times, until work on it is recorded anew.
+    for ph, st in list(state_of.items()):
+        if st == 'current' and PHASES[ph]['kind'] != 'derived':
+            path = f'{item_rel}/phases/{ph}.md'
+            if path not in at_ref and latest_added(path):
+                state_of[ph] = 'pending'
     for ph in waived:
         if ph in flow:
             state_of[ph] = 'waived'

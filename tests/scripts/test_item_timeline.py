@@ -107,10 +107,10 @@ class PhaseEnds(unittest.TestCase):
         os.remove(r.p(r.item, 'phases', 'intake.md'))        # /speclane:next fx --redo intake
         r.commit_at(B + 900, 'chore(items): fx redo intake')
         ph = by_phase(r.timeline())
-        # The walk stops at the first phase that doesn't pass, so a redone intake is the current phase:
-        # it is not done, and with now=None it has no end.
-        self.assertNotEqual(ph['intake']['state'], 'done')
-        self.assertIsNone(ph['intake']['end'])
+        # A redone record phase is pending again, with no times, even when now is given.
+        self.assertEqual((ph['intake']['state'], ph['intake']['start'], ph['intake']['end']), ('pending', None, None))
+        ph = by_phase(r.timeline(now=B + 1000))
+        self.assertEqual((ph['intake']['state'], ph['intake']['end'], ph['intake']['duration']), ('pending', None, None))
         self.assertTrue(all(ph[k]['state'] == 'pending' and ph[k]['end'] is None for k in ('spec', 'approve', 'execute')))
 
 
