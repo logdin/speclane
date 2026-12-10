@@ -137,8 +137,9 @@ if not out['errors']:
     for n in lanes:
         c = cyc(n)
         if c: out['errors'].append('rule 4: lane cycle ' + ' -> '.join(c)); break
-for head, what in (('MERGE_HEAD', 'merge'), ('CHERRY_PICK_HEAD', 'cherry-pick'), ('REVERT_HEAD', 'revert'), ('rebase-merge', 'rebase'), ('rebase-apply', 'rebase')):
-    gp = subprocess.run(['git', 'rev-parse', '--git-path', head], capture_output=True, text=True, cwd=root).stdout.strip()
+ops = (('MERGE_HEAD', 'merge'), ('CHERRY_PICK_HEAD', 'cherry-pick'), ('REVERT_HEAD', 'revert'), ('rebase-merge', 'rebase'), ('rebase-apply', 'rebase'))
+gps = subprocess.run(['git', 'rev-parse', *[a for h, _ in ops for a in ('--git-path', h)]], capture_output=True, text=True, cwd=root).stdout.splitlines()  # one call, one path per line, in order
+for (head, what), gp in zip(ops, gps):
     if gp and os.path.exists(os.path.join(root, gp)):
         out['errors'].append(f'a {what} is in progress in the main tree: finish or abort it (git {what} --continue / --abort), then re-run'); break
 if out['errors']:
