@@ -4,9 +4,9 @@ title: Match rewritten SHAs in reconcile; stop the wave on outside main commits
 priority: P0
 lane: B
 depends_on: [SPEC-001]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [9ca2eb40df1dfaf6bbced50843ffbfc215741828]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -66,3 +66,14 @@ execute: new stop result `main-moved`
 - [ ] `claude plugin validate .`
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: SPEC-001's tests: python3 -m unittest discover exits 0 with 18 tests run (Ran 18 tests in 14.440s, OK (exit 0))
+- [x] PASS: State script tries patch-id first (any candidate), subject only against candidates not in commits: before the run, one to one; draft and deferred keep today's behaviour (Decisions 1-2) (skills/execute/SKILL.md:193 (draft/deferred excluded), :196-200 (patch-id against all cands, one-to-one via used set), :201 (fresh = not in recorded[sid]), :202-207 (subject only against fresh, one-to-one))
+- [x] PASS: §4 step 6 runs lane compare with wave lanes; non-empty moved stops every lane with main-moved, nothing merges, message printed; main-moved from merge X stops that lane and no more lanes merge (skills/execute/SKILL.md:393 (compare stops all lanes with main-moved, prints message), :399 (merge main-moved stops lane, no more merges))
+- [x] PASS: main-moved appears in §4 step 6, §7 recovery list, §8 --stopped list and §9 table of SKILL.md, and in Stops table of runbook; runbook says ticking accepts the lane as graded, and commits between runs are not checked (skills/execute/SKILL.md:393,399 (§4 step 6), :571 (§7 recovery), :746 (§8 --stopped), :991 (§9 table). docs/runbook.md:134 (Stops table, 'tick the question and re-run: that accepts the lane as graded'), :121 ('Commits made between runs, before the next run's snapshot, aren't checked'))
+- [x] PASS: State script is still the first PYEOF heredoc; helper save() writes atomically (temp file, then os.replace) (skills/execute/SKILL.md:55 (first PYEOF is the state script), :787-791 (save() uses tmp file + os.replace))
+- [x] PASS: CHANGELOG.md has an entry for this fix under ## Unreleased, above ## 0.3.1 (CHANGELOG.md:36-37 (rewritten sha matching and main-moved entries), between ## Unreleased at line 3 and ## 0.3.1 at line 39)
+- [x] PASS: git diff --quiet SPEC-001..HEAD -- test_lane_rewrites.py exits 0 (file unchanged since SPEC-001) (Command exited 0, confirming test_lane_rewrites.py unchanged since SPEC-001 commit)
+- [x] PASS: git log for SPEC-002 commit | grep scripts/ or workflows/ prints nothing (grep returned exit 1 (no matches), confirming no scripts/ or workflows/ files in SPEC-002 commit)
+- [x] PASS: tests/run.sh passes (tests/run.sh exited 0: static 18 OK, workflow harness 50 passed, embedded scripts 267 OK, examples ALL PASS)
+- [x] PASS: claude plugin validate . passes (Validation passed with warnings (author info and icon, not errors))

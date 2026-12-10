@@ -4,9 +4,9 @@ title: Regression tests for rewritten spec SHAs and main commits during a wave
 priority: P0
 lane: A
 depends_on: []
-status: approved
-commits: []
-converge: null
+status: done
+commits: [9be3f57bacc4f9ab15f2c765cb49fc9b304e23da]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -36,3 +36,8 @@ Bug item, ADR-0004 shape: this spec commits only the failing regression tests; S
 - [ ] `git log --format= --name-only --grep='^Spec: lane-rewrite-reconcile/SPEC-001$' HEAD | sort -u | grep -v '^$'` prints exactly `tests/scripts/test_lane_rewrites.py`.
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: cmp of test file and context source exits 0 (byte-for-byte copy) (cmp tests/scripts/test_lane_rewrites.py .claude/work/items/lane-rewrite-reconcile/context/repro_test_lane_rewrites.py exits 0)
+- [x] PASS: unittest discover runs 18 tests, exits non-zero, exactly 11 fail/error with the specified assertions, other 7 pass (Ran 18 tests: 6 failures + 5 errors = 11 failing. All 11 names and assertions match the spec exactly (test_rebased_lane_keeps_done_spec_done: 'SPEC-001' unexpectedly found in unreachable; test_reworded_commit_matches_by_patch_id, test_changed_patch_matches_by_subject, test_several_commits_with_one_subject_pair_one_to_one: KeyError 'rewritten'; test_rebased_item_branch_keeps_done_spec_done: ('approved',...) != ('done',...); test_rewritten_copy_recorded_earlier_still_matches: one sha vs two; test_compare_reports_a_main_commit_to_a_lane_path, test_compare_sees_a_rewound_branch: KeyError 'moved'; test_compare_sees_a_change_made_by_a_merge_on_main: 'src/b.txt' not found; test_merge_refuses_after_a_main_commit_to_the_lane_path, test_merge_sees_a_commit_that_lands_between_two_merges: 'conflict' != 'main-moved').)
+- [x] PASS: Each failing test exercises a root cause from phases/diagnose.md: RewrittenShas tests run STATE script on rewritten shas; MainMovesDuringWave tests run LANEEOF heredoc after main commits (RewrittenShas class (lines 55-163) calls r.run(STATE,...) exercising root cause 1 (§2 backward move). MainMovesDuringWave class (lines 183-268) calls r.run(LANE,...) exercising root cause 2 (§9 baseline records no HEAD). Both match diagnose.md root_cause field.)
+- [x] PASS: git log --format= --name-only --grep prints exactly tests/scripts/test_lane_rewrites.py (Command output: tests/scripts/test_lane_rewrites.py (single line, no other files))

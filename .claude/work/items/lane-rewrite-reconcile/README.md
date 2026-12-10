@@ -46,8 +46,8 @@ Fixes the critical finding of the parallel-lanes review. A `done` spec whose rec
 
 | ID | Title | Lane | Depends on | Status |
 |----|-------|------|------------|--------|
-| [SPEC-001](specs/SPEC-001-regression-tests.md) | Regression tests for rewritten spec SHAs and main commits during a wave | A | — | approved |
-| [SPEC-002](specs/SPEC-002-fix-rewrites-and-main-moved.md) | Match rewritten SHAs in reconcile; stop the wave on outside main commits | B | SPEC-001 | approved |
+| [SPEC-001](specs/SPEC-001-regression-tests.md) | Regression tests for rewritten spec SHAs and main commits during a wave | A | — | done |
+| [SPEC-002](specs/SPEC-002-fix-rewrites-and-main-moved.md) | Match rewritten SHAs in reconcile; stop the wave on outside main commits | B | SPEC-001 | done |
 
 ---
 
