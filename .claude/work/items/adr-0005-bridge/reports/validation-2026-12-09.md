@@ -91,3 +91,11 @@ criteria were SPEC-008 "running again sends nothing" and SPEC-009 "thread opened
 None: no `commands.fix` or `commands.format` configured.
 
 Finalize record: none (legacy item, no `type`).
+
+## Independent PR check (after the PR was opened)
+
+Verdict PASS (all 13 specs, 205 targeted tests). Its two warnings were fixed in the commit after 249cc0e, with tests:
+a question longer than 300 characters could never be imported (snapshots cut the text the board matches against),
+and a path or `file://` origin produced a repo id from a local path (now `local:`). Its suggestions (trailing-newline
+regex, answer text that looks like a finalize question, lone surrogates, status with a path, an unreachable empty batch
+loop) are left as follow-ups.
