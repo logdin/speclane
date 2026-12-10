@@ -60,3 +60,30 @@ Run `wf_4acfb983-ef0`. Reviewers were given the plan's path and read the file. T
 - *Empty `phase()` vs never-touched meta section?* Both show "No agents ran in this phase" (screenshot). Status therefore has to go in the title.
 - *Can scripts import modules?* No. They have no filesystem or Node API, which is why the shared pipeline prelude is a small block duplicated in three files, with a static test that the copies match.
 - *Winning branch vs HEAD?* The winning branch, as the status view uses.
+
+---
+
+# Review of revision 2 → revision 3
+
+**Date**: 2026-12-09 | **Agents**: architecture, code-quality (general-purpose) | Run `wf_edd3a71a-585` | **Verdict**: REQUEST_CHANGES (both)
+
+### 🔴 Critical, all taken in revision 3
+1. **The approve (and spec) end lands after the first execute run.** Hand approvals are committed only by execute's bookkeeping commit, so `you` time absorbs the whole run. Rev 3 caps spec and approve at the execute start: the first `Spec:` trailer commit, or the bookkeeping commit minus its Agent-Time. The capped phase gets `estimate` and a test.
+2. **Titles are fixed at launch, so counts and ▶ go stale in multi-lane runs.** Rev 3 puts status only in the titles of sections the run doesn't touch. Lane sections are titled `Execute · Lane A · SPEC-001..003`, and their progress shows in the agent rows. Full status only appears in the zero-agent draw.
+3. **Per-spec mode interleaved converge** and so lost `introducedBy` and lane-stop semantics. Rev 3 runs ordered per-spec workers, then converge unchanged. New scenarios include `introducedBy`.
+4. **"Byte-identical" was false for review-plan and finalize, and the harness has no `phase`.** Rev 3 leaves review-plan untouched and adds a recorded `phase` global to the harness. Finalize's display change (meta detail and model text) is stated, and the model pin is asserted in the call opts.
+
+### 🟡 Warnings, taken
+- **`workerPerSpec` tied to the view.** It is now an independent key, default false and on in this repo, passed through the state script and listed in the schema and docs (SPEC-008).
+- **`pipeline` contract undefined.** A JSON shape, routing, and a rule for malformed input are now in Decision 1.
+- **Draw underspecified.** It is now a dedicated zero-agent `item-pipeline.js`. The prelude sits above the empty-lanes guard, `next` gets `Workflow`, and the gate section is rendered by `item_status --pipeline --step draw`.
+- **review-plan has no Bash and no item link.** review-plan is out of scope, and plan time shows from git.
+- **Replaying derived_pass needs README and lanes at each commit.** There is now a historical loader through `git show`, a 500-commit cap, and the lead-revocation claim is dropped.
+- **Agent-Time is lost when the bookkeeping commit is skipped, and wave runs need summing.** A start/accumulator file under `${TMPDIR}` now carries the time to the next commit. It is named Workflow wall time, and a missing start means no trailer.
+- **The snapshot still depends on `now` for uncommitted phases.** Those phases now carry `start` only.
+
+### 🟢 Suggestions, taken
+- Rendering moved to `item_status.py`, so `item_state` returns data only.
+- Specs split: 10 specs, and SPEC-005's prelude test grows to three files in SPEC-006.
+- The execute.js header and the runbook are updated for per-spec mode.
+- `test_v5_invariants_kept` and `test_execute_wave_loop` are named in SPEC-008's acceptance.
