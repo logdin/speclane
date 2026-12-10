@@ -144,7 +144,23 @@ class Static(unittest.TestCase):
         fm = frontmatter(os.path.join(ROOT, 'skills/status/SKILL.md'))
         tools = re.search(r'(?ms)^allowed-tools:\n((?:  - .*\n?)*)', fm).group(1)
         self.assertEqual(re.findall(r'- (\S+)', tools), ['Read', 'Bash'])
-        self.assertIn('scripts/item_status.py', open(os.path.join(ROOT, 'skills/status/SKILL.md')).read())
+        text = open(os.path.join(ROOT, 'skills/status/SKILL.md')).read()
+        self.assertIn('scripts/item_status.py', text)
+        # ADR-0005 bridge SPEC-004: the one write is the board outbox under the git dir, never the repo.
+        self.assertIn('scripts/outbox.py" snapshot', text)
+        self.assertIn('makes no network call', text)
+        self.assertNotRegex(fm, r'(?m)^description: .*Read-only\.$')
+        self.assertIn('changes nothing in the repo or git state', fm.lower())
+
+    def test_next_snapshot_steps(self):
+        # ADR-0005 bridge SPEC-004: snapshots at the end of §1 and in §4, both non-fatal.
+        text = open(os.path.join(ROOT, 'skills/next/SKILL.md')).read()
+        for name in ('§1 Inbox', '§4 Report'):
+            sec = re.search(r'(?ms)^## ' + re.escape(name) + r'.*?\n(.*?)(?=^## §|\Z)', text).group(1)
+            self.assertIn('outbox.py" snapshot', sec, name)
+            self.assertIn('non-fatal', sec, name)
+        sec1 = re.search(r'(?ms)^## §1 Inbox.*?\n(.*?)(?=^## §)', text).group(1)
+        self.assertNotIn('the inbox changes nothing.', sec1)
     def test_finalize_records_and_init_accepts_an_existing_item(self):
         # Plan phase 3b. Tripwires only: the live check is the real test of these skills.
         fin = open(os.path.join(ROOT, 'skills/finalize/SKILL.md')).read()

@@ -54,7 +54,15 @@ It prints `branch` (yours) and `items`, sorted waiting-on-you, blocked, active, 
 **Done**: {count} ({names})
 ```
 
-Omit empty groups. For a row whose `current` is false, add "(switch to {branch} to act on it)". Errors go last with their `errors`. Then stop: the inbox changes nothing.
+Omit empty groups. For a row whose `current` is false, add "(switch to {branch} to act on it)". Errors go last with their `errors`. Then the board snapshot, a **non-fatal** step (ADR-0005; without a board it writes nothing and prints `skipped`):
+
+```bash
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/outbox.py" snapshot
+```
+
+Whatever it prints or returns, carry on. Print nothing from it unless its JSON has a `warning`, or stderr has a `speclane: board outbox:` line; then print that one line.
+
+Then stop: the inbox changes nothing in the repo or git state; with a board configured it appends snapshots to the outbox under the git dir and makes no network call.
 
 ## §2 Redo
 
@@ -132,6 +140,14 @@ The loop is §3a, §3b, the stop checks below, then §3c; then repeat from §3a,
 The loop never pushes, opens a PR, merges, or rewrites history.
 
 ## §4 Report
+
+First the board snapshot of this item, a **non-fatal** step (ADR-0005; without a board it writes nothing and prints `skipped`):
+
+```bash
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/outbox.py" snapshot {item}
+```
+
+Whatever it prints or returns, carry on. Print nothing from it unless its JSON has a `warning`, or stderr has a `speclane: board outbox:` line; then print that one line. Then:
 
 ```markdown
 ## speclane:next: {item}
