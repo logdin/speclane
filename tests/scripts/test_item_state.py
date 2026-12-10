@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 from test_scripts import ROOT, Repo, S, cached, defer, sh
@@ -1013,6 +1014,73 @@ class Deferred(unittest.TestCase):
         code, inbox = r.state('--inbox')
         row = next(i for i in inbox['items'] if i['item'] == 'fx')
         self.assertEqual((row['phase'], row['state']), ('finalize', 'active'))
+
+
+class SingleItem(unittest.TestCase):
+    """`item_state.py <item>` reconciles the item once: the current checkout's copy in the branch scan is
+    the row already computed, and each read-only git query runs once per evaluation."""
+
+    def setUp(self):
+        r = self.r = approvable_item(self)                         # lead on, at approve: every lead check runs
+        os.makedirs(r.p('docs', 'adr'), exist_ok=True)
+        open(r.p('docs', 'adr', '0009-ask.md'), 'w').write('# ADR\n\n- **Status:** Proposed\n- **Tier:** ask\n\n## Context\n')
+        r.commit_all('adr')
+        write_handoff(r, clean=('SPEC-001', 'SPEC-002'))
+        self.wt = tempfile.mkdtemp(prefix='speclane-wt-')
+        os.rmdir(self.wt)
+        self.addCleanup(shutil.rmtree, self.wt, True)
+        self.bin = tempfile.mkdtemp(prefix='speclane-bin-')
+        self.addCleanup(shutil.rmtree, self.bin, True)
+        self.log = os.path.join(self.bin, 'calls')
+        git = shutil.which('git')
+        open(os.path.join(self.bin, 'git'), 'w').write(f'#!/bin/sh\necho "$*" >> "{self.log}"\nexec "{git}" "$@"\n')
+        os.chmod(os.path.join(self.bin, 'git'), 0o755)
+
+    def further_elsewhere(self):
+        """Branch feat in a worktree, both specs approved there (uncommitted); branch side without a worktree."""
+        sh(self.r.dir, 'git', 'branch', 'side')
+        sh(self.r.dir, 'git', 'worktree', 'add', '-q', '-b', 'feat', self.wt)
+        for sid in ('SPEC-001', 'SPEC-002'):
+            p = os.path.join(self.wt, self.r.item, 'specs', f'{sid}-x.md')
+            text = open(p).read()
+            open(p, 'w').write(text.replace('status: draft', 'status: approved'))
+
+    def calls(self, arg, cwd=None):
+        """(output, git command lines) of one run."""
+        open(self.log, 'w').close()
+        env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ['PATH'])
+        res = subprocess.run(['python3', '-I', ITEM_STATE, arg], cwd=cwd or self.r.dir, capture_output=True, text=True, env=env)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return json.loads(res.stdout), open(self.log).read().splitlines()
+
+    def test_output_is_the_all_row_plus_elsewhere(self):
+        self.further_elsewhere()
+        out, _ = self.calls(self.r.item)
+        row = next(i for i in self.r.state('--all')[1]['items'] if i['item'] == 'fx')
+        self.assertEqual({k: v for k, v in out.items() if k != 'elsewhere'}, row)
+        self.assertEqual((out['phase'], out['state'], out['actor']), ('approve', 'active', 'lead'))
+        self.assertEqual(out['elsewhere'], dict(branch='feat', worktree=out['elsewhere']['worktree'], phase='execute', state='active'))
+        self.assertIn(out['elsewhere']['worktree'], (self.wt, os.path.realpath(self.wt)))
+        here, _ = self.calls(self.r.item, cwd=self.wt)                 # the furthest copy itself: nothing elsewhere
+        self.assertIsNone(here['elsewhere'])
+        sh(self.r.dir, 'git', 'switch', '-q', '--detach')             # a detached HEAD is in no branch list
+        out, _ = self.calls(self.r.item)
+        self.assertEqual({k: v for k, v in out.items() if k != 'elsewhere'}, row)
+        self.assertEqual(out['elsewhere']['branch'], 'feat')
+
+    def test_nothing_further_elsewhere(self):
+        out, _ = self.calls(self.r.item)
+        self.assertIsNone(out['elsewhere'])
+        self.assertEqual(out['state'], 'active')
+
+    def test_each_read_only_query_runs_once(self):
+        _, item = self.calls(self.r.item)
+        _, inbox = self.calls('--inbox')
+        self.assertLessEqual(len(item), len(inbox))                    # the item is not reconciled a second time
+        for q in ('log -1 --format=%H -- .claude/work/items/fx/phases/decide.md',
+                  'log --branches --remotes -p --format= -- .claude/work/items/fx/specs/SPEC-001-*',
+                  'log --branches --remotes -p --format= -- .claude/work/items/fx/specs/SPEC-002-*'):
+            self.assertEqual(item.count(q), 1, q)
 
 
 class FlowsFile(unittest.TestCase):

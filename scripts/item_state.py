@@ -425,7 +425,7 @@ def _review_not_waived(ctx):
 def _readme_pinned(ctx):
     root, item_abs = ctx['root'], ctx['item_abs']
     rel = os.path.relpath(item_abs, root).replace(os.sep, '/')
-    code, sha = git(root, 'log', '-1', '--format=%H', '--', f'{rel}/phases/decide.md')
+    code, sha = git_once(root, 'log', '-1', '--format=%H', '--', f'{rel}/phases/decide.md')
     if code or not sha.strip():
         return 'the decide record is not committed'
     code, then = git(root, 'show', f'{sha.strip()}:{rel}/README.md')
@@ -449,7 +449,7 @@ LEAD_RULES = {
 
 def decide_sha(root, item_abs):
     """The commit that last touched {item}/phases/decide.md, or None."""
-    code, sha = git(root, 'log', '-1', '--format=%H', '--', f'{_rel(root, item_abs)}/phases/decide.md')
+    code, sha = git_once(root, 'log', '-1', '--format=%H', '--', f'{_rel(root, item_abs)}/phases/decide.md')
     return sha.strip() if code == 0 and sha.strip() else None
 
 
@@ -579,7 +579,7 @@ def _rel(root, path):
 def cited_ask_tier(root, item_abs, sid, path, plan):
     """Ask-tier ADRs a spec is under: cited in its text, in any committed version, or in its plan row/Scope bullet."""
     text = read(path) or ''
-    _, hist = git(root, 'log', '--branches', '--remotes', '-p', '--format=', '--', f'{_rel(root, item_abs)}/specs/{sid}-*')
+    _, hist = git_once(root, 'log', '--branches', '--remotes', '-p', '--format=', '--', f'{_rel(root, item_abs)}/specs/{sid}-*')
     text += '\n' + hist + '\n' + (plan_citations(plan, sid) if plan else '')
     ids = sorted(set(re.findall(r'\bADR-\d{4}\b', text)))
     res, _ = resolve_entries(root, item_abs, ', '.join(ids))
@@ -789,6 +789,16 @@ def derived_pass(phase, typ, specs, lanes=None):
 
 
 def reconcile(root, item_abs, cfg):
+    """The item's state. Read-only git queries asked twice within it run once (git_once)."""
+    global _GIT_ONCE
+    outer, _GIT_ONCE = _GIT_ONCE, {}
+    try:
+        return _reconcile(root, item_abs, cfg)
+    finally:
+        _GIT_ONCE = outer
+
+
+def _reconcile(root, item_abs, cfg):
     slug = os.path.basename(item_abs.rstrip('/'))
     it = load_item(root, item_abs)
     fm = it['fm']
@@ -990,6 +1000,20 @@ def git(cwd, *a, stdin=None, env=None):
     return r.returncode, r.stdout
 
 
+_GIT_ONCE = None    # {(cwd, *args): result} while a reconcile runs, else None
+
+
+def git_once(cwd, *a):
+    """git() for a read-only query asked more than once in one reconcile. Outside a reconcile (item_records.py
+    calls lead_status and lead_approvable after writing commits), it is plain git()."""
+    if _GIT_ONCE is None:
+        return git(cwd, *a)
+    key = (cwd,) + a
+    if key not in _GIT_ONCE:
+        _GIT_ONCE[key] = git(cwd, *a)
+    return _GIT_ONCE[key]
+
+
 def current_branch(root):
     code, out = git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD')
     return out.strip() if code == 0 else '(detached)'
@@ -1007,8 +1031,11 @@ def worktrees(root):
     return res
 
 
-def scan_tree(path, branch, only=None):
-    """Every item in one checkout, each state tagged with its branch and worktree."""
+def scan_tree(path, branch, only=None, known=None):
+    """Every item in one checkout, each state tagged with its branch and worktree.
+
+    known: (root, item_abs, row) for an item already reconciled at that root; that item's row is reused
+    rather than reconciled again (same repository, same files: the same row)."""
     cfg = load_config(path)
     base = os.path.join(path, cfg['workDir'], 'items')
     names = sorted(n for n in os.listdir(base) if os.path.isfile(os.path.join(base, n, 'README.md'))) if os.path.isdir(base) else []
@@ -1016,8 +1043,10 @@ def scan_tree(path, branch, only=None):
     for n in names:
         if only and n != only:
             continue
+        item_abs = os.path.join(base, n)
+        reuse = known and known[0] == path and os.path.normpath(known[1]) == os.path.normpath(item_abs)
         try:
-            st = reconcile(path, os.path.join(base, n), cfg)
+            st = dict(known[2]) if reuse else reconcile(path, item_abs, cfg)
         except Error as e:
             st = dict(item=n, state='error', errors=[str(e)], phase=None)
         st.update(branch=branch, worktree=path)
@@ -1025,10 +1054,10 @@ def scan_tree(path, branch, only=None):
     return res
 
 
-def scan(root, only=None):
+def scan(root, only=None, known=None):
     """Items on every local branch. A branch checked out in a worktree is read there, so its
     uncommitted approvals count. Any other branch that holds items is read through a temporary
-    detached worktree, removed afterwards."""
+    detached worktree, removed afterwards. known: see scan_tree."""
     cur = current_branch(root)
     if cur.startswith('speclane/'):            # a lane worktree: the fallback below would read the lane branch as current
         raise Error('run this from the session worktree, not a lane worktree')
@@ -1043,7 +1072,7 @@ def scan(root, only=None):
         b = ref[len('refs/heads/'):]
         if b in wts:
             if os.path.isdir(wts[b]):           # a worktree whose folder is gone is skipped
-                copies += scan_tree_safe(wts[b], b, only)
+                copies += scan_tree_safe(wts[b], b, only, known)
                 seen_root = seen_root or os.path.realpath(wts[b]) == os.path.realpath(root)
             continue
         code, ls = git(root, 'ls-tree', '-d', '--name-only', ref, '--', f'{work_dir}/items' + (f'/{only}' if only else ''))
@@ -1058,7 +1087,7 @@ def scan(root, only=None):
             git(root, 'worktree', 'remove', '--force', tmp)
             shutil.rmtree(tmp, ignore_errors=True)
     if not seen_root:                           # a detached HEAD is in no branch list
-        copies += scan_tree(root, cur, only)
+        copies += scan_tree(root, cur, only, known)
     return cur, copies
 
 
@@ -1083,10 +1112,10 @@ def checkout_for_reading(root, tmp, ref, work_dir):
     return git(tmp, 'checkout-index', '--all', '--force', env={'GIT_LFS_SKIP_SMUDGE': '1'})[0] == 0
 
 
-def scan_tree_safe(path, branch, only):
+def scan_tree_safe(path, branch, only, known=None):
     """scan_tree for another branch: a config error there becomes one error row, not a failed scan."""
     try:
-        return scan_tree(path, branch, only)
+        return scan_tree(path, branch, only, known)
     except Error as e:
         return [dict(item=f'({branch})', state='error', errors=[str(e)], phase=None, branch=branch, worktree=path)]
 
@@ -1107,9 +1136,11 @@ def pick(cur, copies):
     return rows
 
 
-def elsewhere(root, out):
-    """For one item: the copy on another branch that has got further than this one, if any."""
-    cur, copies = scan(root, only=out['item'])
+def elsewhere(root, out, item_abs=None):
+    """For one item: the copy on another branch that has got further than this one, if any.
+    item_abs: where `out` was reconciled, so the scan reuses it for this checkout."""
+    known = (root, item_abs, out) if item_abs else None
+    cur, copies = scan(root, only=out['item'], known=known)
     rows = pick(cur, copies + [dict(out, branch=cur, worktree=root)])
     win = next((r for r in rows if r['item'] == out['item']), None)   # other rows are branch errors
     if win and not win['current'] and rank(win) > rank(out):
@@ -1142,8 +1173,9 @@ def main(argv):
             print(json.dumps(dict(branch=cur, items=pick(cur, copies)), indent=1))
             return 0
         item = argv[0] if os.path.isabs(argv[0]) else os.path.join(root, argv[0])
-        out = reconcile(root, os.path.normpath(item), cfg)
-        out['elsewhere'] = elsewhere(root, out)
+        item = os.path.normpath(item)
+        out = reconcile(root, item, cfg)
+        out['elsewhere'] = elsewhere(root, out, item)
         print(json.dumps(out, indent=1))
         return 0
     except Error as e:
