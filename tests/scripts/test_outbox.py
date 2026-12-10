@@ -124,13 +124,17 @@ class Locking(unittest.TestCase):
         m = load()
         lockdir = os.path.join(common_dir(d), 'speclane')
         os.makedirs(lockdir)
-        holder = ('import fcntl, os, sys, time\n'
+        # The holder keeps the lock until the test closes its stdin, not for a fixed time: a fixed sleep raced
+        # the appender's own startup under load (the lock freed inside LOCK_WAIT and the append went through).
+        holder = ('import fcntl, os, sys\n'
                   'fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)\n'
                   'fcntl.flock(fd, fcntl.LOCK_EX)\n'
                   'print("held", flush=True)\n'
-                  'time.sleep(6)\n')
-        h = subprocess.Popen(['python3', '-I', '-c', holder, os.path.join(lockdir, 'outbox.lock')], stdout=subprocess.PIPE, text=True)
+                  'sys.stdin.read()\n')
+        h = subprocess.Popen(['python3', '-I', '-c', holder, os.path.join(lockdir, 'outbox.lock')],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.addCleanup(h.wait)
+        self.addCleanup(h.stdin.close)  # cleanups run last-in first-out: release the lock, then reap
         self.assertEqual(h.stdout.readline().strip(), 'held')
         prog = ('import sys; sys.path.insert(0, %r); import outbox as o\n'
                 'e = o.event(%r, "main", "fx", "lane.started", {"lane": "A"}, {"lane": "A", "sha": "s"})\n'

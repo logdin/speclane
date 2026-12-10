@@ -512,6 +512,23 @@ class LaneBranches(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(any('merge is in progress' in e for e in out['errors']), out['errors'])
 
+    def test_every_operation_in_progress_is_named(self):
+        # One `git rev-parse` returns all five paths; each must map back to its own operation.
+        for name, is_dir, what in (('CHERRY_PICK_HEAD', False, 'cherry-pick'), ('REVERT_HEAD', False, 'revert'),
+                                   ('rebase-merge', True, 'rebase'), ('rebase-apply', True, 'rebase')):
+            r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])])
+            p = r.p('.git', name)
+            os.makedirs(p) if is_dir else open(p, 'w').write(r.head() + '\n')
+            code, out = r.run(STATE, r.item, '/s')
+            self.assertEqual(code, 1, name)
+            self.assertEqual([e for e in out['errors'] if 'in progress' in e],
+                             [f'a {what} is in progress in the main tree: finish or abort it (git {what} --continue / --abort), then re-run'], name)
+
+    def test_no_operation_in_progress_is_no_error(self):
+        r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])])
+        code, out = r.run(STATE, r.item, '/s')
+        self.assertFalse([e for e in out.get('errors', []) if 'in progress' in e], out)
+
     def test_unreachable_sha_is_cleared_and_spec_goes_back_to_approved(self):
         r = Repo(self, [S('SPEC-001', 'A', status='committed'), S('SPEC-002', 'B')], AB, cfg={'maxParallelLanes': 2})
         sha = on_lane_branch(r, 'A', 'SPEC-001')
