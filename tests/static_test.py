@@ -238,8 +238,8 @@ class Static(unittest.TestCase):
                   '**Rollback**: undefer'):
             self.assertIn(k, sec)
         cl = open(os.path.join(ROOT, 'CHANGELOG.md')).read()
-        # The entry lives under Unreleased until a release renames that heading, then under its version.
-        entry = re.search(r'(?ms)^## (?:Unreleased|0\.4\.0 \([^)]*\))\n(.*?)(?=^## )', cl).group(1)
+        # The entry shipped in 0.4.0; a later Unreleased section above it must not hide it.
+        entry = re.search(r'(?ms)^## 0\.4\.0 \([^)]*\)\n(.*?)(?=^## )', cl).group(1)
         for k in ('`deferred`', 'item_records.py defer', 'item_records.py undefer'):
             self.assertIn(k, entry)
 
