@@ -10,6 +10,8 @@ Board bridge (ADR-0005), opt-in with the new `board` config key.
 - **Credentials** come only from `SPECLANE_BOARD_URL`, `SPECLANE_BOARD_CLIENT_ID` and `SPECLANE_BOARD_CLIENT_SECRET`, and are sent only to the configured origin; redirects are never followed (`scripts/board_http.py`).
 - `item_state.py` passes `board` through after a type check and reports `open_questions` with their text. Docs: ADR-0005 amendment with the contract rulings (question ids, lock file, `branch.gone` ids, dirty snapshots), runbook "Board" section, config and design §5.
 
+## 0.4.0 (2026-12-09)
+
 Lead mode (ADR-0006), opt-in per type.
 
 - **Opt in with `flows.<type>.lead`.** New config key `flows.<type>.lead` (`true`/`false`, default `false`), allowed only for types with a `leadable` list in `flows.json` (`feature`, `refactor`); elsewhere it is a pre-flight error. The schema gains `$defs.flowLead` for those types. Projects that don't set it see no change.
