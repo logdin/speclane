@@ -1,7 +1,7 @@
 # Implementation Plan: ADR-0005 bridge (outbox, shipper, answer import)
 
 > **Goal**: Make speclane feed an optional board through a local outbox, and import board answers to open questions, exactly as ADR-0005 decides. agent-board already serves `/v1/ingest` and `/v1/answers`, so it starts showing speclane work.
-> **Status**: Draft, revision 2. Revision 1 went through `/speclane:review-plan`: architecture REQUEST_CHANGES (2 critical), code-quality APPROVE_WITH_CHANGES (1 critical). The report is in `.claude/work/reviews/adr-0005-bridge-review.md`. Revision 2 takes in every finding; see "Changes from review".
+> **Status**: Revision 2, approved by you on 2026-12-09, with all five points under "Needs your decision" (including the question-id ruling). Revision 1 went through `/speclane:review-plan`: architecture REQUEST_CHANGES (2 critical), code-quality APPROVE_WITH_CHANGES (1 critical); report in `.claude/work/reviews/adr-0005-bridge-review.md`. Revision 2 takes in every finding; see "Changes from review".
 > **Created**: 2026-12-09
 > **Base**: `origin/main` at f359159 (merge of logdin/speclane#18)
 > **Board contract read from**: logdin/agent-board `origin/main` 5e5aae2, read-only: `src/speclane/{event-v1,ingest,answers,snapshots}.ts`, `src/guard.ts`, `src/auth.ts`, `src/board-do.ts`
