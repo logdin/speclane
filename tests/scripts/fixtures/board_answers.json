@@ -1,0 +1,52 @@
+{
+  "repo": "github.com/logdin/fixture",
+  "item": "fx",
+  "questions": [
+    {
+      "repo": "github.com/logdin/fixture",
+      "item": "fx",
+      "question": "Q2",
+      "text": "Which region?",
+      "root": 42,
+      "opened_at": "2026-12-08T09:00:00.000Z",
+      "closed_at": null,
+      "waiting": [{"branch": "main", "why": "answer Q2 in questions.md"}],
+      "thread_url": "{origin}/v1/threads/42"
+    },
+    {
+      "repo": "github.com/logdin/fixture",
+      "item": "fx",
+      "question": "Q1",
+      "text": "Which zone?",
+      "root": 7,
+      "opened_at": "2026-12-01T09:00:00.000Z",
+      "closed_at": "2026-12-02T09:00:00.000Z",
+      "waiting": [],
+      "thread_url": "{origin}/v1/threads/7"
+    }
+  ],
+  "answers": {
+    "Q2": [
+      {
+        "id": 101,
+        "body": "us-west",
+        "at": "2026-12-08T10:00:00Z",
+        "author": {"principal": "user:abc", "kind": "user", "person": "user:abc", "display": "user:abc"},
+        "holds_post_grant": true,
+        "thread_url": "{origin}/v1/threads/42",
+        "thread_opened_at": "2026-12-08T09:00:00.000Z"
+      }
+    ],
+    "Q1": [
+      {
+        "id": 8,
+        "body": "utc",
+        "at": "2026-12-01T10:00:00Z",
+        "author": {"principal": "user:abc", "kind": "user", "person": "user:abc", "display": "user:abc"},
+        "holds_post_grant": true,
+        "thread_url": "{origin}/v1/threads/7",
+        "thread_opened_at": "2026-12-01T09:00:00.000Z"
+      }
+    ]
+  }
+}
