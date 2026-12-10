@@ -9,9 +9,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # run by path, not only via discover
 from test_scripts import ROOT, Repo, S, cached, defer, sh
 
 ITEM_STATE = os.path.join(ROOT, 'scripts', 'item_state.py')

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # run by path, not only via discover
 from test_scripts import ROOT, S, sh
 from test_item_state import ITEM_STATE, Item
 
