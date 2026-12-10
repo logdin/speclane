@@ -7,6 +7,8 @@ post-merge follow-ups (untestable, README status sync), plus speclane's config h
 Every script is extracted from the SKILL.md it ships in, so the tests run exactly what the skill runs.
 Run: python3 -m unittest discover -s tests/scripts -v   (or tests/run.sh)
 """
+import atexit
+import copy
 import hashlib
 import json
 import os
@@ -32,8 +34,14 @@ EXEC_MD = open(os.path.join(ROOT, 'skills', 'execute', 'SKILL.md')).read()
 BOOKKEEPING = re.search(r'```bash\n(git add -- "\{workDir\}/items/\{item\}"\n.*?)\n```', EXEC_MD, re.S).group(1)
 
 
+GIT_ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM='1')
+
+
 def sh(cwd, *a, check=True):
-    r = subprocess.run(list(a), cwd=cwd, capture_output=True, text=True)
+    a = list(a)
+    if a[:1] == ['git']:  # no system config, no auto gc or maintenance in scratch repos
+        a[1:1] = ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false']
+    r = subprocess.run(a, cwd=cwd, capture_output=True, text=True, env=GIT_ENV)
     if check and r.returncode:
         raise AssertionError(f'{a} failed: {r.stderr}')
     return r.stdout
@@ -152,6 +160,36 @@ class Repo:
             for f in sorted(fs):
                 h.update(open(os.path.join(root, f), 'rb').read())
         return h.hexdigest()
+
+
+class _Template(unittest.TestCase):
+    """Stands in for the test case while a cached fixture is built: assertions work, cleanups run at exit."""
+
+    def runTest(self):
+        pass
+
+    def addCleanup(self, f, *a, **kw):
+        atexit.register(f, *a, **kw)
+
+
+_TEMPLATES = {}
+
+
+def cached(tc, build, *key):
+    """build(tc) -> Repo, run once per process for (build, key); each call gets its own copy of the repo.
+
+    The copy is a `shutil.copytree` of the built scratch repo into a fresh tempdir, .git included, so it has
+    the same commits, index and work tree. Use it only for fixtures whose build doesn't depend on the test.
+    """
+    k = (build.__module__, build.__qualname__, repr(key))
+    if k not in _TEMPLATES:
+        _TEMPLATES[k] = build(_Template())
+    t = _TEMPLATES[k]
+    r = copy.copy(t)
+    r.dir = tempfile.mkdtemp(prefix='speclane-test-')
+    tc.addCleanup(shutil.rmtree, r.dir, True)
+    shutil.copytree(t.dir, r.dir, symlinks=True, dirs_exist_ok=True)
+    return r
 
 
 def S(id, lane, **kw):

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Faster offline test suite (`tests/run.sh`); no test dropped or changed.
+
+- **Each section runs once.** `tests/run.sh` used to run every section twice (once for the output, once for the exit code). It now captures both from one run, prints the same tail, and lists the failing test names on failure.
+- **Script tests run in parallel.** New `tests/run_scripts.py` runs each `tests/scripts` test class in its own process, in a pool the size of the CPU count (`SPECLANE_TEST_JOBS` overrides it). It prints in discovery order and fails if any class fails or the test count differs from discovery. `SPECLANE_TEST_TIMES=1` prints the time each class took.
+- **Shared fixtures.** `test_scripts.cached` builds a scratch-repo fixture once per process and gives each test its own `copytree` copy. `lead_item` (and with it `approvable_item`) and `Finalize`'s setup use it. The test `sh()` helper runs git without system config and with auto gc and maintenance off.
+
 Rewritten spec commits and main-tree commits during a wave (bug item lane-rewrite-reconcile).
 
 - **A rewritten spec commit no longer sends a `done` spec back to `approved`.** When a recorded sha left every ref (a rebase of a lane branch or of the item branch, or an amend) but its object still exists, execute's reconcile replaces it with the spec's reachable trailer commit it became: by `git patch-id --stable` first, then by subject against commits not recorded before, one to one. The status is kept, the state script's output gains `rewritten` (`{specId: {oldSha: newSha}}`, only when non-empty), and `changes` says so. Unmatched or pruned shas are cleared as before.
