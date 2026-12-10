@@ -1,9 +1,35 @@
 // Stub-harness tests for workflows/execute.js.
 // Ports the v5 checks: SPEC-004 (serial scheduler), SPEC-006 (converge + fix rounds),
 // the post-merge follow-up (untestable is not a pass, ITEMS_RULE), plus speclane's settings plumbing.
-import { load, run, scenario, assert, summary, crit, pass, failG, worker, fixOk, spec, lane } from './harness.mjs'
+import { execFileSync } from 'node:child_process'
+import { load, run as runNow, scenario, assert, summary, crit, pass, failG, worker, fixOk, spec, lane } from './harness.mjs'
 
 const { body, metaSrc } = load('execute.js')
+
+// Before/after check (item-pipeline-view SPEC-005): sections changed, nothing else did. Every run of
+// `body` below is recorded: its args, the replies its agents actually got (by label and call count, so
+// stateful reply functions are not called again) and its dispatch list and return. The last scenario
+// replays each one against execute.js as it was before sections (BASELINE) and compares.
+const BASELINE = '1b538c822c124269fbf19f4ed4de88fd1092b61c'
+const recorded = []
+const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
+const dispatch = (calls) => calls.map((c) => JSON.stringify([c.label, c.prompt, c.opts.agentType, c.opts.model, c.opts.effort, c.opts.schema]))
+const run = async (b, args, replies = {}, opts = {}) => {
+  if (b !== body) return runNow(b, args, replies, opts)
+  const given = {}
+  const spy = new Proxy({}, {
+    get: (_, k) => (n, prompt, o) => {
+      const r = replies[k]
+      const v = typeof r === 'function' ? r(n, prompt, o) : r
+      ;(given[k] ||= [])[n - 1] = clone(v)
+      return v
+    },
+  })
+  const argsAtStart = clone(args)
+  const res = await runNow(b, args, spy, opts)
+  recorded.push({ args: argsAtStart, given, opts, out: JSON.stringify(res.out), calls: dispatch(res.calls) })
+  return res
+}
 const all = (ids) => Object.fromEntries(ids.map((id) => [`converge:${id}`, pass(id)]))
 
 // ---------------------------------------------------------------- meta
@@ -18,8 +44,8 @@ await scenario('display: every agent (worker, converge, fix) is grouped under it
   const replies = { 'lane:A': worker('A', ['A1']), 'converge:A1': (n) => (n === 1 ? failG('A1') : pass('A1')), 'fix:A1:1': fixOk('A1'), 'lane:B': worker('B', ['B1']), ...all(['B1']) }
   const { calls } = await run(body, { workItem: 'w', lanes }, replies)
   const group = Object.fromEntries(calls.map((c) => [c.label, c.opts.phase]))
-  assert(group['lane:A'] === 'Lane A' && group['converge:A1'] === 'Lane A' && group['fix:A1:1'] === 'Lane A', JSON.stringify(group))
-  assert(group['lane:B'] === 'Lane B' && group['converge:B1'] === 'Lane B', JSON.stringify(group))
+  assert(group['lane:A'] === 'Lane A · implement' && group['converge:A1'] === 'Lane A · converge' && group['fix:A1:1'] === 'Lane A · converge', JSON.stringify(group))
+  assert(group['lane:B'] === 'Lane B · implement' && group['converge:B1'] === 'Lane B · converge', JSON.stringify(group))
 })
 
 await scenario('display: the lane group names its specs by title, letter first', async () => {
@@ -28,16 +54,16 @@ await scenario('display: the lane group names its specs by title, letter first',
   const replies = { 'lane:A': worker('A', ['A1', 'A2']), 'lane:B': worker('B', ['B1']), ...all(['A1', 'A2', 'B1']) }
   const { calls } = await run(body, { workItem: 'w', lanes }, replies)
   const group = Object.fromEntries(calls.map((c) => [c.label, c.opts.phase]))
-  assert(group['lane:A'] === 'Lane A · Config keys → Lane helper' && group['converge:A2'] === group['lane:A'], JSON.stringify(group))
-  assert(group['lane:B'] === 'Lane B', 'empty titles fall back to the bare letter: ' + JSON.stringify(group))
+  assert(group['lane:A'] === 'Lane A · implement · Config keys → Lane helper' && group['converge:A2'] === 'Lane A · converge', JSON.stringify(group))
+  assert(group['lane:B'] === 'Lane B · implement', 'empty titles fall back to the bare letter: ' + JSON.stringify(group))
 })
 
 await scenario('display: a long lane label is cut to 60 characters with an ellipsis', async () => {
   const lanes = [lane('A', ['A1', 'A2', 'A3'].map((id) => ({ ...spec(id), title: `A rather long spec title for ${id}` })))]
   const { calls } = await run(body, { workItem: 'w', lanes }, { 'lane:A': worker('A', ['A1', 'A2', 'A3']), ...all(['A1', 'A2', 'A3']) })
   const ph = calls.find((c) => c.label === 'lane:A').opts.phase
-  assert(Array.from(ph).length <= 60 && ph.startsWith('Lane A · A rather long') && ph.endsWith('…'), ph)
-  const emoji = [lane('A', [{ ...spec('A1'), title: 'x'.repeat(45) + '🚀'.repeat(10) }])]
+  assert(Array.from(ph).length <= 60 && ph.startsWith('Lane A · implement · A rather long') && ph.endsWith('…'), ph)
+  const emoji = [lane('A', [{ ...spec('A1'), title: 'x'.repeat(30) + '🚀'.repeat(10) }])]
   const r2 = await run(body, { workItem: 'w', lanes: emoji }, { 'lane:A': worker('A', ['A1']), ...all(['A1']) })
   const ph2 = r2.calls.find((c) => c.label === 'lane:A').opts.phase
   assert(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(ph2) && ph2.endsWith('🚀…'), 'emoji split: ' + JSON.stringify(ph2))
@@ -182,7 +208,7 @@ await scenario('SPEC-006/8: dispatch shape (converge speclane:converge / no mode
   const replies = { 'lane:A': worker('A', ['A1']), 'converge:A1': (n) => (n === 1 ? failG('A1') : pass('A1')), 'fix:A1:1': fixOk('A1') }
   const { calls } = await run(body, { workItem: 'w', lanes: [lane('A', [spec('A1')], [], 'sonnet')] }, replies)
   const c = calls.find((x) => x.label === 'converge:A1').opts
-  assert(c.agentType === 'speclane:converge' && !('model' in c) && c.effort === 'high' && c.phase === 'Lane A', JSON.stringify(c))
+  assert(c.agentType === 'speclane:converge' && !('model' in c) && c.effort === 'high' && c.phase === 'Lane A · converge', JSON.stringify(c))
   for (const l of ['lane:A', 'fix:A1:1']) {
     const o = calls.find((x) => x.label === l).opts
     assert(o.agentType === 'general-purpose' && o.effort === 'medium' && o.model === 'sonnet', l + ' ' + JSON.stringify(o))
@@ -714,6 +740,107 @@ await scenario('equivalence: 400 random lanes give the same return and fix calls
   }
   assert(diffs === 0, `${diffs} lanes differ`)
   assert(sharedRounds >= 400, `only ${sharedRounds} shared rounds: the cap>1 runs did not exercise shared mode`)
+})
+
+// ---------------------------------------------------------------- sections: created up front, implement + converge per lane
+const sectionsBeforeAgents = (order) => {
+  const first = order.findIndex((o) => o.kind === 'agent')
+  return first === -1 || order.slice(first).every((o) => o.kind === 'agent')
+}
+
+await scenario('sections: serial lanes get implement + converge sections in planned order, all before the first agent', async () => {
+  const lanes = [lane('C', [spec('C1')]), lane('B', [spec('B1')], ['A']), lane('A', [spec('A1')])]
+  const replies = { 'lane:A': worker('A', ['A1']), 'lane:B': worker('B', ['B1']), 'lane:C': worker('C', ['C1']), ...all(['A1', 'B1', 'C1']) }
+  const { phases, order, labels } = await run(body, { workItem: 'w', lanes }, replies)
+  const want = ['Lane C · implement', 'Lane C · converge', 'Lane A · implement', 'Lane A · converge', 'Lane B · implement', 'Lane B · converge']
+  assert(phases.join('|') === want.join('|'), JSON.stringify(phases))
+  assert(sectionsBeforeAgents(order) && order[0].kind === 'phase', JSON.stringify(order))
+  assert(labels.join() === 'lane:C,converge:C1,lane:A,converge:A1,lane:B,converge:B1', labels.join())
+})
+
+await scenario('sections: the implement section names the specs by title', async () => {
+  const lanes = [lane('A', [{ ...spec('A1'), title: 'Config keys' }, { ...spec('A2'), title: 'Lane helper' }])]
+  const { phases } = await run(body, { workItem: 'w', lanes }, { 'lane:A': worker('A', ['A1', 'A2']), ...all(['A1', 'A2']) })
+  assert(phases.join('|') === 'Lane A · implement · Config keys → Lane helper|Lane A · converge', JSON.stringify(phases))
+})
+
+await scenario('sections: pipelineHeader is the first section; missing, empty or not a string -> no header', async () => {
+  const lanes = [lane('A', [spec('A1')])]
+  const replies = { 'lane:A': worker('A', ['A1']), ...all(['A1']) }
+  const header = '✓ spec 25m · ▶ execute · · finalize'
+  const r = await run(body, { workItem: 'w', lanes, pipelineHeader: header }, replies)
+  assert(r.phases.join('|') === `${header}|Lane A · implement|Lane A · converge` && r.order[0].title === header, JSON.stringify(r.order))
+  for (const pipelineHeader of [undefined, '', 42, null, ['x'], { t: 'x' }]) {
+    const { phases } = await run(body, { workItem: 'w', lanes, ...(pipelineHeader === undefined ? {} : { pipelineHeader }) }, replies)
+    assert(phases.join('|') === 'Lane A · implement|Lane A · converge', JSON.stringify([pipelineHeader, phases]))
+  }
+  const long = 'x'.repeat(78) + '🚀🚀🚀'
+  const { phases } = await run(body, { workItem: 'w', lanes, pipelineHeader: long }, replies)
+  assert(Array.from(phases[0]).length === 80 && phases[0] === 'x'.repeat(78) + '🚀🚀', JSON.stringify(phases[0]))
+})
+
+await scenario('sections: workers run in implement; suite, converge and fix agents run in converge', async () => {
+  const lanes = [lane('A', [spec('A1'), spec('A2')]), lane('B', [spec('B1')], ['A'])]
+  const replies = {
+    'lane:A': worker('A', ['A1', 'A2']), 'lane:B': worker('B', ['B1']),
+    'converge:A1': (n) => (n === 1 ? failG('A1') : pass('A1')), 'fix:A1:1': fixOk('A1'), ...all(['A2', 'B1']),
+    'suite:A:1': suiteOk(), 'suite:A:2': suiteOk(), 'suite:B:1': suiteOk(),
+  }
+  const { calls, phases } = await run(body, { workItem: 'w', settings: SHARED, lanes }, replies)
+  const kinds = new Set(calls.map((c) => c.label.split(':')[0]))
+  assert(['lane', 'suite', 'converge', 'fix'].every((k) => kinds.has(k)), [...kinds].join())
+  for (const c of calls) {
+    const name = c.label.split(':')[1]
+    const want = c.label.startsWith('lane:') ? `Lane ${name} · implement` : `Lane ${name.replace(/\d+$/, '')} · converge`
+    assert(c.opts.phase === want && phases.includes(want), `${c.label} in ${c.opts.phase}`)
+  }
+})
+
+await scenario('sections: a lane that never runs keeps its sections, with no agents in them', async () => {
+  const lanes = [lane('A', [spec('A1')]), lane('B', [spec('B1')], ['A'])]
+  const replies = { 'lane:A': worker('A', ['A1']), 'converge:A1': failG('A1'), 'fix:A1:1': fixOk('A1'), 'fix:A1:2': fixOk('A1') }
+  const { out, phases, calls } = await run(body, { workItem: 'w', lanes }, replies)
+  assert(out.lanes[0].blocked.length === 1 && out.skipped.some((x) => x.lane === 'B'), JSON.stringify(out))
+  assert(phases.join('|') === 'Lane A · implement|Lane A · converge|Lane B · implement|Lane B · converge', JSON.stringify(phases))
+  assert(!calls.some((c) => c.opts.phase.startsWith('Lane B')), 'an agent ran in lane B')
+})
+
+await scenario('sections: a lane skipped up front for a missing dependency gets no sections', async () => {
+  const lanes = [lane('A', [spec('A1')]), lane('B', [spec('B1')], ['X']), lane('C', [spec('C1')])]
+  const replies = { 'lane:A': worker('A', ['A1']), 'lane:C': worker('C', ['C1']), ...all(['A1', 'C1']) }
+  const { phases, order } = await run(body, { workItem: 'w', lanes }, replies)
+  assert(phases.join('|') === 'Lane A · implement|Lane A · converge|Lane C · implement|Lane C · converge', JSON.stringify(phases))
+  assert(sectionsBeforeAgents(order), JSON.stringify(order))
+})
+
+await scenario('sections: wave lanes get their sections in input order before any agent runs', async () => {
+  const lanes = [lane('D', [spec('D1')]), lane('E', [spec('E1')]), lane('F', [spec('F1')], ['D'])]
+  const replies = { 'lane:D': worker('D', ['D1']), 'lane:E': worker('E', ['E1']), ...all(['D1', 'E1']) }
+  const { phases, order } = await run(body, { workItem: 'w', mode: 'wave', lanes, pipelineHeader: 'H' }, replies)
+  assert(phases.join('|') === 'H|Lane D · implement|Lane D · converge|Lane E · implement|Lane E · converge', JSON.stringify(phases))
+  assert(sectionsBeforeAgents(order) && order[0].kind === 'phase', JSON.stringify(order))
+})
+
+// ---------------------------------------------------------------- before/after: only section names changed
+await scenario('before/after: every scenario dispatches the same agents and returns the same result as before sections', async () => {
+  let src
+  try {
+    src = execFileSync('git', ['show', `${BASELINE}:workflows/execute.js`], { cwd: new URL('../..', import.meta.url), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  } catch {
+    console.log(`SKIP before/after: ${BASELINE.slice(0, 7)} is not in this clone (shallow checkout?)`)
+    return
+  }
+  const before = load('execute.js', src).body
+  assert(recorded.length > 400, `only ${recorded.length} runs recorded`)
+  let i = 0
+  for (const rec of recorded) {
+    i++
+    const replay = new Proxy({}, { get: (_, k) => (n) => clone((rec.given[k] || [])[n - 1]) })
+    const res = await runNow(before, clone(rec.args), replay, rec.opts)
+    const calls = dispatch(res.calls)
+    assert(calls.length === rec.calls.length && calls.every((c, k) => c === rec.calls[k]), `run ${i}: dispatch differs\n${calls.join('\n')}\n---\n${rec.calls.join('\n')}`)
+    assert(JSON.stringify(res.out) === rec.out, `run ${i}: return differs\n${JSON.stringify(res.out)}\n---\n${rec.out}`)
+  }
 })
 
 summary('execute.test.mjs')
