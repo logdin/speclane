@@ -4,11 +4,11 @@ title: "item.state snapshot: compact timeline with size guard"
 priority: P1
 lane: A
 depends_on: [SPEC-001]
-status: blocked
+status: approved
 commits: [0dcdb3f53afb8c2e6f9de51c919ba78b0dd4d1c3, a409cc263324f64881b1f8288d2897d25e7b126b]
 converge: fail (1/9)
-rounds: 2
-blocked_reason: "fix round 2 failed: SPEC-007 contradicts itself, so I could not fix it without gaming the test. I made no edits or commits. The existing test test_one_per_branch_then_unchanged (tests/scripts/test_outbox.py:302-304) checks that the item.state `data` keys exactly equal the pre-SPEC-007 set. The spec requires a `timeline` in `data` (Context and Interfaces) for any item where item_state.timeline() succeeds. I checked the test's own fixture (board_item: one approved spec, phase execute), and timeline() returns a valid result there: spec and approve done, execute current, finalize pending. So the compact timeline belongs in that snapshot, and the exact key-set assertion fails if the line goes back to its original text. The only ways to leave the test byte-for-byte unchanged would break the spec: drop the timeline for this fixture with an invented rule, or move `timeline` out of `data`. At HEAD, test_outbox.py and test_board_ship.py pass (41 tests OK) with the one-line change (adding 'timeline' to the expected key set). The later commit a409cc2 changed only the docstring and sys.path lines in those two tests, not their assertions. Suggested resolution: the orchestrator or the user accepts the one-line key-set update as the minimal adaptation and amends the criterion to 'existing tests pass with only the item.state key-set assertion extended by timeline'. All other SPEC-007 criteria hold at HEAD."
+rounds: 0
+blocked_reason: null
 agents:
   review: general-purpose
 ---
@@ -57,7 +57,7 @@ agent-board accepts unknown `data` keys, but it rejects a whole snapshot whose r
 - [ ] **Given** an item whose rendered body with the timeline would be over 8,000 characters, for example a long `why`, **Then** the snapshot is appended **without** `timeline`, and every other field is as before.
 - [ ] **Given** `timeline()` returns `{"error": …}`, **Then** the snapshot is appended without `timeline` and nothing is logged as an error.
 - [ ] **Given** no `board` in config, **Then** nothing is computed or written, as today.
-- [ ] **Given** the existing outbox and shipper tests, **Then** they pass unchanged, and the new events still pass `validate()`.
+- [ ] **Given** the existing outbox and shipper tests, **Then** they pass unchanged, except that the exact `data` key-set assertion in `test_outbox.py` `test_one_per_branch_then_unchanged` is extended by `timeline`; the new events still pass `validate()`.
 
 ### Tests
 - [ ] `python3 -m unittest tests/scripts/test_outbox.py tests/scripts/test_board_ship.py`
