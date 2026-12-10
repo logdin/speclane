@@ -1,7 +1,7 @@
 # Implementation Plan: Item pipeline view (status timeline, live lane progress, `/workflows` lanes up front)
 
 > **Goal**: See an item's whole pipeline, what is done, what is running, what is left and what took long, with a timeline of each phase that includes the time it waited on you.
-> **Status**: Approved, revision 4 (approved by you 2026-12-09)
+> **Status**: Approved, revision 4 (approved by you 2026-12-09), with coordination amendments from after the bridge merged (see "Coordination")
 > **Created**: 2026-12-09
 
 ---
@@ -128,11 +128,13 @@ Each trailer gives one **run**: from `Started` to that commit's time.
 - When the header can't be rendered (timeline error), execute passes no header, and the run looks exactly like Decision 4 alone.
 - There is no config key: the header is one empty section, and you can opt out by reverting.
 
-### Decision 6: Snapshot field, deferred until the bridge merges
-- Once the ADR-0005 bridge's `item.state` builder is on `origin/main`, `data` gains an optional `timeline`:
+### Decision 6: Snapshot field (the bridge has merged, logdin/speclane#21)
+- The `item.state` builder in `scripts/outbox.py` adds an optional `timeline` to `data`:
   - done phases carry `start` and `end`;
   - the current phase carries `start` only;
-  - no totals that depend on `now`.
+  - no totals that depend on `now`;
+  - execute detail as counts only (lanes and specs done out of total), with no rows per spec.
+- **Size guard:** agent-board rejects a whole snapshot whose pretty-printed (indent 2) feed body is over 10,000 characters (`too_large`, no retry; agent-board main 9ffecee, ingest.ts:85-86, events.ts:46). So when `json.dumps(data, indent=2)` with the timeline would be over 8,000 characters, the timeline is left out and the snapshot ships without it. A test covers this.
 - That way the content changes only when git changes, and ADR-0005's id rule holds unchanged. The field is additive.
 - **What agent-board's Items view would need**:
   1. pass `data.timeline` through;
@@ -149,6 +151,17 @@ Each trailer gives one **run**: from `Started` to that commit's time.
 - A pipeline header in finalize runs. It would mean dropping finalize's `meta.phases`, which loses the `detail` and model text shown in `/workflows`.
 - `next --draw` (a zero-agent workflow that only draws the pipeline).
 - A Monitor in execute that posts one line per spec commit to the main session.
+
+### Coordination (after the bridge merged, 2026-12-09)
+- **The bridge is merged** (logdin/speclane#21, 1285a41). This branch includes it (merge 9541fdd). The status skill now also appends board snapshots, still with only `Read` and `Bash`, so Decision 1's read-only claim holds.
+- **converge-parallel** ("Speed up execute's converge step", branch `claude/unruffled-turing-4267f4`) merges **first**. It agreed that:
+  - every converge-side agent (`suite:<lane>:<n>`, `converge:<spec>`, `fix:<spec>:<n>`) takes its section from one helper, `convergePhase(l)`;
+  - the worker keeps a single `lanePhase(l)` call site;
+  - `lanePhase` and its 60-character cap stay as they are;
+  - the runbook's progress-group paragraph stays one paragraph.
+
+  SPEC-005 then makes two small helper changes: the worker's section becomes `Lane X · implement · <titles>`, and `convergePhase` returns `Lane X · converge`.
+- **agent-board** accepts unknown `data` keys but doesn't store them (event-v1.ts:1-4). After spec approval, send it the final timeline shape. It plans the storage, the `/items` field and a text strip as its own item.
 
 ---
 
@@ -178,20 +191,20 @@ tests: scripts (timeline cases, status rendering), workflow (section order), sta
 | SPEC-002 | `item_records.py --started` on write, finalize and handoff-record (the trailer on their commits) | P0 | — |
 | SPEC-003 | `item_status.py <item>`: text timeline and HTML pipeline strip (fixed `TIMELINE_CLASS`, `≈` in LEGEND, "timeline unavailable" row) and `--pipeline-header` | P0 | SPEC-001 |
 | SPEC-004 | `item_status.py <item>`: live lane progress (committed, in progress, left) and the run marker | P0 | SPEC-003 |
-| SPEC-005 | `execute.js`: planned-order lane sections split into implement and converge, optional `pipelineHeader` first; agent calls unchanged | P0 | — |
-| SPEC-006 | Skills: execute (Started on bookkeeping commits, run marker, header), finalize and init (`--started`); runbook | P1 | SPEC-002, SPEC-004, SPEC-005 |
-| SPEC-007 | Optional `timeline` in the v1 `item.state` snapshot (**drafted `deferred`** until the bridge merges) | P2 | SPEC-001 |
+| SPEC-005 | `execute.js`: planned-order lane sections split into implement and converge, optional `pipelineHeader` first; agent calls unchanged. **Starts after converge-parallel merges.** | P0 | converge-parallel PR |
+| SPEC-006 | Skills: execute (Started on bookkeeping commits, run marker, header), finalize and init (`--started`); runbook | P1 | SPEC-002, SPEC-004, SPEC-005 (and so converge-parallel) |
+| SPEC-007 | Optional `timeline` in the v1 `item.state` snapshot (`outbox.py` builder), counts only, 8,000-character size guard | P1 | SPEC-001 |
 
 ### Lanes (advisory)
 
 | Lane | Specs (in order) | Depends on lanes |
 |------|------------------|------------------|
-| A | SPEC-001, SPEC-003, SPEC-004 | — |
+| A | SPEC-001, SPEC-003, SPEC-004, SPEC-007 | — |
 | B | SPEC-002 | — |
 | C | SPEC-005 | — |
 | D | SPEC-006 | A, B, C |
 
-SPEC-007 stays deferred and outside the lanes until the bridge is on `origin/main`.
+Lane C (SPEC-005) waits for converge-parallel to merge. Lanes A and B can run before that.
 
 ---
 
