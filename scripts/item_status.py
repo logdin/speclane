@@ -10,7 +10,13 @@ temporary worktrees are created and removed as for the inbox.
 Usage (from the repo root, or any directory inside it):
   python3 -I scripts/item_status.py                every item: a markdown table, then the HTML path
   python3 -I scripts/item_status.py <item>         one item (slug or path): its row, copies, lanes and specs
+  python3 -I scripts/item_status.py <item> --pipeline-header
+                                                   one line (at most 80 characters) with the item's pipeline, for
+                                                   the top of an execute run in /workflows; an empty line when the
+                                                   timeline can't be worked out. Writes no HTML.
   options: --json (print JSON instead of markdown), --html PATH (write the HTML there)
+One item also gets a timeline (item_state.timeline(), read from the winning copy's branch): a "### Timeline"
+block in the markdown and a pipeline strip in the HTML.
 Exit 0 when it rendered (whatever the states), 1 on a usage, config or unknown-item error.
 """
 import html
@@ -18,17 +24,23 @@ import json
 import os
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import item_state as st  # noqa: E402
 
 SHORT = {'intake': 'intake', 'diagnose': 'diag', 'investigate': 'invest', 'decide': 'decide', 'review': 'review',
          'spec': 'spec', 'approve': 'approve', 'execute': 'execute', 'finalize': 'final', 'deploy': 'deploy',
-         'verify-deployed': 'verify', 'report': 'report'}
+         'verify-deployed': 'verify', 'report': 'report', 'plan': 'plan'}
 CURRENT = {'waiting-on-human': '▶ you', 'active': '▶ run', 'blocked': '✗ blocked', 'error': '! error'}
 GLYPH = {None: '', 'pass': '✓', 'waived': '~', 'pending': '·', 'dropped': '-', 'unknown': '?'}
 LEGEND = ('Legend: ✓ passed, ~ waived, ▶ you = waiting on you, ▶ run = ready to run, ✗ blocked, ! error, '
-          '· pending, - dropped, ? unknown (error)')
+          '· pending, - dropped, ? unknown (error), ≈ estimate or unknown')
+# Timeline glyphs and classes, by the phase states item_state.timeline() returns (fixed names only).
+TL_GLYPH = {'done': '✓', 'current': '▶', 'pending': '·', 'waived': '~', 'dropped': '-'}
+TIMELINE_CLASS = {s: 'tl-' + s for s in ('done', 'current', 'pending', 'waived', 'dropped', 'unavailable')}
+HEADER_MAX = 80
+STRIP_MIN = 6           # the smallest strip cell, in percent
 # CSS classes come only from these fixed names, never from repo text.
 STATE_CLASS = {s: s for s in ('waiting-on-human', 'active', 'blocked', 'error', 'dropped', 'done')}
 CELL_CLASS = {k: k for k in ('pass', 'waived', 'pending', 'dropped', 'unknown', 'current')}
@@ -80,7 +92,121 @@ def model(cur, rows):
                           phase=r.get('phase'), state=r.get('state'), why=why(r), waived=r.get('waived') or {},
                           cells=cells(r), copies=r.get('copies') or [], specs=r.get('specs') or {},
                           lanes=r.get('lanes') or {}))
+        if 'timeline' in r:
+            items[-1]['timeline'] = r['timeline']
     return dict(branch=cur, items=items)
+
+
+# ----------------------------------------------------------------------------- timeline (data from item_state.timeline)
+def item_timeline(root, row, now):
+    """item_state.timeline() for the winning copy, read from its branch (never through a temporary worktree)."""
+    try:
+        b = row.get('branch')
+        ref = f'refs/heads/{b}' if b and b != '(detached)' else 'HEAD'
+        item_rel = row.get('path') or os.path.join(st.load_config(root)['workDir'], 'items', row['item'])
+        return st.timeline(root, ref, item_rel, row, now)
+    except Exception as ex:                     # the view never fails on its timeline
+        return {'error': str(ex).splitlines()[0] if str(ex) else type(ex).__name__}
+
+
+def dur(s):
+    """Seconds -> "25m" (< 1 h), "1h15m" (< 24 h), else "2d3h"."""
+    s = max(0, int(s))
+    if s < 3600:
+        return f'{s // 60}m'
+    if s < 86400:
+        return f'{s // 3600}h{s % 3600 // 60:02d}m'
+    return f'{s // 86400}d{s % 86400 // 3600}h'
+
+
+def dur_or_est(v, estimate=False):
+    return '≈' if v is None else ('≈' if estimate else '') + dur(v)
+
+
+def clock(t, ref=None):
+    """Local time: "12-09 14:05", or just "14:05" on the same day as `ref`."""
+    lt = time.localtime(t)
+    if ref is not None and time.localtime(ref)[:3] == lt[:3]:
+        return time.strftime('%H:%M', lt)
+    return time.strftime('%m-%d %H:%M', lt)
+
+
+def timeline_lines(tl):
+    """The markdown "### Timeline" block."""
+    out = ['### Timeline', '']
+    if not isinstance(tl, dict) or 'error' in tl or not isinstance(tl.get('phases'), list):
+        reason = tl.get('error') if isinstance(tl, dict) else None
+        return out + [f'timeline unavailable: {md(reason or "no data")}']
+    for p in tl['phases']:
+        line = f'- {TL_GLYPH.get(p.get("state"), "?")} {md(p.get("phase"))}'
+        if p.get('state') in ('done', 'current'):
+            if p.get('start') is not None:
+                end = clock(p['end'], p['start']) if p.get('end') is not None else '…'
+                line += f' · {clock(p["start"])} → {end}'
+            line += f' · {dur_or_est(p.get("duration"), p.get("estimate"))}'
+            line += f' · you: {dur_or_est(p.get("wait"), p.get("estimate"))}'
+            if p.get('actor') in ('agent', 'lead') and p.get('agent') is not None:
+                line += f' · agent: {dur(p["agent"])}' + (f' ({p["runs"]} run{"s" if p["runs"] != 1 else ""})' if p.get('runs') else '')
+        elif p.get('state') == 'waived':
+            line += ' · waived'
+        out.append(line)
+    tot = tl.get('total')
+    if tot:
+        out += ['', f'Total: {dur_or_est(tot.get("duration"))} · you: {dur_or_est(tot.get("wait"))} · agent: {dur_or_est(tot.get("agent"))}']
+    return out
+
+
+def strip_widths(phases):
+    """Integer percentages, one per phase: STRIP_MIN for a zero or null duration, the rest by duration. Sum <= 100."""
+    n = len(phases)
+    if not n:
+        return []
+    lo = min(STRIP_MIN, 100 // n)
+    durs = [p.get('duration') or 0 for p in phases]
+    total, spare = sum(durs), 100 - lo * n
+    return [lo + (spare * d // total if total else 0) for d in durs]
+
+
+def strip_html(tl):
+    """The pipeline strip: one cell per phase, classes only from TIMELINE_CLASS, every text escaped."""
+    if not isinstance(tl, dict) or 'error' in tl or not isinstance(tl.get('phases'), list):
+        reason = tl.get('error') if isinstance(tl, dict) else None
+        return (f'<div class="strip"><div class="tl {TIMELINE_CLASS["unavailable"]}" style="width:100%">'
+                f'timeline unavailable: {e(reason or "no data")}</div></div>')
+    cells = []
+    for p, w in zip(tl['phases'], strip_widths(tl['phases'])):
+        cls = TIMELINE_CLASS.get(p.get('state'), TIMELINE_CLASS['pending'])
+        text = f'{TL_GLYPH.get(p.get("state"), "?")} {p.get("phase")}'
+        if p.get('state') in ('done', 'current'):
+            text += f' {dur_or_est(p.get("duration"), p.get("estimate"))}'
+        tip = ''
+        if p.get('start') is not None:
+            tip = f'{clock(p["start"])} → {clock(p["end"], p["start"]) if p.get("end") is not None else "…"}; '
+        if p.get('state') in ('done', 'current'):
+            tip += f'you: {dur_or_est(p.get("wait"), p.get("estimate"))}'
+        cells.append(f'<div class="tl {cls}" style="width:{int(w)}%" title="{e(tip)}">{e(text)}</div>')
+    return '<div class="strip">' + ''.join(cells) + '</div>'
+
+
+def header_line(tl):
+    """One line, at most HEADER_MAX characters, fixed glyphs and phase short names only (no repo text).
+    Durations go first when it is too long, then the line is cut to HEADER_MAX - 1 characters plus "…"."""
+    if not isinstance(tl, dict) or 'error' in tl or not isinstance(tl.get('phases'), list):
+        return ''
+
+    def part(p, with_dur):
+        s = f'{TL_GLYPH.get(p.get("state"), "?")} {SHORT.get(p.get("phase"), "?")}'
+        if with_dur and p.get('state') == 'done' and p.get('duration') is not None:
+            s += ' ' + dur_or_est(p['duration'], p.get('estimate'))
+            if p.get('actor') == 'human':
+                s += ' (you)'
+        return s
+
+    for with_dur in (True, False):
+        line = ' · '.join(part(p, with_dur) for p in tl['phases'])
+        if len(line) <= HEADER_MAX:
+            return line
+    return line[:HEADER_MAX - 1] + '…'
 
 
 # ----------------------------------------------------------------------------- markdown
@@ -124,6 +250,8 @@ def render_md(m, path, one=None):
         if it['worktree'] and not it['current']:
             out += [f'Worktree: {md(it["worktree"])}']
         out += ['', *lane_table(it)]
+        if 'timeline' in it:
+            out += ['', *timeline_lines(it['timeline'])]
     else:
         out = [f'## Status ({len(items)} items, on {md(m["branch"])})', '', *table(items), '', LEGEND]
     notes = waiver_notes(items)
@@ -188,6 +316,10 @@ tr.waiting-on-human td.item{font-weight:600}td.dropped,tr.dropped td{color:var(-
 .spec.draft{color:var(--mute)}.spec.approved,.spec.committed{background:var(--run);color:var(--runfg)}
 .spec.done{background:var(--pass);color:var(--passfg)}.spec.blocked,.spec.skipped{background:var(--block);color:var(--blockfg)}
 .spec.deferred{color:var(--mute);font-style:italic}
+.strip{display:flex;gap:2px;margin:8px 0}.tl{box-sizing:border-box;padding:4px 6px;font-size:12px;white-space:nowrap;overflow:hidden;
+text-overflow:ellipsis;border:1px solid var(--line)}.tl-done{background:var(--pass);color:var(--passfg)}
+.tl-current{background:var(--run);color:var(--runfg);font-weight:600}.tl-pending,.tl-dropped{color:var(--mute)}
+.tl-waived{color:var(--mute);text-decoration:line-through}.tl-unavailable{color:var(--mute);font-style:italic}
 small{color:var(--mute)}.prov{opacity:.7;font-style:italic}ul{padding-left:20px}
 """
 
@@ -242,6 +374,8 @@ def render_html(m, one=None):
                         '<th>Status</th><th>Note</th></tr></thead><tbody>' + ''.join(trs) + '</tbody></table></div>')
         else:
             body.append('<p>No specs yet.</p>')
+        if 'timeline' in it:
+            body.append('<h2>Timeline</h2>' + strip_html(it['timeline']))
     return ('<!doctype html>\n<html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{e(title)}</title><style>{CSS}</style></head><body>' + '\n'.join(body) + '</body></html>\n')
@@ -264,11 +398,13 @@ def write_html(path, text):
 
 # ----------------------------------------------------------------------------- CLI
 def main(argv):
-    as_json, path, one, rest = False, None, None, list(argv)
+    as_json, path, one, header, rest = False, None, None, False, list(argv)
     while rest:
         a = rest.pop(0)
         if a == '--json':
             as_json = True
+        elif a == '--pipeline-header':
+            header = True
         elif a == '--html' and rest:
             path = rest.pop(0)
         elif a in ('-h', '--help') or a.startswith('-') or one:
@@ -279,6 +415,9 @@ def main(argv):
             if one in ('', '.', '..', os.sep):
                 print(__doc__.strip(), file=sys.stderr)
                 return 1
+    if header and not one:
+        print(__doc__.strip(), file=sys.stderr)
+        return 1
     path = path or os.path.join(tempfile.gettempdir(), 'speclane-status.html')
     try:
         root = st.repo_root()
@@ -289,6 +428,10 @@ def main(argv):
             rows = [r for r in rows if r.get('item') == one]
             if not rows:
                 raise st.Error(f'no item {one!r} on any local branch')
+            rows = [dict(rows[0], timeline=item_timeline(root, rows[0], int(time.time())))]
+            if header:
+                print(header_line(rows[0]['timeline']))
+                return 0
         m = model(cur, rows)
         write_html(path, render_html(m, one))
         if as_json:
