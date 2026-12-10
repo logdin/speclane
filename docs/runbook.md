@@ -106,7 +106,7 @@ A lane is the specs one worker implements in sequence, keeping its context. Lane
 5. `worker: sonnet` only when every spec in the lane is mechanical.
 6. Two lanes whose specs share a `## Files` path never run in the same wave (parallel runs only).
 
-While `/speclane:execute` runs, `/workflows` shows one group per lane, named by the titles of the specs it is running (`Lane A · Config keys → Lane helper`, cut at 60 characters; plain `Lane A` when the specs have no titles), holding that lane's worker, converge and fix agents. The run log has a line for each spec event: committed, converge pass or fail, fix committed, blocked. A converge pass is not yet `done`: the skill decides that when it records the results.
+While `/speclane:execute` runs, `/workflows` shows one group per lane, named by the titles of the specs it is running (`Lane A · Config keys → Lane helper`, cut at 60 characters; plain `Lane A` when the specs have no titles), holding that lane's worker, shared-suite (`suite:<lane>:<n>`, one per converge round), converge and fix agents. The run log has a line for each spec event: committed, converge pass or fail, fix committed, blocked, plus one line per converge round on the shared suite (green, red or unavailable) and one per grader result dropped because an earlier spec's fix moved HEAD. A converge pass is not yet `done`: the skill decides that when it records the results.
 
 ## Parallel runs
 
@@ -166,7 +166,8 @@ Each agent's frontmatter owns its model. Dispatch without a `model` argument.
 | Agent | Model | Why |
 |-------|-------|-----|
 | `speclane:handoff-check` | `claude-opus-4-6` (pinned; `graderModel` overrides) | Cross-model check of the planner's specs before approval (generator/verifier split) |
-| `speclane:converge` | `claude-opus-4-6` (pinned; `graderModel` overrides), effort `high` | Grades each spec independently of the model that wrote it |
+| `speclane:converge` | `claude-opus-4-6` (pinned; `graderModel` overrides), effort `high` | Grades each spec independently of the model that wrote it; up to `maxParallelGraders` (default 4) at once in a lane |
+| `speclane:suite` | `claude-opus-4-6` (pinned; `graderModel` overrides), effort `low` | Runs the shared test/analyze commands once per converge round; the shell writes each log's `SPECLANE_EXIT` line, and graders read the logs themselves |
 | finalize verifier (`highRisk` only) | `claude-opus-4-6`, set by the workflow (`graderModel` overrides) | Strict completeness pass |
 | lane worker / fix worker | session model; `sonnet` on a sonnet lane | — |
 | `/speclane:plan` skill | `opus`, effort `xhigh`, forked context (skill frontmatter) | Planning is the most consequential step; needs Opus access |

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Faster converge for long lanes (plan converge-parallel).
+
+- **The project's suite runs once per converge round, not once per grader.** Before grading at a new HEAD (when converge starts and after each fix round), the new read-only `speclane:suite` agent runs `commands.test` and `commands.analyze` once. It skips commands with `{files}` and honours `when`. Each output goes to a log outside the repo, and the shell appends `SPECLANE_EXIT=<n>`. Graders read those logs for criteria that run the same command, instead of running the suite again. `speclane:suite` is pinned to `claude-opus-4-6`, and `graderModel` overrides it, as for converge.
+- **Graders run in parallel when the shared run passes.** New config key `maxParallelGraders` (default `4`): graders run in chunks of that size, in lane order. Results are still handled in lane order with the same code, so the first failure gets the fix round, `introducedBy` routes as before, and later results in its chunk are dropped (logged) and graded again after the fix. A failing shared run, an unusable one (no result, a dirty tree), or `maxParallelGraders: 1` grades one spec at a time. `1` also skips the suite agent, so it is the original converge exactly. The workflow's return is unchanged.
+- Estimate for a 13-spec lane (adr-0005-bridge run): converge from about 124 minutes to about 30-45 with the default of 4.
+
 Rewritten spec commits and main-tree commits during a wave (bug item lane-rewrite-reconcile).
 
 - **A rewritten spec commit no longer sends a `done` spec back to `approved`.** When a recorded sha left every ref (a rebase of a lane branch or of the item branch, or an amend) but its object still exists, execute's reconcile replaces it with the spec's reachable trailer commit it became: by `git patch-id --stable` first, then by subject against commits not recorded before, one to one. The status is kept, the state script's output gains `rewritten` (`{specId: {oldSha: newSha}}`, only when non-empty), and `changes` says so. Unmatched or pruned shas are cleared as before.

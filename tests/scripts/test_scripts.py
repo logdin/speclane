@@ -391,6 +391,8 @@ class ConfigKeys(unittest.TestCase):
         ce = _check_examples()
         for bad in (0, 1.5, True, -1, '2'):
             self.assertTrue(ce.check({'maxParallelLanes': bad}, ce.SCHEMA, '$', []), bad)
+            self.assertTrue(ce.check({'maxParallelGraders': bad}, ce.SCHEMA, '$', []), bad)
+        self.assertEqual(ce.check({'maxParallelGraders': 1}, ce.SCHEMA, '$', []), [])
         self.assertTrue(ce.check({'worktreeDir': ''}, ce.SCHEMA, '$', []))
         self.assertEqual(ce.check({'maxParallelLanes': 2, 'worktreeDir': 'wt', 'commands': {'setup': 'pnpm install'}}, ce.SCHEMA, '$', []), [])
         self.assertEqual(ce.check({'maxParallelLanes': 1, 'commands': {'setup': {'run': 'uv sync', 'when': 'always'}}}, ce.SCHEMA, '$', []), [])
@@ -404,14 +406,15 @@ class ConfigKeys(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn('maxParallelLanes', single['settings'])
         self.assertNotIn('worktreeDir', single['settings'])
+        self.assertNotIn('maxParallelGraders', single['settings'])
 
     def test_new_keys_passed_through_when_set(self):
-        cfg = {'maxParallelLanes': 2, 'worktreeDir': 'wt', 'commands': {'setup': 'pnpm install'}}
+        cfg = {'maxParallelLanes': 2, 'maxParallelGraders': 6, 'worktreeDir': 'wt', 'commands': {'setup': 'pnpm install'}}
         r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])], cfg=cfg)
         _, out = r.run(STATE, r.item, '/s')
         _, single = r.run(SINGLE, r.item, 'SPEC-001', '/s')
         for st in (out['input']['settings'], single['settings']):
-            self.assertEqual((st['maxParallelLanes'], st['worktreeDir']), (2, 'wt'))
+            self.assertEqual((st['maxParallelLanes'], st['maxParallelGraders'], st['worktreeDir']), (2, 6, 'wt'))
             self.assertEqual(st['commands'], {'setup': 'pnpm install'})
 
     def test_config_docs(self):
