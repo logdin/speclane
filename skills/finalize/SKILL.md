@@ -164,6 +164,8 @@ Build one agent entry per `groups` entry. `type` is already resolved through `re
 
 When `highRisk` is non-empty, also pass `verify.brief`. It names the item, its spec IDs, the commit list from `specs[].commits`, the `highRisk` files, the spec folder to check against (`{workDir}/items/{item}/specs/`) and the `contextFiles`. When the config sets `graderModel`, always pass it as `verify.model` (never swap it for the pin yourself); otherwise pass none and the workflow pins its verifier to `claude-opus-4-6`. When `highRisk` is empty, omit `verify`.
 
+Just before the call, run `date +%s` and keep the printed epoch as `{started}` (step 7 passes it as `--started`; it's timing metadata only, for the status view's timeline).
+
 ```
 Workflow({ name: 'speclane:finalize-agents', args: { workItem: '{item}', agents: [{ type, scope, prompt }, ...], verify: { brief, model? } } })
 ```
@@ -254,10 +256,11 @@ Skip this step when step 0 said `recorded: null`. Otherwise run, with `{date}` a
 ```bash
 python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_records.py" finalize "{workDir}/items/{item}" \
   --verdict {pass|fail|unverified} --report reports/validation-{date}.md \
-  [--with reports/verify-{date}.md] [--why "{the failing gate commands, for fail}"] [--advisory "{the advisory part of the Verdict line}"]
+  [--with reports/verify-{date}.md] [--why "{the failing gate commands, for fail}"] [--advisory "{the advisory part of the Verdict line}"] \
+  --started {started}
 ```
 
-Pass `--with` only when step 4 wrote the verify report. The script commits `phases/finalize.md` with those reports in one commit (`chore(items): {item} finalize {verdict}`), and nothing else: step 3's auto-fix edits stay uncommitted. For `unverified` it also adds a question to `questions.md`; a `pass` or `fail` closes an open finalize question as superseded. The script checks the verdict against the config: it refuses `unverified` when gate commands are configured, and `pass`/`fail` when none are. Print `commit` and `exit`, or the error. On an error the reports are left uncommitted; say so.
+Pass `--with` only when step 4 wrote the verify report. `{started}` is the epoch taken just before the `Workflow` call (or the fallback's first `Agent` call); it adds a `Started:` trailer to the commit. The script commits `phases/finalize.md` with those reports in one commit (`chore(items): {item} finalize {verdict}`), and nothing else: step 3's auto-fix edits stay uncommitted. For `unverified` it also adds a question to `questions.md`; a `pass` or `fail` closes an open finalize question as superseded. The script checks the verdict against the config: it refuses `unverified` when gate commands are configured, and `pass`/`fail` when none are. Print `commit` and `exit`, or the error. On an error the reports are left uncommitted; say so.
 
 ## 8. Report completion
 

@@ -20,6 +20,9 @@ Design: docs/work-item-flows/design.md §3-§4, ADR-0001..0003 and ADR-0006 (lea
 
 Usage (from the repo root, or any directory inside it):
   python3 -I scripts/item_state.py <item-dir>    one item; path relative to the repo root, or absolute
+  python3 -I scripts/item_state.py <item-dir> --timeline
+                                                 one item plus `timeline`: phase times, runs and the wait split
+                                                 read from HEAD (timeline(); computed only with this flag)
   python3 -I scripts/item_state.py --all         every item under {workDir}/items/ in this checkout
   python3 -I scripts/item_state.py --inbox       every item on every local branch; furthest copy wins
 One item also reports `elsewhere` when a copy on another branch has got further.
@@ -32,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXECUTE_SKILL = os.path.join(PLUGIN_ROOT, 'skills', 'execute', 'SKILL.md')
@@ -835,7 +839,8 @@ def _reconcile(root, item_abs, cfg):
         out['dirty'] = st.get('dirty', [])
     out['specs'] = {k: dict(status=v['status'], lane=v['lane'], converge=v.get('converge'), title=v.get('title') or '',
                             deps=v.get('deps') or [], blocked_reason=v.get('blocked_reason'),
-                            deferred_reason=v.get('deferred_reason')) for k, v in specs.items()}
+                            deferred_reason=v.get('deferred_reason'), rounds=int(v.get('rounds') or 0))
+                    for k, v in specs.items()}
     out['lanes'] = lanes
     guard = {}
     if lead['on']:
@@ -1149,8 +1154,289 @@ def elsewhere(root, out, item_abs=None):
     return None
 
 
+# ----------------------------------------------------------------------------- timeline (plan Decision 2)
+# Data only: no glyphs, no wording (item_status.py renders it). Times are git author times (%at) read from
+# `ref`. Nothing here is ever used to derive state: `Started:` trailers are timing metadata (ADR-0003).
+STARTED = re.compile(r'^\d{9,11}$')
+
+
+def _tl_git(root, *a):
+    """git for the timeline: the output, or Error on a non-zero exit (timeline() turns it into {"error": …})."""
+    code, out = git(root, *a)
+    if code:
+        raise Error(f'git {a[0]} failed (exit {code})')
+    return out
+
+
+def _commits(text):
+    """`%h %at` lines (optionally followed by a tab and more) -> [(short sha, author time, rest)]."""
+    res = []
+    for line in text.splitlines():
+        head, _, rest = line.partition('\t')
+        parts = head.split()
+        if len(parts) == 2 and parts[1].isdigit():
+            res.append((parts[0], int(parts[1]), rest))
+    return res
+
+
+def _spec_history(root, ref, item_rel):
+    """Oldest first: [(sha, time, {spec file: [statuses its status: line was set to]}, [spec files added])]."""
+    out = _tl_git(root, 'log', ref, '--reverse', '--no-renames', '-p', '--format=%x00%h %at',
+                  '--', f'{item_rel}/specs/')
+    res = []
+    for chunk in out.split('\0')[1:]:
+        head, _, body = chunk.partition('\n')
+        c = _commits(head)
+        if not c:
+            continue
+        sets, added, cur = {}, [], None
+        for line in body.splitlines():
+            m = re.match(r'^diff --git a/\S+ b/(\S+)', line)
+            if m:
+                cur = m.group(1)
+            elif line.startswith('new file mode') and cur:
+                added.append(cur)
+            elif cur and re.match(r'^\+status:', line):
+                sets.setdefault(cur, []).append(_value(line[len('+status:'):]))
+        res.append((c[0][0], c[0][1], sets, added))
+    return res
+
+
+def _ref_specs(root, ref, item_rel):
+    """{spec id: status} for the spec files as they stand at `ref` (a dropped item's reconcile has no specs)."""
+    names = _tl_git(root, 'ls-tree', '--name-only', ref, f'{item_rel}/specs/').split()
+    res = {}
+    for n in names:
+        m = re.match(r'^(SPEC-\d+)-.*\.md$', os.path.basename(n))
+        if m:
+            fm = parse_fm(_tl_git(root, 'show', f'{ref}:{n}'))
+            res[fm.get('id') or m.group(1)] = fm.get('status')
+    return res
+
+
+def timeline(root, ref, item_rel, row, now):
+    """The item's phases with times, runs and the wait split, read from `ref` (plan Decision 2).
+
+    row = a reconcile() result for the copy at `ref`; item_rel = the item folder relative to root.
+    Never raises: any exception returns {"error": "<one line>"}."""
+    try:
+        return _timeline(root, ref, item_rel.replace(os.sep, '/').rstrip('/'), row, now)
+    except Exception as e:                      # never breaks the caller (plan Decision 2)
+        return {'error': (str(e) or type(e).__name__).splitlines()[0][:300]}
+
+
+def _timeline(root, ref, item_rel, row, now):
+    _tl_git(root, 'rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}')
+    typ = row.get('type') or INTERNAL
+    flow = FLOWS[typ]
+    waived = row.get('waived') or {}
+    slug = os.path.basename(item_rel)
+    work_dir = os.path.dirname(os.path.dirname(item_rel))
+    at_ref = set(_tl_git(root, 'ls-tree', '-r', '--name-only', ref, '--', item_rel).split('\n'))
+    specs = row.get('specs') or {}
+    lead = row.get('lead') or {}
+
+    def first(path):
+        c = _commits(_tl_git(root, 'log', ref, '--reverse', '--format=%h %at', '--', path))
+        return c[0] if c else None
+
+    def latest_added(path):
+        c = _commits(_tl_git(root, 'log', ref, '-1', '--diff-filter=A', '--format=%h %at', '--', path))
+        return c[0] if c else None
+
+    # Runs: every `Started: <epoch>` trailer on a commit touching the item, from Started to that commit's time.
+    runs = []
+    for sha, t, rest in _commits(_tl_git(root, 'log', ref, '--format=%h %at%x09%(trailers:key=Started,valueonly,separator=%x2C)',
+                                          '--', item_rel)):
+        for v in rest.split(','):
+            v = v.strip()
+            if STARTED.match(v):
+                runs.append((int(v), t, sha))
+    runs.sort(key=lambda r: r[1])
+    # The item's Spec: trailer commits (any path), oldest first.
+    spec_commits = []
+    for sha, t, rest in _commits(_tl_git(root, 'log', ref, '-F', f'--grep=Spec: {slug}/',
+                                         '--format=%h %at%x09%(trailers:key=Spec,valueonly,separator=%x2C)')):
+        if any(v.strip().startswith(f'{slug}/') for v in rest.split(',')):
+            spec_commits.append((sha, t))
+    spec_commits.sort(key=lambda c: c[1])
+    hist = _spec_history(root, ref, item_rel)
+
+    # ---- phase ends: phase -> (time, short sha, estimate) or None
+    def end_spec():
+        for sha, t, _, added in hist:
+            if any(re.match(r'^SPEC-\d+-.*\.md$', os.path.basename(a)) for a in added):
+                return t, sha, False
+        return None
+
+    def end_approve():
+        # The commit at which each spec last moved past approval (from draft, or from no file, to approved or a
+        # later status: approvals often land only with execute's bookkeeping, as `committed`). Latest one wins.
+        past, cur, appr = LATER + ('deferred',), {}, None
+        for sha, t, sets, _ in hist:
+            for f, vals in sets.items():
+                for v in vals:
+                    if v in past and cur.get(f) not in past:
+                        appr = (t, sha)
+                    cur[f] = v
+        if not appr:
+            return None
+        t, sha = appr
+        first_spec = spec_commits[0] if spec_commits else None
+        start = None
+        if first_spec:          # execute's first run: the recorded run that contains its first Spec: commit
+            start = next(((s, c) for s, e, c in runs if s <= first_spec[1] <= e), None)
+        if start and t > start[0]:
+            return start[0], start[1], False
+        if not start and first_spec and t > first_spec[1]:
+            return first_spec[1], first_spec[0], True
+        return t, sha, False
+
+    def end_execute():
+        last = {}               # spec file -> (time, sha) of the last commit setting its current status
+        for sha, t, sets, _ in hist:
+            for f, vals in sets.items():
+                if vals and vals[-1] in ('done', 'deferred'):
+                    last[f] = (t, sha)
+                elif vals:
+                    last.pop(f, None)
+        files = [f for f in at_ref if re.match(r'^SPEC-\d+-.*\.md$', os.path.basename(f)) and '/specs/' in f]
+        if not files or any(f not in last for f in files):
+            return None
+        t, sha = max(last[f] for f in files)
+        return t, sha, False
+
+    def end_record(ph):
+        path = f'{item_rel}/phases/{ph}.md'
+        if path in at_ref:
+            c = latest_added(path)
+            if c:
+                return c[1], c[0], False
+        if ph == 'finalize' and 'legacy-finalize-report' in TYPES[typ].get('rules', []):
+            out = _tl_git(root, 'log', ref, '--diff-filter=A', '--name-only', '--format=%x00%h %at', '--', f'{item_rel}/reports/')
+            for chunk in out.split('\0')[1:]:       # newest first
+                head, _, names = chunk.partition('\n')
+                c = _commits(head)
+                if c and any(re.match(r'^validation-.*\.md$', os.path.basename(n)) for n in names.split()):
+                    return c[0][1], c[0][0], False
+        return None
+
+    def end_of(ph):
+        if ph == 'spec':
+            return end_spec()
+        if ph == 'approve':
+            return end_approve()
+        if ph == 'execute':
+            return end_execute()
+        return end_record(ph)
+
+    # ---- which phases are done, current, pending, waived or dropped
+    names = ([] if 'review' in flow else ['plan']) + list(flow)
+    state_of = {}
+    if row.get('state') == 'done':
+        state_of = {ph: 'done' for ph in flow}
+    elif row.get('phase') in flow:
+        i = flow.index(row['phase'])
+        state_of = {ph: 'done' if j < i else 'current' if j == i else 'pending' for j, ph in enumerate(flow)}
+    else:                   # dropped, or no phase worked out: done while each phase's exit holds at `ref`
+        st = _ref_specs(root, ref, item_rel)
+        ok = {'spec': bool(st), 'approve': bool(st) and all(v in LATER + ('deferred',) for v in st.values()),
+              'execute': bool(st) and all(v in ('done', 'deferred') for v in st.values()) and 'done' in st.values()}
+        dropped, stopped = row.get('state') == 'dropped', False
+        for ph in flow:
+            if ph in waived:
+                continue
+            if not stopped and (ok[ph] if PHASES[ph]['kind'] == 'derived' else end_record(ph) is not None):
+                state_of[ph] = 'done'
+            else:
+                state_of[ph] = 'dropped' if dropped else 'pending' if stopped else 'current'
+                stopped = True
+    # A record phase that was redone (its record committed once, then deleted at `ref`) is pending again:
+    # no times, until work on it is recorded anew.
+    for ph, st in list(state_of.items()):
+        if st == 'current' and PHASES[ph]['kind'] != 'derived':
+            path = f'{item_rel}/phases/{ph}.md'
+            if path not in at_ref and latest_added(path):
+                state_of[ph] = 'pending'
+    for ph in waived:
+        if ph in flow:
+            state_of[ph] = 'waived'
+
+    plan_path = None
+    for p in (f'{work_dir}/plans/{slug}.md', f'{item_rel}/context/PLAN.md'):
+        if first(p):
+            plan_path = p
+            break
+    if 'plan' in names and not plan_path:
+        names.remove('plan')
+    readme = first(f'{item_rel}/README.md')
+
+    actors = TYPES[typ].get('actors') or {}
+    phases, prev_end = [], None
+    for ph in names:
+        if ph == 'plan':
+            c = first(plan_path)
+            p = dict(phase='plan', actor='agent', state='done', start=c[1], end=None, commit=None, estimate=False)
+            # The plan ends where the item starts (its README's first commit): the flow's first phase begins there.
+            e = readme or c
+            p.update(end=e[1], commit=e[0])
+        else:
+            actor = actors.get(ph, PHASES[ph]['actor'])
+            if lead.get('on') and ph in (lead.get('leadable') or []) and actor == 'human':
+                actor = 'lead'
+            state = state_of.get(ph, 'pending')
+            p = dict(phase=ph, actor=actor, state=state, start=None, end=None, commit=None, estimate=False)
+            if state == 'done':
+                p['start'] = prev_end if prev_end is not None else (readme[1] if readme else None)
+                e = end_of(ph)
+                if e:
+                    p.update(end=e[0], commit=e[1], estimate=e[2])
+                if p['start'] is None or p['end'] is None:
+                    p['estimate'] = True
+            elif state == 'current':
+                p.update(start=prev_end if prev_end is not None else (readme[1] if readme else None), end=now, estimate=True)
+        if p['start'] is not None and p['end'] is not None and p['end'] < p['start']:
+            p.update(end=p['start'], estimate=True)
+        p['duration'] = p['end'] - p['start'] if p['start'] is not None and p['end'] is not None else None
+        p['runs'], p['agent'], p['wait'] = 0, None, None
+        if p['state'] in ('done', 'current') and p['start'] is not None:
+            lo = (lambda t: t >= p['start']) if ph == names[0] else (lambda t: t > p['start'])   # (start, end]
+            mine = [r for r in runs if lo(r[1]) and (p['end'] is None or r[1] <= p['end'])]
+            p['runs'] = len(mine)
+            if p['duration'] is not None:
+                if p['actor'] == 'human':
+                    p['agent'], p['wait'] = 0, p['duration']
+                elif mine:
+                    agent = sum(max(0, min(e, p['end']) - max(s, p['start'])) for s, e, _ in mine)
+                    p['agent'] = min(agent, p['duration'])
+                    p['wait'] = p['duration'] - p['agent']
+        if ph == 'execute':
+            lanes = {}
+            for name, l in (row.get('lanes') or {}).items():
+                ids = l.get('specs') or []
+                lanes[name] = dict(done=sum(1 for k in ids if (specs.get(k) or {}).get('status') == 'done'), total=len(ids))
+            p['execute'] = dict(lanes=lanes,
+                                specs=dict(done=sum(1 for s in specs.values() if s.get('status') == 'done'), total=len(specs)),
+                                converge_rounds_min=sum(int(s.get('rounds') or 0) for s in specs.values()))
+        if p['end'] is not None:
+            prev_end = p['end']
+        elif p['start'] is not None and p['state'] == 'done':
+            prev_end = p['start']
+        phases.append({k: p[k] for k in ('phase', 'actor', 'state', 'start', 'end', 'duration', 'agent', 'wait',
+                                         'commit', 'runs', 'estimate') + (('execute',) if 'execute' in p else ())})
+    res = {'phases': phases, 'now': now}
+    if now is not None:
+        known = lambda k: [p[k] for p in phases if p[k] is not None]
+        res['total'] = dict(duration=sum(known('duration')),
+                            agent=sum(known('agent')) if known('agent') else None,
+                            wait=sum(known('wait')) if known('wait') else None)
+    return res
+
+
 # ----------------------------------------------------------------------------- CLI
 def main(argv):
+    flag = '--timeline' in argv
+    argv = [a for a in argv if a != '--timeline']
     if len(argv) != 1 or argv[0] in ('-h', '--help'):
         print(__doc__.strip(), file=sys.stderr)
         return 1
@@ -1176,6 +1462,8 @@ def main(argv):
         item = os.path.normpath(item)
         out = reconcile(root, item, cfg)
         out['elsewhere'] = elsewhere(root, out, item)
+        if flag:                                # only on request: next and pre-flight never pay for it
+            out['timeline'] = timeline(root, 'HEAD', _rel(root, item), out, int(time.time()))
         print(json.dumps(out, indent=1))
         return 0
     except Error as e:

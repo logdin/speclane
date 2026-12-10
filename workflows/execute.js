@@ -35,6 +35,8 @@
 // args: {
 //   workItem: string,                          // e.g. 'search-filters' (the work-item folder name)
 //   mode?: 'wave',                             // unset = serial (default)
+//   pipelineHeader?: string,                   // non-empty: the first /workflows section (the item's pipeline,
+//                                              // e.g. '✓ spec 25m · ▶ execute · · finalize'), cut at 80 code points
 //   settings?: {                               // from .claude/speclane.json, embedded by the skill's state script
 //     workDir: string,                         // default '.claude/work'
 //     contractFile: string,                    // absolute path of the execute SKILL.md (its "Worker contract" section)
@@ -54,7 +56,7 @@
 //                                              // `cd <workspace> &&` and absolute paths. Unset: prompts as before.
 //     specs: Array<{                           // in lane order
 //       specId: string, specPath: string,      // specPath is an absolute main-tree path when workspace is set
-//       title?: string,                        // frontmatter title; names the lane's progress group
+//       title?: string,                        // frontmatter title; names the lane's implement section
 //       files: string[],                       // the spec's `## Files` paths
 //       status: 'approved' | 'committed',      // from the skill's reconcile
 //       commits: string[],                     // shas with this spec's Spec: trailer
@@ -101,6 +103,11 @@
 // independent"). No merging here: merges, checks and state stay in the skill. Without `mode`, the
 // serial scheduler below runs exactly as before.
 //
+// Sections (both modes): before the first agent, phase() creates the optional pipeline header, then
+// `Lane X · implement · <titles>` and `Lane X · converge` for every lane in planned order (serial: the
+// order the scheduler picks lanes if every lane finishes; wave: the wave's runnable lanes, input order).
+// A lane that never runs (its dependency blocked) keeps its two empty sections.
+//
 // Identity checks (both modes): a WORKER result for another lane is treated like a dead worker; a
 // CONVERGE or FIX result for another spec is treated like a missing result for the dispatched spec.
 //
@@ -135,8 +142,9 @@ export const meta = {
   name: 'execute-lanes',
   description: "Implement and converge a work item's approved specs one lane at a time, in dependency order",
   whenToUse: 'Spec implementation — invoked by the /speclane:execute skill after pre-flight and reconcile',
-  // No `phases`: agents are grouped per lane (`Lane A · <spec titles>`, ...) via opts.phase, and a
-  // meta literal can't list lane names that only arrive in args. Unlisted groups get their own box.
+  // No `phases`: agents are grouped per lane (`Lane A · implement · <spec titles>`, `Lane A · converge`)
+  // via opts.phase, and a meta literal can't list lane names that only arrive in args. The sections are
+  // created with phase() in planned order before any agent runs, so the panel lists every lane up front.
 }
 
 const DEVIATIONS = {
@@ -304,23 +312,40 @@ if (cycle) {
 }
 
 const sonnetOpt = (l) => (l.worker === 'sonnet' ? { model: 'sonnet' } : {})
-// Progress group in /workflows: one box per lane, so a run reads as lanes and specs, not agent kinds.
-// The spec titles say what the lane is for ("Lane A · Config keys → Lane helper"); the letter stays first
-// because it is the lane's id everywhere else (branches, logs, worker results). Long names are cut at
-// LANE_LABEL_MAX characters (code points, so an emoji is never split). No titles (older input): plain
-// "Lane A". The titles are the specs this run sends, so a resumed lane lists only what is left.
+// Progress sections in /workflows: two per lane, so a run reads as lanes and specs, not agent kinds.
+// The panel draws sections in creation order and never retitles one, so every lane's sections are
+// created up front (openSections below), before any agent runs:
+//   implement  the lane's worker. The spec titles say what the lane is for
+//              ("Lane A · implement · Config keys → Lane helper"); the letter stays first because it is the
+//              lane's id everywhere else (branches, logs, worker results). Long names are cut at
+//              LANE_LABEL_MAX characters (code points, so an emoji is never split). No titles (older
+//              input): plain "Lane A · implement". The titles are the specs this run sends, so a resumed
+//              lane lists only what is left.
+//   converge   every converge-side agent: the shared suite, graders and fix workers.
 const LANE_LABEL_MAX = 60
-const lanePhase = (l) => {
-  const head = `Lane ${l.lane}`
-  const focus = l.specs.map((s) => (typeof s.title === 'string' ? s.title.trim() : '')).filter(Boolean).join(' → ')
-  if (!focus) return head
-  const full = `${head} · ${focus}`
-  const chars = Array.from(full)
-  return chars.length <= LANE_LABEL_MAX ? full : `${chars.slice(0, LANE_LABEL_MAX - 1).join('').trimEnd()}…`
+const HEADER_MAX = 80
+const cut = (text, max) => {
+  const chars = Array.from(text)
+  return chars.length <= max ? text : `${chars.slice(0, max - 1).join('').trimEnd()}…`
 }
-// Progress group of every converge-side agent (suite, graders, fix workers). One helper on purpose:
-// item-pipeline-view swaps it for a separate converge section without touching the call sites.
-const convergePhase = (l) => lanePhase(l)
+const implementPhase = (l) => {
+  const head = `Lane ${l.lane} · implement`
+  const focus = l.specs.map((s) => (typeof s.title === 'string' ? s.title.trim() : '')).filter(Boolean).join(' → ')
+  return focus ? cut(`${head} · ${focus}`, LANE_LABEL_MAX) : head
+}
+const convergePhase = (l) => `Lane ${l.lane} · converge`
+// Creates the sections, in this order: the optional pipeline header (args.pipelineHeader, a non-empty
+// string, cut to HEADER_MAX code points), then implement + converge for each lane in planned order.
+// Called once per run, before the first agent. A runtime without phase() just shows no sections.
+const openSections = (planned) => {
+  if (typeof phase !== 'function') return
+  const header = args?.pipelineHeader
+  if (typeof header === 'string' && header) phase(Array.from(header).slice(0, HEADER_MAX).join(''))
+  for (const l of planned) {
+    phase(implementPhase(l))
+    phase(convergePhase(l))
+  }
+}
 // A spec stops the lane: record it and say so in the run log.
 const block = (r, specId, reason) => {
   r.blocked.push({ specId, reason })
@@ -669,7 +694,7 @@ async function runLane(l) {
     log(`Lane ${l.lane}: ${todo.map((s) => s.specId).join(' -> ')} (worker: ${l.worker})`)
     const w = await agent(workerPrompt(l, todo), {
       label: `lane:${l.lane}`,
-      phase: lanePhase(l),
+      phase: implementPhase(l),
       agentType: 'general-purpose',
       effort: 'medium',
       ...sonnetOpt(l),
@@ -718,6 +743,7 @@ if (args?.mode === 'wave') {
   }
   const cap = Number.isInteger(S.maxParallelLanes) && S.maxParallelLanes >= 1 ? S.maxParallelLanes : Math.max(runnable.length, 1)
   log(`Lanes for ${workItem}: ${runnable.map((l) => l.lane).join(', ') || '(none)'} (wave, at most ${cap} at a time)`)
+  openSections(runnable)
   const results = []
   for (let i = 0; i < runnable.length; i += cap) {
     const chunk = runnable.slice(i, i + cap)
@@ -761,6 +787,20 @@ for (const l of lanes) {
 }
 
 log(`Lanes for ${workItem}: ${lanes.map((l) => l.lane).join(', ')} (serial)`)
+
+// Planned order: the order the loop below picks lanes if every lane finishes (first ready lane in
+// input order). Lanes skipped up front, and lanes that could only run after one of them, are left out.
+{
+  const planned = []
+  const done = new Set()
+  for (;;) {
+    const next = lanes.find((l) => remaining.has(l.lane) && !done.has(l.lane) && l.dependsOn.every((d) => done.has(d)))
+    if (!next) break
+    done.add(next.lane)
+    planned.push(next)
+  }
+  openSections(planned)
+}
 
 while (remaining.size) {
   // Propagate: a lane whose dependency failed or was skipped can't run.

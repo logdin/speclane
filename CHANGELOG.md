@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+Pipeline view: what is running, how long each phase took, what is left (item item-pipeline-view).
+
+- **`item_state.py --timeline`** returns each phase's start, end, duration and actor. Agent phases also get their agent time and wait time, plus execute's per-lane counts. It is computed from git author times and a new `Started: <epoch>` trailer. It is read-only and costs nothing without the flag.
+- **`item_records.py --started N`** on `write`, `finalize` and `handoff-record` adds that trailer. Execute's bookkeeping commit, finalize and init's lead mode pass it.
+- **`/speclane:status` with an item** shows a `### Timeline` block, an HTML pipeline strip and a live Progress column per lane (committed / in progress / left). It also shows a run line from the run marker `${TMPDIR}/speclane-run/<item>.json`, which execute writes at the start of a run and removes after bookkeeping.
+- **`/workflows` panel:** execute creates every lane's sections up front, before any agent runs, as `Lane X · implement · <titles>` and `Lane X · converge`, with an optional `pipelineHeader` section first. The panel shows the whole plan from the start, not only the agents that have begun.
+- **`item.state` snapshots** carry a compact, time-independent timeline. It is dropped when the rendered body would exceed 8,000 characters.
+
 - **Execute's pre-flight asks git once for its in-progress checks.** The state script resolved `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge` and `rebase-apply` with five `git rev-parse --git-path` calls. It now makes one call with five `--git-path` arguments. Errors are unchanged, and a test now covers each operation.
 
 Faster converge for long lanes (plan converge-parallel).

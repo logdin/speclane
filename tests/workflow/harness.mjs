@@ -1,5 +1,5 @@
 // Stub harness: runs a speclane workflow script with scripted agent() replies.
-// The script body is evaluated as an async function of (args, agent, log, parallel),
+// The script body is evaluated as an async function of (args, agent, log, parallel, phase),
 // the same globals the Workflow runtime provides.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,18 +8,21 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const AsyncFn = Object.getPrototypeOf(async () => {}).constructor
 
-export function load(name) {
-  const src = fs.readFileSync(path.join(ROOT, 'workflows', name), 'utf8')
+// src: the script text to use instead of workflows/<name> (e.g. an older version from git).
+export function load(name, src = fs.readFileSync(path.join(ROOT, 'workflows', name), 'utf8')) {
   const meta = src.match(/export const meta = (\{[\s\S]*?\n\})/)
-  const body = new AsyncFn('args', 'agent', 'log', 'parallel', src.replace('export const meta', 'const meta'))
+  const body = new AsyncFn('args', 'agent', 'log', 'parallel', 'phase', src.replace('export const meta', 'const meta'))
   return { src, body, metaSrc: meta && meta[1] }
 }
 
 // replies: { [label]: value | (count, prompt, opts) => value }
 // delays:  { [label]: ms } — how long that label's agent call takes (default 1 ms)
 // Each call records start/end as monotonic counters (one shared clock), so tests can check overlap and order.
+// phase(title) calls are recorded too: `phases` lists their titles in call order, and `order` interleaves
+// them with agent calls ({ kind: 'phase', title } | { kind: 'agent', label }) in the order they were made.
 export async function run(body, args, replies = {}, { delays = {} } = {}) {
   const calls = [] // { label, prompt, opts, start, end }
+  const order = []
   const counts = {}
   const logs = []
   let active = 0
@@ -30,6 +33,7 @@ export async function run(body, args, replies = {}, { delays = {} } = {}) {
     counts[k] = (counts[k] || 0) + 1
     const call = { label: k, prompt, opts, start: ++tick, end: null }
     calls.push(call)
+    order.push({ kind: 'agent', label: k })
     active++
     maxActive = Math.max(maxActive, active)
     await new Promise((r) => setTimeout(r, delays[k] ?? 1))
@@ -39,8 +43,12 @@ export async function run(body, args, replies = {}, { delays = {} } = {}) {
     return typeof r === 'function' ? r(counts[k], prompt, opts) : r
   }
   const parallel = async (thunks) => Promise.all(thunks.map((t) => Promise.resolve().then(t).catch(() => null)))
-  const out = await body(args, agent, (m) => logs.push(m), parallel)
-  return { out, calls, labels: calls.map((c) => c.label), logs, maxActive }
+  const phase = (title) => {
+    order.push({ kind: 'phase', title })
+  }
+  const out = await body(args, agent, (m) => logs.push(m), parallel, phase)
+  const phases = order.filter((o) => o.kind === 'phase').map((o) => o.title)
+  return { out, calls, labels: calls.map((c) => c.label), logs, maxActive, phases, order }
 }
 
 let failed = 0

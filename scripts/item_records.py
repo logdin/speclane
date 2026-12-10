@@ -7,14 +7,14 @@ never re-checked by item_state.py. Writes go through this script (not the Write/
 workDir under .claude/ asks for no approval (design N6).
 
 Usage (from the repo root, or any directory inside it):
-  python3 -I scripts/item_records.py write <item-dir> <phase> [--fail] [--by WHO] [--why TEXT] [key=value ...]
+  python3 -I scripts/item_records.py write <item-dir> <phase> [--fail] [--by WHO] [--why TEXT] [--started N] [key=value ...]
       record a recorded phase's result. `attempt` counts up after a `fail` record.
   python3 -I scripts/item_records.py human <item-dir>
       if the item's current phase is a recorded human phase you have already done, record it.
       Today that is `intake` (done when the README sets `type`) and an `unverified` finalize whose
       question you answered `→ accept` (recorded as exit: pass, manual: "true").
   python3 -I scripts/item_records.py finalize <item-dir> --check
-  python3 -I scripts/item_records.py finalize <item-dir> --verdict pass|fail|unverified --report PATH [--with PATH ...] [--why TEXT] [--advisory TEXT]
+  python3 -I scripts/item_records.py finalize <item-dir> --verdict pass|fail|unverified --report PATH [--with PATH ...] [--why TEXT] [--advisory TEXT] [--started N]
       /speclane:finalize's record, committed together with its reports (PATHs relative to the item folder).
       --check only says whether a record can be written. Legacy items, and types whose flow has no finalize,
       get no record (`recorded: null`). `unverified` (no gate commands ran) burns no attempt and asks a
@@ -28,7 +28,7 @@ Usage (from the repo root, or any directory inside it):
       the lead's approval: each named draft becomes `status: approved` plus an approved_by line naming the
       lead, all or nothing, in one commit. Refused unless lead mode is on, approve is leadable for the type,
       the item is at approve (active), and every named spec is an approvable draft. You approve by hand.
-  python3 -I scripts/item_records.py handoff-record <item-dir> --json FILE
+  python3 -I scripts/item_records.py handoff-record <item-dir> --json FILE [--started N]
       lead mode's writer of reports/handoff-check.md: init's step 5 report from the handoff-check agent's
       JSON in FILE, plus `**Round**` and a `**Checked**` hash (git hash-object --no-filters) of every
       draft, committed with the drafts. Unparsable JSON goes under `## Unparsed output`.
@@ -47,6 +47,9 @@ Usage (from the repo root, or any directory inside it):
   python3 -I scripts/item_records.py undefer <item-dir> <SPEC-NNN> --by human
       back to status: draft (approve it again), deferred_reason removed, README row updated, committed as
       `chore(items): <slug> undefer SPEC-NNN`. Refused once finalize passed.
+--started N (write, finalize, handoff-record): the epoch second the agent run this commit closes began. It adds a
+`Started: N` trailer to the commit message, for the timeline's agent/waiting split; nothing derives state from it.
+N must be a positive integer, at most 300 seconds after now.
 Flags may come before or after the item. Prints JSON. Exit 0 on success (including "nothing to do"), 1 on an error.
 """
 import datetime
@@ -55,6 +58,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import item_state as st  # noqa: E402
@@ -122,6 +126,23 @@ def commit_writes(root, writes, extra, msg):
 
 
 EXITS = ('pass', 'fail', 'unverified')
+STARTED_SKEW = 300          # seconds a --started value may lie after now (clock skew between machines)
+
+
+def check_started(v):
+    """--started's value -> int, or an error naming the flag. None stays None (no flag given)."""
+    if v is None:
+        return None
+    if not re.fullmatch(r'[0-9]+', str(v)) or int(v) <= 0:
+        raise st.Error(f'--started must be a positive integer (epoch seconds), got {v!r}')
+    if int(v) > time.time() + STARTED_SKEW:
+        raise st.Error(f'--started {v} is more than {STARTED_SKEW} seconds after the current time')
+    return int(v)
+
+
+def with_started(msg, started):
+    """The commit message, plus a `Started: N` trailer paragraph when a run start was given."""
+    return msg if started is None else f'{msg}\n\nStarted: {started}'
 
 
 def fails_so_far(prev):
@@ -170,9 +191,9 @@ def check_acceptance(root, item_abs, phase, exit_, by, outputs):
                                    'accept the ADR before accepting it here')
 
 
-def write(root, item_abs, phase, exit_='pass', by='agent', why=None, outputs=None, extra=(), also=None):
+def write(root, item_abs, phase, exit_='pass', by='agent', why=None, outputs=None, extra=(), also=None, started=None):
     """Write and commit one record. `extra`: files (on disk) committed with it. `also`: {path: text}
-    written and committed with it, e.g. questions.md."""
+    written and committed with it, e.g. questions.md. `started`: the run's start (a Started: trailer)."""
     outputs = outputs or {}
     if exit_ not in EXITS:
         raise st.Error(f'exit must be one of {", ".join(EXITS)}')
@@ -202,7 +223,7 @@ def write(root, item_abs, phase, exit_='pass', by='agent', why=None, outputs=Non
     for k in (k for k in outputs if not re.match(r'^[a-z_]+$', k)):
         print(f'warning: output key {k!r} dropped: keys are lower_snake_case', file=sys.stderr)
     sha = commit_writes(root, {path: '\n'.join(lines + ['---', '']), **(also or {})}, extra,
-                        f'chore(items): {os.path.basename(item_abs)} {phase} {exit_}')
+                        with_started(f'chore(items): {os.path.basename(item_abs)} {phase} {exit_}', started))
     phase_event(root, item_abs, phase, exit_, attempt, by)
     return dict(recorded=phase, exit=exit_, attempt=attempt, commit=sha)
 
@@ -286,7 +307,7 @@ def gate_commands(root):
     return [c for c in listed if c not in (None, '', {})]
 
 
-def finalize(root, item_abs, verdict=None, report=None, with_=(), why=None, advisory=None, check=False):
+def finalize(root, item_abs, verdict=None, report=None, with_=(), why=None, advisory=None, check=False, started=None):
     typ = item_type(item_abs)
     if not check:
         if verdict not in EXITS:
@@ -323,7 +344,8 @@ def finalize(root, item_abs, verdict=None, report=None, with_=(), why=None, advi
             n = max([int(x) for x in re.findall(r'^\s*- \[[ xX]\] Q(\d+):', text, re.M)] or [0]) + 1
             today = datetime.date.today().isoformat()
             also[qp] = (text if not text or text.endswith('\n') else text + '\n') + f'- [ ] Q{n}: {UNVERIFIED_Q} (finalize, {today})\n'
-    return write(root, item_abs, 'finalize', verdict, by='agent:finalize', why=why, outputs=outputs, extra=files, also=also)
+    return write(root, item_abs, 'finalize', verdict, by='agent:finalize', why=why, outputs=outputs, extra=files, also=also,
+                 started=started)
 
 
 def accept_unverified(root, item_abs, s):
@@ -471,8 +493,9 @@ def approve_lead(root, item_abs, ids):
 
 COMMANDS = ('write', 'human', 'redo', 'finalize', 'lead-check', 'approve', 'handoff-record', 'decision', 'decisions',
             'defer', 'undefer')
-VALUE_FLAGS = {'write': ('--by', '--why'), 'finalize': ('--verdict', '--report', '--with', '--why', '--advisory'),
-               'handoff-record': ('--json',), 'decision': ('--tier', '--adr', '--text'),
+VALUE_FLAGS = {'write': ('--by', '--why', '--started'),
+               'finalize': ('--verdict', '--report', '--with', '--why', '--advisory', '--started'),
+               'handoff-record': ('--json', '--started'), 'decision': ('--tier', '--adr', '--text'),
                'defer': ('--by', '--reason'), 'undefer': ('--by',)}
 BOOL_FLAGS = {'write': ('--fail',), 'finalize': ('--check',), 'approve': ('--lead',)}
 
@@ -531,7 +554,7 @@ def handoff_round(root, item_abs):
     return n + 1
 
 
-def handoff_record(root, item_abs, json_file):
+def handoff_record(root, item_abs, json_file, started=None):
     """Write and commit reports/handoff-check.md with every draft (plan Decision 9)."""
     slug = os.path.basename(item_abs)
     cfg = st.load_config(root)
@@ -569,7 +592,7 @@ def handoff_record(root, item_abs, json_file):
         lines += ['', f'**Clean**: {", ".join(clean)}']
     report = os.path.join(item_abs, st.HANDOFF)
     sha = commit_writes(root, {report: '\n'.join(lines) + '\n'}, list(drafts.values()),
-                        f'chore(items): {slug} handoff-check round {n}')
+                        with_started(f'chore(items): {slug} handoff-check round {n}', started))
     return dict(report=os.path.relpath(report, root), round=n, parsed=data is not None,
                 checked=sorted(drafts), commit=sha)
 
@@ -746,6 +769,8 @@ def main(argv):
     code = 0
     try:
         pos, flags, with_ = parse(cmd, argv[1:])
+        if '--started' in flags:                # checked before anything is read, written or committed
+            flags['--started'] = check_started(flags['--started'])
         if not pos:
             raise st.Error(f'usage: {cmd} <item-dir> ... (see --help)')
         root = st.repo_root()
@@ -776,8 +801,8 @@ def main(argv):
             return 0
         elif cmd == 'handoff-record':
             if len(pos) != 1 or '--json' not in flags:
-                raise st.Error('usage: handoff-record <item-dir> --json FILE')
-            res = handoff_record(root, item_abs, flags['--json'])
+                raise st.Error('usage: handoff-record <item-dir> --json FILE [--started N]')
+            res = handoff_record(root, item_abs, flags['--json'], flags.get('--started'))
         elif cmd in ('defer', 'undefer'):
             if len(pos) != 2:
                 raise st.Error(f'usage: {cmd} <item-dir> <SPEC-NNN> --by human' + (' --reason TEXT' if cmd == 'defer' else ''))
@@ -792,7 +817,7 @@ def main(argv):
             res = approve_lead(root, item_abs, pos[1:])
         else:
             if len(pos) < 2:
-                raise st.Error('usage: write <item-dir> <phase> [--fail] [--by WHO] [--why TEXT] [key=value ...]')
+                raise st.Error('usage: write <item-dir> <phase> [--fail] [--by WHO] [--why TEXT] [--started N] [key=value ...]')
             outputs = {}
             for a in pos[2:]:
                 if '=' not in a:
@@ -800,7 +825,7 @@ def main(argv):
                 k, v = a.split('=', 1)
                 outputs[k] = v
             res = write(root, item_abs, pos[1], 'fail' if flags.get('--fail') else 'pass',
-                        flags.get('--by', 'agent'), flags.get('--why'), outputs)
+                        flags.get('--by', 'agent'), flags.get('--why'), outputs, started=flags.get('--started'))
         print(json.dumps(res, indent=1))
         return code
     except Refused as e:
