@@ -4,9 +4,9 @@ title: "Skills: Started trailers, run marker, header; runbook"
 priority: P1
 lane: D
 depends_on: [SPEC-002, SPEC-004, SPEC-005]
-status: skipped
-commits: []
-converge: null
+status: done
+commits: [a29803e31ef78f748899936f651019861731cdb6]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -77,3 +77,12 @@ init lead:  … item_records.py handoff-record … --started <epoch taken just b
 - [ ] `claude plugin validate .`
 
 ### Converge Checklist
+<!-- converge 2026-12-10, round 0 -->
+- [x] PASS: Execute §4: records start time, writes run marker with started+lanes, passes pipelineHeader from --pipeline-header (left out when empty); git grep commands both match (skills/execute/SKILL.md:378-391; git grep -n 'speclane-run/' matches lines 381,390,556; git grep -n 'pipelineHeader' matches lines 376,391,404,407)
+- [x] PASS: Execute §7: bookkeeping commit carries -m "Started: …", marker removed after §7, text says what happens when no commit is made (skills/execute/SKILL.md:552 (commit -m "Started: {START}"), :556 (rm -f marker), :555 (keep marker when nothing staged); git grep -n 'Started:' matches at lines 552,555, both between §7 heading (546) and §8 heading (651))
+- [x] PASS: Finalize and init: finalize's item_records.py finalize call and init's lead-mode handoff-record call both pass --started (skills/finalize/SKILL.md:260 (--started {started}), :167 (date +%s before the call); skills/init/SKILL.md:61 (--started <epoch> on handoff-record command))
+- [x] PASS: Runbook describes timeline and live progress, what ≈ means, and the Started: trailer (docs/runbook.md:35 (**Timeline and live progress** paragraph with speclane-run/{item}.json, --pipeline-header), :36 (**≈** paragraph), :37 (**Started: <epoch>** paragraph))
+- [x] PASS: Static tests: test_pipeline_view_wiring asserts the four wiring points; test_dispatch_names, test_status_skill_is_read_only, test_v5_invariants_kept and execute wave-loop tests pass without being changed (tests/static_test.py diff adds only test_pipeline_view_wiring (lines 119-151), no existing lines changed; python3 -m unittest tests/static_test.py: 23 tests, all ok)
+- [x] PASS: python3 -m unittest tests/static_test.py passes (Ran 23 tests in 0.074s, OK (no failures or errors))
+- [x] PASS: tests/run.sh passes (static 23 OK, workflow harness 83 passed, embedded 379 OK, examples ALL PASS)
+- [x] PASS: claude plugin validate . passes (Validation passed with warnings (author and icon only, no errors))

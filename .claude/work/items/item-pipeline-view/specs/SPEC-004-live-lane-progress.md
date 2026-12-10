@@ -4,9 +4,9 @@ title: "Status view: live lane progress and run marker"
 priority: P0
 lane: A
 depends_on: [SPEC-003]
-status: committed
+status: done
 commits: [5cf278db1fd57d63f1107953c62c181138437883]
-converge: null
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -76,3 +76,13 @@ Run line, above the lanes table, only while a marker exists:
 - [ ] `claude plugin validate .`
 
 ### Converge Checklist
+<!-- converge 2026-12-10, round 0 -->
+- [x] PASS: SPEC-001 shows committed HH:MM (age ago), SPEC-002 shows in progress, SPEC-003 shows left, run line reads 'execute running 31m · lane A 1/3 · next SPEC-002' (test_committed_in_progress_left_and_run_line passes; lane_progress() at scripts/item_status.py:136-164 builds committed/in progress/left and the run line; test assertions at tests/scripts/test_item_status.py:430-439)
+- [x] PASS: SPEC-001 committed on speclane/<item>/A (wave mode) still shows committed (test_wave_mode_trailer_on_the_lane_branch passes; trailer_times() at scripts/item_status.py:123 uses --glob=refs/heads/speclane/{item}/* to search lane branches; test at tests/scripts/test_item_status.py:441-453)
+- [x] PASS: No marker file: no run line, no spec shows in progress (test_no_marker passes; lane_progress() returns None at scripts/item_status.py:150 when marker absent; main() skips run_line at line 515-516; test at tests/scripts/test_item_status.py:455-463)
+- [x] PASS: Marker 7 hours old: run line reads 'a run may still be active (marker 7h old)' (test_stale_marker passes; MARKER_STALE=6*3600 at scripts/item_status.py:45, stale path at line 162-163; test at tests/scripts/test_item_status.py:465-472)
+- [x] PASS: Invalid JSON marker is ignored: no run line, no error (test_invalid_marker_is_ignored passes; run_marker() catches ValueError/OSError at scripts/item_status.py:115 and validates shape at lines 111-113; test at tests/scripts/test_item_status.py:474-481)
+- [x] PASS: No file in the repo or git state changes: test compares git status --porcelain and every refs/ before and after (state() helper at tests/scripts/test_item_status.py:419-421 captures status --porcelain, for-each-ref, rev-parse HEAD; assertEqual(self.state(r), before) asserted in tests at lines 439, 453, 462, 472; all pass)
+- [x] PASS: python3 -m unittest tests/scripts/test_item_status.py passes (Ran all tests including 6 LiveProgress tests: 'Ran 6 tests in 4.440s OK' (verbose run); full suite also OK)
+- [x] PASS: tests/run.sh passes (tests/run.sh output: 'Ran 379 tests in 72.054s (discovered 379) OK' and 'ALL PASS')
+- [x] PASS: claude plugin validate . passes (claude plugin validate . output: 'Validation passed with warnings' (only author and icon warnings, no errors))
