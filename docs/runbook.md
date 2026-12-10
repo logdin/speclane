@@ -135,6 +135,8 @@ Off by default. Set `maxParallelLanes` in `.claude/speclane.json` to 2 or more (
 
 **Don't edit the main tree during a parallel run.** The skill snapshots the main tree before each wave and compares after it; a change no single lane's `## Files` accounts for stops every lane of the wave (`ambiguous`) and nothing merges. The paths are printed, never discarded.
 
+**Don't commit on the main tree's branch during a wave either.** The snapshot also records the branch's HEAD. Before merging, the skill checks the commits made on that branch since then (leaving out its own merges): one that touches a path a lane of the wave owns (its specs' `## Files`, or a path its branch changed) stops every lane of the wave with `main-moved`, and nothing merges. A commit that lands between two merges stops the later lane. A rewound or rewritten branch (a reset, amend or rebase of the target) counts too. The message names each path, its lane and the commit. Commits made between runs, before the next run's snapshot, aren't checked.
+
 ### Stops
 
 A stop ends the run after the current wave: no later wave starts. The stopped lane keeps its worktree and branch (except after a failed check, whose merge is already in HEAD), and its specs stay `committed` with `blocked_reason` set to the result. Each stop adds one open entry to the item's `questions.md`, `- [ ] Q<n>: Lane X stopped: <result>. Resolve it (see the run summary), tick this entry, then run /speclane:next <item>.`, so `/speclane:next` and the inbox show the item as waiting on you. The run summary prints the recovery for each:
@@ -146,6 +148,7 @@ A stop ends the run after the current wave: no later wave starts. The stopped la
 | `wrong-branch` | The main tree left the branch the run merges into | `git switch <target>` |
 | `check-failed` | The post-merge check failed; the merge is in HEAD | Fix forward, or undo with `git revert -m 1 <merge sha>`. The skill prints this command and never runs it |
 | `ambiguous` | The main tree changed outside every worktree | Sort out the printed paths |
+| `main-moved` | A commit on the main tree's branch during the wave touched a path the lane owns (nothing merged) | Look at the printed commit. If the lane's work still holds, tick the question and re-run: that accepts the lane as graded (the next run merges it first as a real merge commit and runs the post-merge check, but converge doesn't grade it again). Otherwise revert the outside commit, or fix the lane in its worktree, first |
 | `setup-failed` | `commands.setup` failed in a new worktree | Fix the setup command or the checkout, then re-run |
 
 Then tick the `questions.md` entry and re-run (`/speclane:next <item>`). The next run merges any finished, unmerged lane before its first wave.
@@ -153,7 +156,8 @@ Then tick the `questions.md` entry and re-run (`/speclane:next <item>`). The nex
 ### Recovery and rollback
 
 - **Unmerged lane branches** are found from their `Spec:` trailers (`git log HEAD --branches='speclane/<item>/*'`). Merge one by hand with `git merge --no-ff speclane/<item>/<lane>`, or let the next run merge it.
-- **Throw lane work away** with the lane helper's `lane prune <item> --force` (§9 of the execute skill): it deletes the item's lane worktrees and branches. Without `--force` it refuses any branch holding commits not in HEAD. With it, it names the specs whose recorded commits are lost; the next reconcile clears those shas and moves the specs back to `approved`.
+- **Throw lane work away** with the lane helper's `lane prune <item> --force` (§9 of the execute skill): it deletes the item's lane worktrees and branches. Without `--force` it refuses any branch holding commits not in HEAD. With it, it names the specs whose recorded commits are lost; the next reconcile clears those shas and moves the specs back to `approved`, unless a rewritten copy of the commit (same patch-id or subject, same `Spec:` trailer) is still reachable.
+- **Rewritten spec commits** (a rebase of a lane branch or of the item branch, or an amend) keep their specs' status: reconcile replaces each recorded sha with the commit it became, matched by patch-id or else by subject, and lists the pair in `rewritten`. Only a sha with no match, or whose old object `git gc` already pruned, sends its spec back to `approved`.
 - **Undo a merged lane** with `git revert -m 1 <merge sha>` (it doesn't rewrite history), then re-run.
 - **Rollback (turn parallel runs off)**: set `maxParallelLanes` to 1 (or remove it) only once no lane branch holds unmerged work: merge them (re-run with parallel on) or prune them first. Otherwise pre-flight refuses with `maxParallelLanes` at 1 and names the merge-or-prune commands (re-run with parallel lanes on, or `lane prune <item> --force`). After that, runs are serial in the main tree exactly as before.
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Rewritten spec commits and main-tree commits during a wave (bug item lane-rewrite-reconcile).
+
+- **A rewritten spec commit no longer sends a `done` spec back to `approved`.** When a recorded sha left every ref (a rebase of a lane branch or of the item branch, or an amend) but its object still exists, execute's reconcile replaces it with the spec's reachable trailer commit it became: by `git patch-id --stable` first, then by subject against commits not recorded before, one to one. The status is kept, the state script's output gains `rewritten` (`{specId: {oldSha: newSha}}`, only when non-empty), and `changes` says so. Unmatched or pruned shas are cleared as before.
+- **A commit on the main tree's branch during a wave stops the wave.** The §9 lane helper's `baseline` also records `head`, `head_branch` and `own`; `compare A,B` reports `moved: [{commit, path, lane}]` and a `message` for commits since then (or a rewind) that touch a path one of those lanes owns, and `merge X` refuses with the new result `main-moved` before `dirty-overlap`. Execute's wave loop stops every lane of the wave with `main-moved` and merges nothing. The helper's state file is now written atomically.
+
 Board bridge (ADR-0005), opt-in with the new `board` config key.
 
 - **Outbox.** `scripts/outbox.py` owns a local event outbox under the git common dir (`speclane/outbox.jsonl`, locked by `speclane/outbox.lock`). With `board` set, `/speclane:next` and `/speclane:status` append `item.state` snapshots (`outbox.py snapshot`), `item_records.py` appends `item.phase.recorded` after each record commit, and `outbox.py lane` is ready for parallel-lanes SPEC-009. Appends are best effort: one warning, never a failed command. Without `board`, nothing is written.
