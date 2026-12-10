@@ -51,7 +51,7 @@ def run(name):
 def main():
     t0 = time.time()
     plan = shards()
-    jobs = int(os.environ.get('SPECLANE_TEST_JOBS') or os.cpu_count() or 4)
+    jobs = max(1, int(os.environ.get('SPECLANE_TEST_JOBS') or os.cpu_count() or 4))
     # Bigger classes first so the long ones don't start last; results are still printed in discovery order.
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         futs = {n: pool.submit(run, n) for n, _ in sorted(plan, key=lambda x: -x[1])}

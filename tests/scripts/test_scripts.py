@@ -34,14 +34,11 @@ EXEC_MD = open(os.path.join(ROOT, 'skills', 'execute', 'SKILL.md')).read()
 BOOKKEEPING = re.search(r'```bash\n(git add -- "\{workDir\}/items/\{item\}"\n.*?)\n```', EXEC_MD, re.S).group(1)
 
 
-GIT_ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM='1')
-
-
 def sh(cwd, *a, check=True):
     a = list(a)
     if a[:1] == ['git']:  # no system config, no auto gc or maintenance in scratch repos
         a[1:1] = ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false']
-    r = subprocess.run(a, cwd=cwd, capture_output=True, text=True, env=GIT_ENV)
+    r = subprocess.run(a, cwd=cwd, capture_output=True, text=True, env=dict(os.environ, GIT_CONFIG_NOSYSTEM='1'))
     if check and r.returncode:
         raise AssertionError(f'{a} failed: {r.stderr}')
     return r.stdout
@@ -163,10 +160,10 @@ class Repo:
 
 
 class _Template(unittest.TestCase):
-    """Stands in for the test case while a cached fixture is built: assertions work, cleanups run at exit."""
+    """Stands in for the test case while a cached fixture is built: assertions work, cleanups run at exit.
 
-    def runTest(self):
-        pass
+    No test methods (and no runTest), so discovery finds nothing here; TestCase() still constructs.
+    """
 
     def addCleanup(self, f, *a, **kw):
         atexit.register(f, *a, **kw)
