@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Faster converge for long lanes (plan converge-parallel).
+
+- **The project's suite runs once per converge round, not once per grader.** Before grading at a new HEAD (when converge starts and after each fix round), the new read-only `speclane:suite` agent runs `commands.test` and `commands.analyze` once. It skips commands with `{files}` and honours `when`. Each output goes to a log in the repository's git directory (untracked), and the shell appends `SPECLANE_EXIT=<n>`. Graders read those logs for criteria that run the same command, instead of running the suite again. `speclane:suite` is pinned to `claude-opus-4-6`, and `graderModel` overrides it, as for converge.
+- **Graders run in parallel when the shared run passes.** New config key `maxParallelGraders` (default `4`): graders run in chunks of that size, in lane order. Results are still handled in lane order with the same code, so the first failure gets the fix round, `introducedBy` routes as before, and later results in its chunk are dropped (logged) and graded again after the fix. A failing shared run, an unusable one (no result, a dirty tree, a skipped command, a log not named after this HEAD, a HEAD that isn't the latest fix commit), a worker that stopped mid-lane, or `maxParallelGraders: 1` grades one spec at a time. `1` also skips the suite agent, so it is the original converge exactly. The workflow's return is unchanged.
+- Estimate for a 13-spec lane (adr-0005-bridge run): converge from about 124 minutes to about 30-45 with the default of 4.
+
 Faster offline test suite (`tests/run.sh`); no test dropped or changed.
 
 - **Each section runs once.** `tests/run.sh` used to run every section twice (once for the output, once for the exit code). It now captures both from one run, prints the same tail, and lists the failing test names on failure.
