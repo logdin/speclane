@@ -7,6 +7,8 @@ post-merge follow-ups (untestable, README status sync), plus speclane's config h
 Every script is extracted from the SKILL.md it ships in, so the tests run exactly what the skill runs.
 Run: python3 -m unittest discover -s tests/scripts -v   (or tests/run.sh)
 """
+import atexit
+import copy
 import hashlib
 import json
 import os
@@ -33,7 +35,10 @@ BOOKKEEPING = re.search(r'```bash\n(git add -- "\{workDir\}/items/\{item\}"\n.*?
 
 
 def sh(cwd, *a, check=True):
-    r = subprocess.run(list(a), cwd=cwd, capture_output=True, text=True)
+    a = list(a)
+    if a[:1] == ['git']:  # no system config, no auto gc or maintenance in scratch repos
+        a[1:1] = ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false']
+    r = subprocess.run(a, cwd=cwd, capture_output=True, text=True, env=dict(os.environ, GIT_CONFIG_NOSYSTEM='1'))
     if check and r.returncode:
         raise AssertionError(f'{a} failed: {r.stderr}')
     return r.stdout
@@ -152,6 +157,36 @@ class Repo:
             for f in sorted(fs):
                 h.update(open(os.path.join(root, f), 'rb').read())
         return h.hexdigest()
+
+
+class _Template(unittest.TestCase):
+    """Stands in for the test case while a cached fixture is built: assertions work, cleanups run at exit.
+
+    No test methods (and no runTest), so discovery finds nothing here; TestCase() still constructs.
+    """
+
+    def addCleanup(self, f, *a, **kw):
+        atexit.register(f, *a, **kw)
+
+
+_TEMPLATES = {}
+
+
+def cached(tc, build, *key):
+    """build(tc) -> Repo, run once per process for (build, key); each call gets its own copy of the repo.
+
+    The copy is a `shutil.copytree` of the built scratch repo into a fresh tempdir, .git included, so it has
+    the same commits, index and work tree. Use it only for fixtures whose build doesn't depend on the test.
+    """
+    k = (build.__module__, build.__qualname__, repr(key))
+    if k not in _TEMPLATES:
+        _TEMPLATES[k] = build(_Template())
+    t = _TEMPLATES[k]
+    r = copy.copy(t)
+    r.dir = tempfile.mkdtemp(prefix='speclane-test-')
+    tc.addCleanup(shutil.rmtree, r.dir, True)
+    shutil.copytree(t.dir, r.dir, symlinks=True, dirs_exist_ok=True)
+    return r
 
 
 def S(id, lane, **kw):
@@ -391,6 +426,8 @@ class ConfigKeys(unittest.TestCase):
         ce = _check_examples()
         for bad in (0, 1.5, True, -1, '2'):
             self.assertTrue(ce.check({'maxParallelLanes': bad}, ce.SCHEMA, '$', []), bad)
+            self.assertTrue(ce.check({'maxParallelGraders': bad}, ce.SCHEMA, '$', []), bad)
+        self.assertEqual(ce.check({'maxParallelGraders': 1}, ce.SCHEMA, '$', []), [])
         self.assertTrue(ce.check({'worktreeDir': ''}, ce.SCHEMA, '$', []))
         self.assertEqual(ce.check({'maxParallelLanes': 2, 'worktreeDir': 'wt', 'commands': {'setup': 'pnpm install'}}, ce.SCHEMA, '$', []), [])
         self.assertEqual(ce.check({'maxParallelLanes': 1, 'commands': {'setup': {'run': 'uv sync', 'when': 'always'}}}, ce.SCHEMA, '$', []), [])
@@ -404,14 +441,15 @@ class ConfigKeys(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn('maxParallelLanes', single['settings'])
         self.assertNotIn('worktreeDir', single['settings'])
+        self.assertNotIn('maxParallelGraders', single['settings'])
 
     def test_new_keys_passed_through_when_set(self):
-        cfg = {'maxParallelLanes': 2, 'worktreeDir': 'wt', 'commands': {'setup': 'pnpm install'}}
+        cfg = {'maxParallelLanes': 2, 'maxParallelGraders': 6, 'worktreeDir': 'wt', 'commands': {'setup': 'pnpm install'}}
         r = Repo(self, [S('SPEC-001', 'A')], [('A', ['SPEC-001'], 'default', [])], cfg=cfg)
         _, out = r.run(STATE, r.item, '/s')
         _, single = r.run(SINGLE, r.item, 'SPEC-001', '/s')
         for st in (out['input']['settings'], single['settings']):
-            self.assertEqual((st['maxParallelLanes'], st['worktreeDir']), (2, 'wt'))
+            self.assertEqual((st['maxParallelLanes'], st['maxParallelGraders'], st['worktreeDir']), (2, 6, 'wt'))
             self.assertEqual(st['commands'], {'setup': 'pnpm install'})
 
     def test_config_docs(self):

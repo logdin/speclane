@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import unittest
 
-from test_scripts import ROOT, Repo, S, defer, sh
+from test_scripts import ROOT, Repo, S, cached, defer, sh
 
 ITEM_STATE = os.path.join(ROOT, 'scripts', 'item_state.py')
 
@@ -470,7 +470,14 @@ def plan_text(rows, extra=''):
 
 def lead_item(tc, typ='feature', specs=(), lanes=(), cfg=LEAD_CFG, rows=(('SPEC-001', 'SPEC-001 title'),), plan_extra='',
               files='docs/plan.md', accepted='docs/plan.md', review=True, decide=True, readme=None, commit=True):
-    """A feature/refactor item with lead mode on: plan accepted by hand in a committed decide record."""
+    """A feature/refactor item with lead mode on: plan accepted by hand in a committed decide record.
+
+    Built once per process for each set of arguments; every call gets its own copy (test_scripts.cached)."""
+    args = (typ, specs, lanes, cfg, rows, plan_extra, files, accepted, review, decide, readme, commit)
+    return cached(tc, lambda t: _lead_item(t, *args), 'lead_item', *args)
+
+
+def _lead_item(tc, typ, specs, lanes, cfg, rows, plan_extra, files, accepted, review, decide, readme, commit):
     r = Item(tc, list(specs), list(lanes), cfg=cfg)
     if not specs:
         r.no_specs()
