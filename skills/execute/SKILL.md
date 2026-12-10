@@ -714,6 +714,14 @@ PYEOF
 
 Then make the §7 bookkeeping commit and print the summary.
 
+**Board shipping** (ADR-0005): the very last step of a run, after the summary is printed. Skip it on `--dry-run`. It sends the board outbox to the board when one is configured (without `board` in `.claude/speclane.json`, or without credentials, it prints `skipped` and makes no network call):
+
+```bash
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/board_ship.py"
+```
+
+It is **non-fatal**: whatever it prints or returns, it never changes the run's result, and nothing else runs after it. Print nothing from it unless its JSON has a `warning`; then print that one line.
+
 ## §9 Lane helper (parallel runs)
 
 Parallel runs (`maxParallelLanes` ≥ 2) do every git write between waves through this helper: lane worktrees, their merges, their removal and the main-tree baseline. Run it from the repo root (the main tree, never a lane worktree) through Bash, one subcommand per call, and give `create` an explicit long timeout because it runs `commands.setup`. It prints JSON and exits `0` when `ok`, else `1`. A lane `X` lives in the worktree `<root>/<worktreeDir>/{item}/X` (`worktreeDir` defaults to `.speclane/worktrees`) on the branch `speclane/{item}/X`; the run's state (merge target, per-lane base, baseline) is kept in `$(git rev-parse --git-common-dir)/speclane/{item}.json`. Its delimiter is `LANEEOF`, not `PYEOF`, so readers of the first `PYEOF` heredoc (the state script) are unaffected.

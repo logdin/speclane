@@ -332,6 +332,22 @@ class Static(unittest.TestCase):
             self.assertIn('non-fatal', sec[sec.index('outbox.py" snapshot'):], name)
         self.assertEqual(nxt.count('**Never write or edit anything under `{workDir}/items/` yourself**'), 1)
 
+    def test_execute_ships_once_at_the_end(self):
+        # ADR-0005 bridge SPEC-011: one non-fatal board_ship step after the last PYEOF heredoc, outside every heredoc.
+        text = open(os.path.join(ROOT, 'skills/execute/SKILL.md')).read()
+        self.assertEqual(text.count('board_ship.py'), 1)
+        self.assertGreater(text.index('board_ship.py'), text.rindex("<<'PYEOF'"))
+        for start, end in (("<<'PYEOF'", '\nPYEOF\n'), ("<<'LANEEOF'", '\nLANEEOF\n')):
+            i = 0
+            while text.find(start, i) >= 0:
+                a = text.find(start, i)
+                b = text.index(end, a)
+                self.assertNotIn('board_ship.py', text[a:b])
+                i = b
+        para = text[text.rindex('**Board shipping**'):text.index('## §9')]
+        for w in ('board_ship.py', 'non-fatal', '--dry-run'):
+            self.assertIn(w, para)
+
     def test_json_files_parse(self):
         for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'schema/speclane.schema.json'):
             json.load(open(os.path.join(ROOT, p)))
