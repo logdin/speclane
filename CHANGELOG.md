@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-09)
 
 Lead mode (ADR-0006), opt-in per type.
 

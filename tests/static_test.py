@@ -238,9 +238,10 @@ class Static(unittest.TestCase):
                   '**Rollback**: undefer'):
             self.assertIn(k, sec)
         cl = open(os.path.join(ROOT, 'CHANGELOG.md')).read()
-        unreleased = re.search(r'(?ms)^## Unreleased\n(.*?)(?=^## )', cl).group(1)
+        # The entry lives under Unreleased until a release renames that heading, then under its version.
+        entry = re.search(r'(?ms)^## (?:Unreleased|0\.4\.0 \([^)]*\))\n(.*?)(?=^## )', cl).group(1)
         for k in ('`deferred`', 'item_records.py defer', 'item_records.py undefer'):
-            self.assertIn(k, unreleased)
+            self.assertIn(k, entry)
 
     def test_lead_ask_tier_adr_path(self):
         # adr-0006-followups SPEC-002: the lead writes the Proposed ADR that `decision --tier ask` needs.
@@ -301,7 +302,7 @@ class Static(unittest.TestCase):
     def test_json_files_parse(self):
         for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'schema/speclane.schema.json'):
             json.load(open(os.path.join(ROOT, p)))
-        self.assertEqual(json.load(open(os.path.join(ROOT, '.claude-plugin/plugin.json')))['version'], '0.3.1')
+        self.assertEqual(json.load(open(os.path.join(ROOT, '.claude-plugin/plugin.json')))['version'], '0.4.0')
 
 
 if __name__ == '__main__':
