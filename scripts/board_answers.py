@@ -23,7 +23,6 @@ Usage (from the repo root, or any directory inside it):
   python3 -I scripts/board_answers.py <item-dir>
 Prints {"imported": [...], "skipped": {...}, "warning"?: ...}. Exits 0, or 2 on bad arguments.
 """
-import datetime
 import json
 import os
 import re
@@ -59,9 +58,10 @@ def one_line(s):
     return ' '.join(str(s or '').split())
 
 
-def utc_day(t):
+def local_day(t):
+    """The local date of an instant: questions.md dates are written in local time (date.today())."""
     p = outbox.parse_time(t)
-    return p.astimezone(datetime.timezone.utc).date().isoformat() if p else None
+    return p.astimezone().date().isoformat() if p else None
 
 
 def check(answer, q, thread, cfg):
@@ -71,7 +71,7 @@ def check(answer, q, thread, cfg):
     if not isinstance(root, int) or url != f'{cfg["url"]}/v1/threads/{root}':
         return 'stale'
     for t in (answer.get('thread_opened_at'), thread.get('opened_at')):
-        day = utc_day(t)
+        day = local_day(t)
         if day is None or (q.get('date') and day < q['date']):
             return 'stale'
     if answer.get('holds_post_grant') is not True:

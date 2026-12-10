@@ -193,5 +193,22 @@ class Import(unittest.TestCase):
         self.assertTrue(r2.clean())
 
 
+
+class Dates(unittest.TestCase):
+    def test_thread_day_is_local_like_the_question_date(self):
+        """questions.md dates are local (date.today()): a thread opened just after local midnight east of UTC
+        is on the question's day, not the UTC day before."""
+        import sys
+        import time
+        sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+        import board_answers
+        old = os.environ.get('TZ')
+        self.addCleanup(time.tzset)
+        self.addCleanup(lambda: os.environ.__setitem__('TZ', old) if old is not None else os.environ.pop('TZ', None))
+        os.environ['TZ'] = 'Australia/Sydney'
+        time.tzset()
+        self.assertEqual(board_answers.local_day('2026-12-07T14:30:00Z'), '2026-12-08')
+        self.assertIsNone(board_answers.local_day('not a time'))
+
 if __name__ == '__main__':
     unittest.main()
