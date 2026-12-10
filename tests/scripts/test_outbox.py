@@ -1,6 +1,6 @@
 """Scratch-repo tests for scripts/outbox.py (ADR-0005 bridge: outbox core, snapshots).
 
-Run: python3 -m unittest discover -s tests/scripts   (or tests/run.sh)
+Run: python3 -m unittest tests/scripts/test_outbox.py   (or tests/run.sh)
 """
 import contextlib
 import datetime
@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # run by path, not only via discover
 from test_scripts import ROOT, S, sh
 from test_item_state import ONE, Item
 

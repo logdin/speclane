@@ -1,6 +1,6 @@
 """Tests for scripts/board_ship.py against tests/scripts/fake_board.py (ADR-0005 bridge SPEC-007, 008, 012).
 
-Run: python3 -m unittest discover -s tests/scripts   (or tests/run.sh)
+Run: python3 -m unittest tests/scripts/test_board_ship.py   (or tests/run.sh)
 """
 import json
 import os
@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # run by path, not only via discover
 from test_scripts import ROOT, sh
 from test_item_state import Item
 from fake_board import FakeBoard
