@@ -281,7 +281,12 @@ def load_config(root):
             if not isinstance(f['lead'], bool):
                 raise Error(f'flows.{typ}.lead: must be true or false')
         check_waivers(f.get('waive') or {}, typ, f'flows.{typ}.waive')
-    return dict(workDir=work_dir, flows=flows)
+    # ADR-0005: only the type is checked here, so a typo in `board` never breaks the inbox, reconcile or a
+    # record writer. outbox.board_config is the one strict reader (it warns and disables the board).
+    board = cfg.get('board')
+    if board is not None and not isinstance(board, dict):
+        raise Error('board: must be an object with url (ADR-0005)')
+    return dict(workDir=work_dir, flows=flows, board=board)
 
 
 def check_waivers(w, typ, where):
@@ -714,7 +719,26 @@ def load_item(root, item_abs):
     body = re.sub(r'^\ufeff?---[ \t]*\n.*?\n---[ \t]*(\n|$)', '', readme, count=1, flags=re.S)   # not a frontmatter comment
     title = re.search(r'^#\s+(.+?)\s*$', body, re.M)
     return dict(fm=fm, records=records, validated=validated, title=title.group(1) if title else None,
-                open_questions=re.findall(r'^\s*- \[ \] (Q\d+)\b', questions, re.M), board_answers=board_answers(questions))
+                open_questions=re.findall(r'^\s*- \[ \] (Q\d+)\b', questions, re.M), open_entries=open_entries(questions),
+                board_answers=board_answers(questions))
+
+
+QUESTION_GROUP = re.compile(r'\s*\(\s*([^,()]+?)\s*,\s*(\d{4}-\d{2}-\d{2})\s*\)\s*$')
+
+
+def open_entries(questions):
+    """Open entries (`- [ ] Qn: ...`) in file order: [{id, text, phase, date}] (ADR-0005 bridge, plan Decision 5).
+
+    text is the entry after `Qn: `, without a trailing `(phase, YYYY-MM-DD)` group; phase and date come
+    from that group, or are None without one."""
+    out = []
+    for m in re.finditer(r'^\s*- \[ \] (Q\d+)\b:?[ \t]*(.*)$', questions, re.M):
+        text, phase, date = m.group(2), None, None
+        g = QUESTION_GROUP.search(text)
+        if g:
+            text, phase, date = text[:g.start()], g.group(1), g.group(2)
+        out.append(dict(id=m.group(1), text=text.strip(), phase=phase, date=date))
+    return out
 
 
 def board_answers(questions):
@@ -770,10 +794,12 @@ def reconcile(root, item_abs, cfg):
     fm = it['fm']
     typ = fm.get('type') or INTERNAL
     out = dict(item=slug, path=os.path.relpath(item_abs, root), title=it['title'] or slug, type=typ, phase=None, state=None, why='',
-               waived={}, run=None, specs={}, lanes={}, errors=[], dirty=[], board_answers=[])
+               waived={}, run=None, specs={}, lanes={}, errors=[], dirty=[], board_answers=[],
+               open_questions=[])
     if typ not in FLOWS or typ == INTERNAL and fm.get('type'):   # the internal type is never written
         raise Error(f'{slug}: unknown type {typ!r}')
     out['board_answers'] = it['board_answers']
+    out['open_questions'] = it['open_entries']      # read-only; the board's item.state carries them (ADR-0005)
     out['run'] = (cfg['flows'].get(typ) or {}).get('run') or TYPES[typ].get('run', 'one-phase')
     out['lead'] = lead = lead_status(root, item_abs, cfg, typ, it['records'])
 

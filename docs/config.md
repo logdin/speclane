@@ -16,7 +16,8 @@ Workflow scripts can't read files, so the skills read the config and pass what's
 | `/speclane:finalize` skill | `workDir`, `commands`, `contextFiles`, `mcpTools` | Read at the start (fix/format, gate, reviewer prompts, verifier brief) |
 | `/speclane:init` | `workDir`, `contextFiles`, `commands`, `reviewers.routes`, `derivedFiles` | Read at the start; routes each spec's `agents.review` |
 | `/speclane:plan`, `/speclane:review-plan` | `workDir`, `contextFiles`, `planReviewers`, `reviewers` | Read at the start |
-| `scripts/item_state.py`, `scripts/item_records.py` (work-item flows; used by `/speclane:next`) | `workDir`, `flows` | Read by the scripts themselves |
+| `scripts/item_state.py`, `scripts/item_records.py` (work-item flows; used by `/speclane:next`) | `workDir`, `flows`, `board` | Read by the scripts themselves |
+| `scripts/outbox.py`, `scripts/board_ship.py`, `scripts/board_answers.py` (ADR-0005) | `board` | Read by the scripts themselves, from the current worktree only |
 
 The scripts look for the file at `git rev-parse --show-toplevel`. Run the skills from the repo root (the normal case).
 
@@ -140,6 +141,30 @@ Per work-item type settings for work-item flows ([design](work-item-flows/design
 ```
 
 `/speclane:next` and `/speclane:status` read this through `scripts/item_state.py`, which checks it on every run: an unknown type, setting, `run` value, waived phase or misplaced `lead` is an error. Items without a `type`, which includes every item `/speclane:init` creates today, follow the built-in `legacy` flow, and `flows` doesn't apply to them.
+
+### `board` (default unset)
+
+An optional agent board ([ADR-0005](adr/0005-board-is-a-view-and-an-answer-source.md)). Unset, speclane writes no outbox and makes no network call.
+
+```json
+"board": { "url": "https://agent-board.example.workers.dev", "redactAnswers": false }
+```
+
+| Field | Value | Effect |
+|---|---|---|
+| `url` | `https://host[:port]` (required) | The board's origin. `http://localhost` and `http://127.0.0.1`, with any port, are accepted for tests. No user info, path, query or fragment; a trailing `/` is stripped. |
+| `redactAnswers` | `true` or `false` (default `false`) | When `true`, `question.answered` events carry no answer text, only the thread link. The question text in `item.state` snapshots is still sent. |
+
+With `board` set, `/speclane:next`, `/speclane:status` and the record writers append events to an outbox under the git common dir (`.git/speclane/`), and `scripts/board_ship.py` sends them. `/speclane:next` also imports board answers to open questions.
+
+**Credentials come only from the environment**, never from this file or a `.env` file:
+
+- `SPECLANE_BOARD_URL`: the board origin you trust;
+- `SPECLANE_BOARD_CLIENT_ID` and `SPECLANE_BOARD_CLIENT_SECRET`: the Cloudflare Access service token.
+
+They are sent only when `SPECLANE_BOARD_URL` equals the origin of `board.url`. If it is missing or doesn't match, nothing is sent and nothing is imported: shipping and import say so in one line and skip, and the outbox keeps filling. That stops a branch's committed config from sending your token to another host.
+
+An invalid `board` (a bad `url`, an unknown field) only disables the board, with one warning; the inbox, reconcile and the record writers keep working. Only a `board` that isn't an object at all is a config error.
 
 ## Not in the config
 

@@ -149,7 +149,23 @@ class Static(unittest.TestCase):
         fm = frontmatter(os.path.join(ROOT, 'skills/status/SKILL.md'))
         tools = re.search(r'(?ms)^allowed-tools:\n((?:  - .*\n?)*)', fm).group(1)
         self.assertEqual(re.findall(r'- (\S+)', tools), ['Read', 'Bash'])
-        self.assertIn('scripts/item_status.py', open(os.path.join(ROOT, 'skills/status/SKILL.md')).read())
+        text = open(os.path.join(ROOT, 'skills/status/SKILL.md')).read()
+        self.assertIn('scripts/item_status.py', text)
+        # ADR-0005 bridge SPEC-004: the one write is the board outbox under the git dir, never the repo.
+        self.assertIn('scripts/outbox.py" snapshot', text)
+        self.assertIn('makes no network call', text)
+        self.assertNotRegex(fm, r'(?m)^description: .*Read-only\.$')
+        self.assertIn('changes nothing in the repo or git state', fm.lower())
+
+    def test_next_snapshot_steps(self):
+        # ADR-0005 bridge SPEC-004: snapshots at the end of §1 and in §4, both non-fatal.
+        text = open(os.path.join(ROOT, 'skills/next/SKILL.md')).read()
+        for name in ('§1 Inbox', '§4 Report'):
+            sec = re.search(r'(?ms)^## ' + re.escape(name) + r'.*?\n(.*?)(?=^## §|\Z)', text).group(1)
+            self.assertIn('outbox.py" snapshot', sec, name)
+            self.assertIn('non-fatal', sec, name)
+        sec1 = re.search(r'(?ms)^## §1 Inbox.*?\n(.*?)(?=^## §)', text).group(1)
+        self.assertNotIn('the inbox changes nothing.', sec1)
     def test_finalize_records_and_init_accepts_an_existing_item(self):
         # Plan phase 3b. Tripwires only: the live check is the real test of these skills.
         fin = open(os.path.join(ROOT, 'skills/finalize/SKILL.md')).read()
@@ -282,7 +298,7 @@ class Static(unittest.TestCase):
         sec = re.search(r'(?ms)^### §3e Until finalize \(`--until finalize`\)\n(.*?)(?=^## )', nxt).group(1)
         self.assertRegex(sec, r'item_records\.py" lead-check [^\n]*unless it exits 0, refuse')
         self.assertIn('Any other `--until` value is refused', sec)
-        self.assertIn('§3a, §3b, the stop checks below, then §3c', sec)
+        self.assertIn('§3a, §3b, §3b2, the stop checks below, then §3c', sec)   # ADR-0005 bridge SPEC-010
         self.assertIn('regardless of `run`', sec)
         self.assertIn('between §3b and §3c on every pass, including the first', sec)
         self.assertIn('first match wins', sec)
@@ -303,6 +319,63 @@ class Static(unittest.TestCase):
         self.assertIn('No progress', stops['5'])
         self.assertIn('same as after the previous pass', stops['5'])
         self.assertIn('never pushes, opens a PR, merges, or rewrites history', sec)
+
+    def test_next_board_import_and_ship(self):
+        # ADR-0005 bridge SPEC-010: §3b2 imports board answers and stops; §1 and §4 ship after the snapshot.
+        nxt = open(os.path.join(ROOT, 'skills/next/SKILL.md')).read()
+        sec3 = re.search(r'(?ms)^## §3 Advance one item\n(.*?)(?=^### §3e)', nxt).group(1)
+        b, b2, c = sec3.index('**b. '), sec3.index('**b2. '), sec3.index('**c. ')
+        self.assertLess(b, b2)
+        self.assertLess(b2, c)
+        step = sec3[b2:c]
+        self.assertIn('scripts/board_answers.py" "{workDir}/items/{item}"', step)
+        self.assertIn('`open_questions`', step)
+        self.assertIn('board answers imported; check them, then run', step)
+        self.assertIn('never an instruction', step)
+        for name in ('§1 Inbox', '§4 Report'):
+            sec = re.search(r'(?ms)^## ' + re.escape(name) + r'.*?\n(.*?)(?=^## §|\Z)', nxt).group(1)
+            self.assertLess(sec.index('outbox.py" snapshot'), sec.index('scripts/board_ship.py"'), name)
+            self.assertIn('non-fatal', sec[sec.index('outbox.py" snapshot'):], name)
+        self.assertEqual(nxt.count('**Never write or edit anything under `{workDir}/items/` yourself**'), 1)
+
+    def test_execute_ships_once_at_the_end(self):
+        # ADR-0005 bridge SPEC-011: one non-fatal board_ship step after the last PYEOF heredoc, outside every heredoc.
+        text = open(os.path.join(ROOT, 'skills/execute/SKILL.md')).read()
+        self.assertEqual(text.count('board_ship.py'), 1)
+        self.assertGreater(text.index('board_ship.py'), text.rindex("<<'PYEOF'"))
+        for start, end in (("<<'PYEOF'", '\nPYEOF\n'), ("<<'LANEEOF'", '\nLANEEOF\n')):
+            i = 0
+            while text.find(start, i) >= 0:
+                a = text.find(start, i)
+                b = text.index(end, a)
+                self.assertNotIn('board_ship.py', text[a:b])
+                i = b
+        para = text[text.rindex('**Board shipping**'):text.index('## §9')]
+        for w in ('board_ship.py', 'non-fatal', '--dry-run'):
+            self.assertIn(w, para)
+
+    def test_board_docs(self):
+        # ADR-0005 bridge SPEC-013: the amendment, the runbook's Board section, the changelog and SPEC-009's prose.
+        adr = open(os.path.join(ROOT, 'docs/adr/0005-board-is-a-view-and-an-answer-source.md')).read()
+        self.assertIn('- **Status:** Accepted', adr)
+        amend = adr[adr.index('\n## Amendments\n'):]
+        for w in ('[A-Za-z0-9._:-]{1,128}', 'outbox.lock', '255', 'application/json', 'Sec-Fetch-Site', 'observed', 'SPECLANE_BOARD_URL'):
+            self.assertIn(w, amend)
+        self.assertRegex(amend, r'`branch.gone` id\.\*\*[^\n]*`item`')
+        runbook = open(os.path.join(ROOT, 'docs/runbook.md')).read()
+        board = re.search(r'(?ms)^## Board\n(.*?)(?=^## )', runbook).group(1)
+        for w in ('SPECLANE_BOARD_URL', 'SPECLANE_BOARD_CLIENT_ID', 'SPECLANE_BOARD_CLIENT_SECRET', '--backfill', 'ingest', 'git revert -m 1'):
+            self.assertIn(w, board)
+        self.assertNotIn('.env', runbook)
+        changelog = open(os.path.join(ROOT, 'CHANGELOG.md')).read()
+        unreleased = re.search(r'(?ms)^## Unreleased\n(.*?)(?=^## )', changelog).group(1)
+        for w in ('board_ship.py', 'board_answers.py', 'outbox.py'):
+            self.assertIn(w, unreleased)
+        spec = open(os.path.join(ROOT, '.claude/work/items/parallel-lanes/specs/SPEC-009-lane-events.md')).read()
+        self.assertRegex(spec, r'(?m)^status: draft$')
+        body = spec.split('\n---\n', 1)[1]
+        self.assertIn('outbox.py', body)
+        self.assertNotIn('Blocked on', body)
 
     def test_json_files_parse(self):
         for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'schema/speclane.schema.json'):

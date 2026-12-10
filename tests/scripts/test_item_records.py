@@ -304,6 +304,17 @@ class Finalize(unittest.TestCase):
         self.assertTrue(r.clean())                                  # the answer went in with the record
         self.assertEqual(r.state()[1]['state'], 'done')
 
+    def test_board_answer_never_records_a_manual_pass(self):
+        # ADR-0005 bridge SPEC-009: a `source: board` answer to the finalize question records nothing.
+        r = self.r
+        self.gate(False)
+        self.fin('--verdict', 'unverified', '--report', self.report())
+        self.answer('accept')
+        p = r.p(r.item, 'questions.md')
+        open(p, 'a').write('  answered_by: user:x · answered_at: 2026-12-09T10:00:00Z · source: board · https://b/v1/threads/1\n')
+        self.assertIsNone(run(r.dir, RECORDS, 'human', r.item)[1]['recorded'])
+        self.assertEqual(r.state()[1]['phase'], 'finalize')
+
     def test_other_answers_record_nothing(self):
         r = self.r
         self.gate(False)
@@ -1066,6 +1077,83 @@ class DeferCommands(unittest.TestCase):
         self.refused(r, ['undefer', r.item, 'SPEC-002'], 'pass --by human')
         r.record('finalize', verdict='pass', report='reports/validation.md'); r.commit_all('finalized')
         self.refused(r, ['undefer', r.item, 'SPEC-002', '--by', 'human'], 'has passed finalize')
+
+
+def git_common(d):
+    return os.path.abspath(os.path.join(d, sh(d, 'git', 'rev-parse', '--git-common-dir').strip()))
+
+
+def outbox_events(d):
+    p = os.path.join(git_common(d), 'speclane', 'outbox.jsonl')
+    return [json.loads(l) for l in open(p).read().splitlines()] if os.path.exists(p) else []
+
+
+def load_outbox():
+    import importlib.util
+    import sys
+    sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+    spec = importlib.util.spec_from_file_location('outbox', os.path.join(ROOT, 'scripts', 'outbox.py'))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+class PhaseRecordedEvent(unittest.TestCase):
+    """ADR-0005 bridge SPEC-005: item.phase.recorded from item_records.write()."""
+    BOARD = {'board': {'url': 'https://board.example'}}
+
+    def raw(self, r, *a):
+        return subprocess.run(['python3', '-I', RECORDS, *a], cwd=r.dir, capture_output=True, text=True)
+
+    def test_human_intake_appends_one_event(self):
+        r = typed(self, 'chore', cfg=self.BOARD)
+        sh(r.dir, 'git', 'remote', 'add', 'origin', 'https://github.com/logdin/fixture.git')
+        p = self.raw(r, 'human', r.item)
+        self.assertEqual((p.returncode, p.stderr), (0, ''))
+        evs = outbox_events(r.dir)
+        self.assertEqual(len(evs), 1)
+        e, head = evs[0], r.head()
+        branch = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+        self.assertEqual((e['type'], e['branch'], e['item']), ('item.phase.recorded', branch, 'fx'))
+        self.assertEqual(e['data'], {'phase': 'intake', 'exit': 'pass', 'attempt': 1, 'commit': head, 'checked_by': 'human'})
+        self.assertEqual(e['id'], load_outbox().event_id('github.com/logdin/fixture', branch, 'fx', 'item.phase.recorded', {'commit': head}))
+
+    def test_no_board_output_unchanged(self):
+        r = typed(self, 'chore')
+        p = self.raw(r, 'human', r.item)
+        out = json.loads(p.stdout)
+        self.assertEqual(p.stdout, json.dumps(dict(recorded='intake', exit='pass', attempt=1, commit=out['commit']), indent=1) + '\n')
+        self.assertEqual(p.stderr, '')
+        self.assertFalse(os.path.exists(os.path.join(git_common(r.dir), 'speclane')))
+
+    def test_unwritable_outbox_never_fails_the_record(self):
+        r = typed(self, 'chore', cfg=self.BOARD)
+        open(os.path.join(git_common(r.dir), 'speclane'), 'w').write('a file, not a folder\n')
+        p = self.raw(r, 'human', r.item)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout)['recorded'], 'intake')
+        lines = p.stderr.strip().splitlines()
+        self.assertEqual(len(lines), 1, p.stderr)
+        self.assertTrue(lines[0].startswith('speclane: board outbox:'))
+        self.assertEqual(r.state()[1]['phase'], 'spec')
+
+    def test_fail_twice_two_events(self):
+        r = typed(self, 'bug', cfg=self.BOARD)
+        self.raw(r, 'human', r.item)
+        self.raw(r, 'write', r.item, 'diagnose', '--fail', '--why', 'no repro')
+        self.raw(r, 'write', r.item, 'diagnose', '--fail', '--why', 'still none')
+        evs = [e for e in outbox_events(r.dir) if e['data']['phase'] == 'diagnose']
+        self.assertEqual([e['data']['attempt'] for e in evs], [1, 2])
+        self.assertEqual([e['data']['exit'] for e in evs], ['fail', 'fail'])
+        self.assertNotEqual(evs[0]['id'], evs[1]['id'])
+
+    def test_lane_branch_and_detached_write_nothing(self):
+        r = typed(self, 'bug', cfg=self.BOARD)
+        sh(r.dir, 'git', 'checkout', '-q', '--detach')
+        self.assertEqual(self.raw(r, 'human', r.item).returncode, 0)
+        sh(r.dir, 'git', 'checkout', '-q', '-b', 'speclane/fx/A')
+        self.raw(r, 'write', r.item, 'diagnose', '--fail', '--why', 'x')
+        self.assertEqual(outbox_events(r.dir), [])
 
 
 if __name__ == '__main__':

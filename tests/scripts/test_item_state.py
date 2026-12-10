@@ -182,6 +182,55 @@ class BoardAnswers(unittest.TestCase):
         self.assertIn('Q5', out['why'])
 
 
+class BoardConfigAndOpenQuestions(unittest.TestCase):
+    """ADR-0005 bridge SPEC-001: `board` passes through load_config; reconcile exposes open_questions."""
+
+    def test_board_absent_is_none(self):
+        r = Item(self, [S('SPEC-001', 'A')], ONE)
+        self.assertIsNone(load_module().load_config(r.dir)['board'])
+
+    def test_board_typo_never_breaks_the_inbox(self):
+        r = Item(self, [S('SPEC-001', 'A')], ONE, cfg={'board': {'url': 'nonsense'}})
+        m = load_module()
+        self.assertEqual(m.load_config(r.dir)['board'], {'url': 'nonsense'})
+        code, out = r.state('--inbox')
+        self.assertEqual(code, 0, out)
+        r2 = Item(self, [S('SPEC-001', 'A')], ONE, cfg={'board': 'x'})
+        with self.assertRaises(m.Error) as e:
+            m.load_config(r2.dir)
+        self.assertTrue(str(e.exception).startswith('board:'), str(e.exception))
+        code, out = r2.state()
+        self.assertEqual(code, 1)
+
+    def test_open_questions_with_text_phase_and_date(self):
+        r = Item(self, [S('SPEC-001', 'A')], ONE)
+        self.assertEqual(r.state()[1]['open_questions'], [])
+        open(r.p(r.item, 'questions.md'), 'w').write(
+            '- [ ] Q2: Which region? (spec, 2026-12-07)\n- [x] Q1: done → yes\n  - [ ] Q5: plain\n')
+        out = r.state()[1]
+        self.assertEqual(out['open_questions'], [
+            {'id': 'Q2', 'text': 'Which region?', 'phase': 'spec', 'date': '2026-12-07'},
+            {'id': 'Q5', 'text': 'plain', 'phase': None, 'date': None}])
+        self.assertIn('answer Q2, Q5 in questions.md', out['why'])   # finish() still joins the ids
+
+    def test_dropped_item_still_has_the_key(self):
+        r = Item(self, [], [])
+        r.no_specs()
+        r.set_readme_fm({'type': 'chore', 'state': 'dropped', 'dropped_reason': 'dup'})
+        open(r.p(r.item, 'questions.md'), 'w').write('- [ ] Q1: why?\n')
+        self.assertEqual(r.state()[1]['open_questions'], [{'id': 'Q1', 'text': 'why?', 'phase': None, 'date': None}])
+
+    def test_schema_board(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('check_examples', os.path.join(ROOT, 'tests', 'check_examples.py'))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        self.assertEqual(m.check({'board': {'url': 'https://b.example', 'redactAnswers': True}}, m.SCHEMA, '$', []), [])
+        self.assertTrue(m.check({'board': {'redactAnswers': True}}, m.SCHEMA, '$', []))
+        self.assertTrue(m.check({'board': {'url': 'https://b', 'token': 'x'}}, m.SCHEMA, '$', []))
+        self.assertTrue(m.check({'board': 'x'}, m.SCHEMA, '$', []))
+
+
 class Errors(unittest.TestCase):
     def test_waiver_without_reason_or_for_a_missing_phase(self):
         r = Item(self, [], [], cfg={'flows': {'chore': {'waive': {'diagnose': 'n/a'}}}})
