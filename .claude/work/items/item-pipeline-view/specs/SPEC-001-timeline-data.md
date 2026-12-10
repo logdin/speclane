@@ -4,10 +4,10 @@ title: "item_state.timeline(): phase times, runs and wait split"
 priority: P0
 lane: A
 depends_on: []
-status: approved
-commits: []
-converge: null
-rounds: 0
+status: done
+commits: [f7905749872709cda71c818d26ee3ea5417d457e, 0ced62e, d8d51c1ec2a651b978ea7305aa59c4b38c59cd96]
+converge: pass
+rounds: 2
 blocked_reason: null
 agents:
   review: general-purpose
@@ -101,3 +101,14 @@ CLI: `python3 -I scripts/item_state.py <item> --timeline` prints the usual singl
 - [ ] `claude plugin validate .`
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 2 -->
+- [x] PASS: Phase ends: legacy item phases are plan/spec/approve/execute/finalize all done; each end equals the author time of the right commit; plan.start is the plan file's first commit; each later start equals the previous phase's end (test_legacy_item_end_to_end (lines 74-99 of test_item_timeline.py) passes; code at item_state.py:1266-1331 (end_spec, end_approve, end_execute, end_record) and lines 1375-1425 (phase assembly) implement the rules; test asserts phases, ends, starts chain correctly)
+- [x] PASS: Record phases: intake.end is commit time; after redo (delete), intake is pending with end null (test_record_phase_end_and_redo (lines 101-115 of test_item_timeline.py) passes; code at item_state.py:1356-1360 converts current record phase to pending when file was added then deleted; deviation notes pending (not current) which matches the spec text)
+- [x] PASS: Approve capped at execute start: approvals in bookkeeping commit end at Started epoch; no Started but earlier Spec commit ends as estimate (test_approvals_in_the_bookkeeping_commit_end_at_started (line 126) and test_no_started_ends_at_the_first_spec_commit_as_an_estimate (line 134) both pass; code at item_state.py:1272-1293 (end_approve) implements the cap logic with Started runs and Spec commit fallback)
+- [x] PASS: Runs and wait split: agent phase with 2 runs has agent=1500, wait=2100, runs=2; human phase has wait==duration, agent==0; agent phase with no runs has agent and wait null; lead phase splits like agent (test_agent_phase_runs_and_wait_split (line 142) verifies (1500, 2100, 2) and human (0, 600); test_legacy_item_end_to_end line 98 verifies no-runs (None, None, 0); test_lead_phase_splits_like_an_agent_phase (line 162) verifies lead actor and split; code at item_state.py:1401-1412)
+- [x] PASS: Current/pending/waived/dropped phases: current end is now or null; pending has null start/end/duration; waived has no times; dropped items have dropped state; end before start is clamped (test_current_and_pending (line 183), test_waived (line 193), test_dropped (line 201), test_end_before_start_is_clamped (line 210) all pass; code at item_state.py:1333-1363 (state_of logic) and 1397-1399 (clamping))
+- [x] PASS: Execute detail and errors: execute phase has per-lane and total counts plus converge_rounds_min; unknown ref returns {error}; through --timeline exit code and other keys unchanged (test_agent_phase_runs_and_wait_split line 153 verifies execute detail; test_unknown_ref_is_an_error_not_an_exception (line 218) and test_broken_history_through_the_cli_changes_nothing_else (line 234) both pass; code at item_state.py:1413-1420 and 1222-1225)
+- [x] PASS: No cost without the flag: plain item_state.py, --all and --inbox print no timeline key; a test asserts this (test_timeline_only_with_the_flag (line 249) passes; CLI code at item_state.py:1437-1467 only computes timeline when --timeline flag is present)
+- [x] PASS: python3 -m unittest tests/scripts/test_item_timeline.py tests/scripts/test_item_state.py (Ran 96 tests in 68s, all OK (run with and without PYTHONPATH, both pass thanks to sys.path.insert in d8d51c1))
+- [x] PASS: tests/run.sh (370 tests OK; 75 workflow tests passed; examples all pass; ALL PASS)
+- [x] PASS: claude plugin validate . (Validation passed with warnings (missing author and icon only, no errors))

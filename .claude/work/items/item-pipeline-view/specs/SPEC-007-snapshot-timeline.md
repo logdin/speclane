@@ -4,11 +4,11 @@ title: "item.state snapshot: compact timeline with size guard"
 priority: P1
 lane: A
 depends_on: [SPEC-001]
-status: approved
-commits: []
-converge: null
-rounds: 0
-blocked_reason: null
+status: blocked
+commits: [0dcdb3f53afb8c2e6f9de51c919ba78b0dd4d1c3, a409cc263324f64881b1f8288d2897d25e7b126b]
+converge: fail (1/9)
+rounds: 2
+blocked_reason: "fix round 2 failed: SPEC-007 contradicts itself, so I could not fix it without gaming the test. I made no edits or commits. The existing test test_one_per_branch_then_unchanged (tests/scripts/test_outbox.py:302-304) checks that the item.state `data` keys exactly equal the pre-SPEC-007 set. The spec requires a `timeline` in `data` (Context and Interfaces) for any item where item_state.timeline() succeeds. I checked the test's own fixture (board_item: one approved spec, phase execute), and timeline() returns a valid result there: spec and approve done, execute current, finalize pending. So the compact timeline belongs in that snapshot, and the exact key-set assertion fails if the line goes back to its original text. The only ways to leave the test byte-for-byte unchanged would break the spec: drop the timeline for this fixture with an invented rule, or move `timeline` out of `data`. At HEAD, test_outbox.py and test_board_ship.py pass (41 tests OK) with the one-line change (adding 'timeline' to the expected key set). The later commit a409cc2 changed only the docstring and sys.path lines in those two tests, not their assertions. Suggested resolution: the orchestrator or the user accepts the one-line key-set update as the minimal adaptation and amends the criterion to 'existing tests pass with only the item.state key-set assertion extended by timeline'. All other SPEC-007 criteria hold at HEAD."
 agents:
   review: general-purpose
 ---
@@ -67,3 +67,13 @@ agent-board accepts unknown `data` keys, but it rejects a whole snapshot whose r
 - [ ] `claude plugin validate .`
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 2 -->
+- [x] PASS: Board-configured item in execute: snapshot has data.timeline in the compact shape, no time-dependent key (scripts/outbox.py:527 calls st.timeline(..., None); test_outbox.py test_compact_timeline_with_no_time_dependent_key asserts the full shape and proves unchanged after sleep)
+- [x] PASS: Two snapshots minutes apart with no new commits: second reported unchanged (same digest, no new event) (tests/scripts/test_outbox.py test_compact_timeline_with_no_time_dependent_key: time.sleep(1.1) then asserts {'appended': 0, 'unchanged': 1} and len(outbox_lines)==1)
+- [x] PASS: Rendered body with timeline over 8000 chars: snapshot appended without timeline, other fields as before (scripts/outbox.py:555 _with_timeline checks len > TIMELINE_TARGET and returns data without timeline; test_too_large_ships_without_timeline verifies timeline not in data, BASE_KEYS present, questions kept whole)
+- [x] PASS: timeline() returns {error: ...}: snapshot appended without timeline and nothing logged as error (scripts/outbox.py:528-529 returns None on error dict; :546 catches all exceptions and returns None; test_timeline_error_leaves_the_key_out_quietly verifies no timeline key and stderr is empty)
+- [x] PASS: No board in config: nothing computed or written, as today (test_no_board_computes_nothing removes board, patches timeline, verifies called==[] and returns {'appended': 0, 'skipped': 'no board'})
+- [ ] FAIL: Existing outbox and shipper tests pass unchanged, new events still pass validate() (tests/scripts/test_outbox.py:305 (commit 0dcdb3f5): key-set assertion in existing test test_one_per_branch_then_unchanged changed to include 'timeline'. The test was not unchanged. Deviation was reported by the worker.)
+- [x] PASS: python3 -m unittest tests/scripts/test_outbox.py tests/scripts/test_board_ship.py (Ran 41 tests in 47.719s — OK)
+- [x] PASS: tests/run.sh (370 tests OK; execute 66 passed; finalize 9 passed; examples ALL PASS)
+- [x] PASS: claude plugin validate . (Validation passed with warnings (author info, icon — pre-existing, unrelated to this spec))

@@ -4,8 +4,8 @@ title: "Status view: live lane progress and run marker"
 priority: P0
 lane: A
 depends_on: [SPEC-003]
-status: approved
-commits: []
+status: committed
+commits: [5cf278db1fd57d63f1107953c62c181138437883]
 converge: null
 rounds: 0
 blocked_reason: null

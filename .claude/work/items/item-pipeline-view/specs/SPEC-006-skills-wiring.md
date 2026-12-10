@@ -4,7 +4,7 @@ title: "Skills: Started trailers, run marker, header; runbook"
 priority: P1
 lane: D
 depends_on: [SPEC-002, SPEC-004, SPEC-005]
-status: approved
+status: skipped
 commits: []
 converge: null
 rounds: 0

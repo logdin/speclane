@@ -48,13 +48,13 @@ Timing comes from git commit times plus a `Started:` trailer that skills add to 
 
 | ID | Title | Lane | Depends on | Status |
 |----|-------|------|------------|--------|
-| [SPEC-001](specs/SPEC-001-timeline-data.md) | item_state.timeline(): phase times, runs and wait split | A | — | approved |
-| [SPEC-002](specs/SPEC-002-started-trailer.md) | item_records.py --started trailer | B | — | approved |
-| [SPEC-003](specs/SPEC-003-status-timeline.md) | Status view: text timeline, HTML strip, --pipeline-header | A | SPEC-001 | approved |
-| [SPEC-004](specs/SPEC-004-live-lane-progress.md) | Status view: live lane progress and run marker | A | SPEC-003 | approved |
-| [SPEC-005](specs/SPEC-005-execute-lane-sections.md) | execute.js: lane sections up front, implement/converge, header | C | — | approved |
-| [SPEC-006](specs/SPEC-006-skills-wiring.md) | Skills: Started trailers, run marker, header; runbook | D | SPEC-002, SPEC-004, SPEC-005 | approved |
-| [SPEC-007](specs/SPEC-007-snapshot-timeline.md) | item.state snapshot: compact timeline with size guard | A | SPEC-001 | approved |
+| [SPEC-001](specs/SPEC-001-timeline-data.md) | item_state.timeline(): phase times, runs and wait split | A | — | done |
+| [SPEC-002](specs/SPEC-002-started-trailer.md) | item_records.py --started trailer | B | — | done |
+| [SPEC-003](specs/SPEC-003-status-timeline.md) | Status view: text timeline, HTML strip, --pipeline-header | A | SPEC-001 | done |
+| [SPEC-004](specs/SPEC-004-live-lane-progress.md) | Status view: live lane progress and run marker | A | SPEC-003 | committed |
+| [SPEC-005](specs/SPEC-005-execute-lane-sections.md) | execute.js: lane sections up front, implement/converge, header | C | — | done |
+| [SPEC-006](specs/SPEC-006-skills-wiring.md) | Skills: Started trailers, run marker, header; runbook | D | SPEC-002, SPEC-004, SPEC-005 | skipped |
+| [SPEC-007](specs/SPEC-007-snapshot-timeline.md) | item.state snapshot: compact timeline with size guard | A | SPEC-001 | blocked |
 
 ---
 

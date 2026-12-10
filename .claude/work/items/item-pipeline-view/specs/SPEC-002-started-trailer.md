@@ -4,9 +4,9 @@ title: item_records.py --started trailer
 priority: P0
 lane: B
 depends_on: []
-status: approved
-commits: []
-converge: null
+status: done
+commits: [6a3bfd31edd17aa5f1cef600c44da5fb24ddaa3d]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -53,3 +53,12 @@ Commit message with the flag:  "<subject as today>\n\nStarted: N"     (N = epoch
 - [ ] `claude plugin validate .`
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: write --started 1796860000 produces a commit whose message ends with `Started: 1796860000` and whose trailer prints the value (scripts/item_records.py:145 (with_started), :225 (commit_writes call with with_started), :772 (check_started before writes), :828 (started= passed to write); test_write_adds_the_trailer passes)
+- [x] PASS: finalize --started N and handoff-record --started N carry the same Started: trailer (scripts/item_records.py:345 (finalize passes started to write), :592 (handoff_record uses with_started); tests test_finalize_adds_the_trailer, test_handoff_record_adds_the_trailer pass)
+- [x] PASS: Without --started, the commit message is byte-identical to today's (scripts/item_records.py:145 with_started returns msg unchanged when started is None; three *_without_the_flag_is_unchanged tests pass)
+- [x] PASS: --started that is not a positive integer or is >300s after now exits 1 with error naming --started, nothing written or committed (scripts/item_records.py:132-140 check_started rejects bad values; :772 runs before resolve/writes; test_bad_values_are_refused_before_anything_is_written checks 7 bad values, HEAD unchanged, no phase file, clean tree)
+- [x] PASS: --started on other commands (e.g. redo) is refused as an unknown flag (scripts/item_records.py:496-499 VALUE_FLAGS only lists --started for write/finalize/handoff-record; :518-519 parse raises 'unexpected argument' for unknown --flags; test_other_commands_refuse_the_flag confirms redo/human/decisions)
+- [x] PASS: python3 -m unittest tests/scripts/test_item_records.py passes (Ran 81 tests in 70.619s, OK)
+- [x] PASS: tests/run.sh passes (379 tests discovered, ALL PASS)
+- [x] PASS: claude plugin validate . passes (Validation passed with warnings (author info, icon — no errors))
