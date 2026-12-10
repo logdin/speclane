@@ -87,3 +87,25 @@ Run `wf_4acfb983-ef0`. Reviewers were given the plan's path and read the file. T
 - Specs split: 10 specs, and SPEC-005's prelude test grows to three files in SPEC-006.
 - The execute.js header and the runbook are updated for per-spec mode.
 - `test_v5_invariants_kept` and `test_execute_wave_loop` are named in SPEC-008's acceptance.
+
+---
+
+# Final design review of revision 3 → revision 4
+
+**Date**: 2026-12-09 | **Agents**: blind design (Plan agent, never saw the plan) and alternatives challenge (general-purpose) | **Verdict**: TRIM. The user chose the trimmed shape.
+
+Both agents found the same three things:
+- **"What's left" data already exists.** Every spec commits with a `Spec:` trailer, and execute's state script reports uncommitted `## Files` as `dirty`. The status view only needs to show it during a run.
+- **Rebuilding phase times from history** was the main source of review churn. Recording `Started:` on the commits that skills already make is exact and small.
+- **Per-phase status titles in `/workflows`** freeze at launch. A single header line plus every lane created up front, split into implement and converge, covers the awareness need.
+
+Changes in revision 4:
+- **Removed**:
+  - the shared prelude and routing contract;
+  - the `item-pipeline` draw workflow and `next --draw`;
+  - `pipelineView`;
+  - the finalize `meta.phases` change;
+  - the `Agent-Time` trailer;
+  - the historical spec-check replay with its approve cap and commit cap.
+- **Moved to follow-ups**: per-spec workers (now its own item, judged on resume and isolation merits), a finalize header, and the spec-commit Monitor.
+- **Added**: live lane progress and a run marker in `/speclane:status`, `Started:` trailers, and planned-order implement and converge lane sections.
