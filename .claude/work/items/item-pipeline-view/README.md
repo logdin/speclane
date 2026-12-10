@@ -20,7 +20,7 @@ Timing comes from git commit times plus a `Started:` trailer that skills add to 
 
 **Order with other open PRs**:
 - Lanes A and B change `scripts/item_state.py` and `scripts/item_records.py`, which logdin/speclane#24 also changes. Run them after #24 merges.
-- Lane C changes `workflows/execute.js`. It runs only after logdin/speclane#23 (converge-parallel) merges, and is written against #23's `convergePhase(l)` helper.
+- Lane C changes `workflows/execute.js`. It is written against logdin/speclane#23's `convergePhase(l)` helper. #23 is merged (main 0528590) and is in this branch, so Lane C can run now.
 
 ## Design Decisions
 

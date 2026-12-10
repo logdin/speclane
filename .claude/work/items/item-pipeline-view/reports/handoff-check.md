@@ -1,13 +1,12 @@
 # Hand-off check: item-pipeline-view
 
-**Date**: 2026-12-09 · **Agent**: speclane:handoff-check (its frontmatter pins claude-opus-4-6; no `graderModel` override)
-**Summary**: There are seven draft specs and no blockers. Every spec stands alone, and its interface references match the repo. The one exception is SPEC-005, which targets code from logdin/speclane#23; that PR was unmerged when the check read the repo, and the spec and README flag this. Sizes are within limits, the acceptance criteria are concrete and checkable, and the lane rules hold. The three notes below don't affect approval.
+**Date**: 2026-12-09 · **Agent**: speclane:handoff-check (frontmatter pin claude-opus-4-6; no `graderModel` override) · **Round**: 2
+**Summary**: All 7 draft specs are ready for approval, with no blockers, warnings or notes. Every cited path, line number and symbol matches the current repo, which includes origin/main 0528590 with logdin/speclane#23. Lane order, dependencies and the cross-lane rules are correct. The acceptance criteria are concrete and checkable.
 
-## Notes
-| Spec | Check | Detail | Ref |
-|------|-------|--------|-----|
-| SPEC-005 | interfaces-match-code | When this check ran, `convergePhase()` and the `suite:` labels weren't in the repo; they arrive with #23, which the spec and README flag. **Resolved since**: #23 merged (main 0528590) and was merged into this branch. `convergePhase` is now at `workflows/execute.js:323`, used at :486, :541 and :617. | workflows/execute.js |
-| SPEC-005 | standalone | The harness row says "if #23 didn't already". #23 didn't add it: the harness passes only `(args, agent, log, parallel)`. The spec doesn't give the shape of the `phase` mock or how its calls are recorded. The existing `calls` recording pattern lets a worker infer it. | tests/workflow/harness.mjs:14 |
-| SPEC-004 | standalone | The plan (Decision 3) defines "in progress" as the first approved spec with `dirty` files, else the first approved spec. The spec simplifies this to "the first spec without a trailer commit". The spec's rule is the authoritative one, and its acceptance tests it, but a worker reading `context/PLAN.md` may wonder which rule applies. | specs/SPEC-004-live-lane-progress.md:51 |
+**Clean**: SPEC-001, SPEC-002, SPEC-003, SPEC-004, SPEC-005, SPEC-006, SPEC-007
 
-**Clean**: SPEC-001, SPEC-002, SPEC-003, SPEC-006, SPEC-007
+## Round 1 (superseded)
+Round 1 found no blockers and raised three notes. You asked for them to be fixed, and round 2 confirmed each fix:
+- **SPEC-005**: `convergePhase` was missing because #23 wasn't merged yet. #23 is now merged into the branch, and the Context section cites the real line numbers.
+- **SPEC-005**: the harness `phase` stand-in was underspecified. Interfaces now defines it: recorded calls, with `phases` and `order` added to `run()`'s result.
+- **SPEC-004**: the plan and the spec defined "in progress" differently. The spec now says its rule (first spec without a trailer commit) replaces the plan's wording, and why.

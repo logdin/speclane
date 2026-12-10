@@ -15,10 +15,10 @@ agents:
 
 ## Context
 
-**Starts only after logdin/speclane#23 (converge-parallel) has merged into this branch.** This spec is written against #23's `workflows/execute.js`:
-- `lanePhase(l)` (with LANE_LABEL_MAX = 60);
-- the new `convergePhase(l)`, used by every `suite:`, `converge:` and `fix:` agent;
-- the worker's single `lanePhase(l)` call.
+This spec is written against `workflows/execute.js` as logdin/speclane#23 (converge-parallel) left it. #23 is merged on main (0528590), and that is merged into this branch:
+- `lanePhase(l)` at line 313 (with LANE_LABEL_MAX = 60);
+- `convergePhase(l)` at line 323, used by every `suite:`, `converge:` and `fix:` agent (lines 486, 541, 617);
+- the worker's single `lanePhase(l)` call at line 672.
 
 The `/workflows` panel (rendering spikes, plan "Evidence"):
 - draws sections in the order they are created, if there are no `meta.phases`;
@@ -34,7 +34,7 @@ So this spec creates every lane's sections **before** any agent runs, splits eac
 | Action | Path | Purpose |
 |--------|------|---------|
 | MODIFY | `workflows/execute.js` | `implementPhase`, `convergePhase` body, planned-order sections, `pipelineHeader`; header comment |
-| MODIFY | `tests/workflow/harness.mjs` | Provide a recorded `phase` global, if #23 didn't already |
+| MODIFY | `tests/workflow/harness.mjs` | Add a `phase` global, which the harness doesn't have today (see Interfaces) |
 | MODIFY | `tests/workflow/execute.test.mjs` | Update section assertions, add section-order scenarios |
 | MODIFY | `docs/runbook.md` | The "Lanes" paragraph on `/workflows` groups |
 
@@ -49,6 +49,12 @@ const convergePhase = (l) => `Lane ${l.lane} · converge`
 //   serial: the order the scheduler would run them if every lane finished (first ready lane in input order),
 //           leaving out lanes skipped up front for a missing dependency.
 //   wave:   the wave's runnable lanes, in input order.
+
+// tests/workflow/harness.mjs: the body function also receives `phase`. Each call is recorded in order,
+// interleaved with agent calls, in a list that run() returns alongside `calls`:
+//   phase(title)  → returns undefined; records { kind: 'phase', title }
+//   run(...)      → { ..., calls, phases: string[] /* titles in call order */, order: Array<{kind:'phase',title}|{kind:'agent',label}> }
+// Existing fields of run()'s result keep their shapes, so existing scenarios don't change.
 ```
 
 ## Acceptance

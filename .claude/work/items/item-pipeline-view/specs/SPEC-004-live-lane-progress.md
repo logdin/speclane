@@ -50,6 +50,8 @@ Run line, above the lanes table, only while a marker exists:
 
 **"In progress"**: in each lane named in the marker that is not finished, it is the first spec without a trailer commit. With no marker, no spec is "in progress".
 
+**This rule replaces plan Decision 3's wording** ("the first approved spec with `dirty` files, else the first approved spec"). A lane worker takes the specs in lane order and commits each one before starting the next, so the first spec without a trailer commit is the one being worked on. Uncommitted files aren't needed to find it. `dirty` isn't used here.
+
 ## Acceptance
 
 ### Functional
