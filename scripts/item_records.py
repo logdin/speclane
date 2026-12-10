@@ -259,7 +259,7 @@ def finalize_target(root, item_abs):
     if s.get('state') == 'blocked':
         raise st.Error(f'{s["item"]} is blocked ({s.get("why")}): fix the cause, then '
                        f'/speclane:next {s["item"]} --redo finalize, and finalize again')
-    far = st.elsewhere(root, s)
+    far = st.elsewhere(root, s, item_abs)
     if far:
         where = f'its worktree {far["worktree"]}' if far.get('worktree') else f'branch {far["branch"]} (switch to it)'
         raise st.Error(f'{s["item"]} has got further on branch {far["branch"]}: finalize it in {where}')
@@ -335,7 +335,7 @@ def accept_unverified(root, item_abs, s):
         return None
     if q[0] in st.board_answers(text or ''):    # ADR-0005: a board answer never settles a human gate
         return None
-    if st.elsewhere(root, s):
+    if st.elsewhere(root, s, item_abs):
         return None
     return write(root, item_abs, 'finalize', 'pass', by='human', outputs=dict(
         verdict='unverified', report=prev.get('report') or '', manual='true', question=q[0]),
@@ -350,7 +350,7 @@ def human(root, item_abs):
         return rec or dict(recorded=None, phase='finalize', state=s.get('state'))
     if s.get('state') != 'waiting-on-human' or s.get('phase') != 'intake':
         return dict(recorded=None, phase=s.get('phase'), state=s.get('state'))
-    far = st.elsewhere(root, s)
+    far = st.elsewhere(root, s, item_abs)
     if far:                                     # recording here would fork the item's records
         return dict(recorded=None, phase='intake', state='waiting-on-human', elsewhere=far)
     readme = st.read(os.path.join(item_abs, 'README.md')) or ''
@@ -447,7 +447,7 @@ def approve_lead(root, item_abs, ids):
         raise Refused(errors)
     if (s.get('phase'), s.get('state')) != ('approve', 'active'):
         raise st.Error(f'{slug} is at {s.get("phase")} ({s.get("state")}: {s.get("why")}), not approve (active)')
-    far = st.elsewhere(root, s)
+    far = st.elsewhere(root, s, item_abs)
     if far:
         raise st.Error(f'{slug} has got further on branch {far["branch"]}: approve it there')
     writes = {}
@@ -540,7 +540,7 @@ def handoff_record(root, item_abs, json_file):
         raise st.Error(f'lead mode is off: {lead["why"]} (in lead mode only; otherwise init writes the report)')
     if on_lane_branch(root):
         raise st.Error(f'on lane branch {st.current_branch(root)}: run this from the session worktree')
-    far = st.elsewhere(root, st.reconcile(root, item_abs, cfg))
+    far = st.elsewhere(root, st.reconcile(root, item_abs, cfg), item_abs)
     if far:
         raise st.Error(f'{slug} has got further on branch {far["branch"]}: run this there')
     raw = st.read(json_file)
@@ -608,7 +608,7 @@ def decision(root, item_abs, tier, adr, text):
                            f'`- **Status:**` header line')
         if status != 'Proposed':
             raise st.Error(f'--tier ask needs a Proposed ADR for you to accept or reject; {adr} is {status or "none"}')
-    far = st.elsewhere(root, st.reconcile(root, item_abs, st.load_config(root)))
+    far = st.elsewhere(root, st.reconcile(root, item_abs, st.load_config(root)), item_abs)
     if far:
         raise st.Error(f'{slug} has got further on branch {far["branch"]}: log the decision there')
     today = datetime.date.today().isoformat()
@@ -690,7 +690,7 @@ def defer(root, item_abs, sid, by, reason):
     lanes = git(root, 'for-each-ref', '--format=%(refname:short)', f'refs/heads/speclane/{slug}/').split()
     if lanes:
         raise st.Error(f'lane branch {", ".join(lanes)} exists: merge or prune it before deferring a spec')
-    far = st.elsewhere(root, st.reconcile(root, item_abs, st.load_config(root)))
+    far = st.elsewhere(root, st.reconcile(root, item_abs, st.load_config(root)), item_abs)
     if far:
         raise st.Error(f'{slug} has got further on branch {far["branch"]}: defer it there')
     end = _spec_fm(text, sid)
