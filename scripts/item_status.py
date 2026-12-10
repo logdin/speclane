@@ -16,7 +16,9 @@ Usage (from the repo root, or any directory inside it):
                                                    timeline can't be worked out. Writes no HTML.
   options: --json (print JSON instead of markdown), --html PATH (write the HTML there)
 One item also gets a timeline (item_state.timeline(), read from the winning copy's branch): a "### Timeline"
-block in the markdown and a pipeline strip in the HTML.
+block in the markdown and a pipeline strip in the HTML. Its lanes table gets a Progress column (committed, in
+progress, left) from `Spec:` trailer commits on that branch and its speclane/<item>/* lane branches, and a run
+line while execute's run marker ${TMPDIR}/speclane-run/<item>.json exists (read only; it never affects state).
 Exit 0 when it rendered (whatever the states), 1 on a usage, config or unknown-item error.
 """
 import html
@@ -40,6 +42,8 @@ LEGEND = ('Legend: ✓ passed, ~ waived, ▶ you = waiting on you, ▶ run = rea
 TL_GLYPH = {'done': '✓', 'current': '▶', 'pending': '·', 'waived': '~', 'dropped': '-'}
 TIMELINE_CLASS = {s: 'tl-' + s for s in ('done', 'current', 'pending', 'waived', 'dropped', 'unavailable')}
 HEADER_MAX = 80
+MARKER_STALE = 6 * 3600     # past this age a run marker only says a run may still be active
+NO_PROGRESS = ('done', 'deferred', 'skipped', 'blocked')   # the Status column already says it
 STRIP_MIN = 6           # the smallest strip cell, in percent
 # CSS classes come only from these fixed names, never from repo text.
 STATE_CLASS = {s: s for s in ('waiting-on-human', 'active', 'blocked', 'error', 'dropped', 'done')}
@@ -92,9 +96,72 @@ def model(cur, rows):
                           phase=r.get('phase'), state=r.get('state'), why=why(r), waived=r.get('waived') or {},
                           cells=cells(r), copies=r.get('copies') or [], specs=r.get('specs') or {},
                           lanes=r.get('lanes') or {}))
-        if 'timeline' in r:
-            items[-1]['timeline'] = r['timeline']
+        for k in ('timeline', 'progress', 'run_line'):
+            if k in r:
+                items[-1][k] = r[k]
     return dict(branch=cur, items=items)
+
+
+# ----------------------------------------------------------------------------- live lane progress (SPEC-004)
+def run_marker(item):
+    """Execute's run marker for the item, {"started": int, "lanes": [str]}, or None (missing or not valid)."""
+    try:
+        with open(os.path.join(tempfile.gettempdir(), 'speclane-run', f'{item}.json')) as f:
+            m = json.load(f)
+        if (not isinstance(m, dict) or not isinstance(m.get('started'), int) or isinstance(m.get('started'), bool)
+                or not isinstance(m.get('lanes'), list) or not all(isinstance(x, str) for x in m['lanes'])):
+            return None
+        return m
+    except (OSError, ValueError):
+        return None
+
+
+def trailer_times(root, row):
+    """{spec id: author time of its newest `Spec: <item>/<id>` commit} on the row's branch and the item's lane branches."""
+    item, b = row.get('item'), row.get('branch')
+    ref = f'refs/heads/{b}' if b and b != '(detached)' else 'HEAD'
+    code, out = st.git(root, 'log', ref, f'--glob=refs/heads/speclane/{item}/*', '-F', f'--grep=Spec: {item}/',
+                       '--format=%at%x09%(trailers:key=Spec,valueonly,separator=%x2C)')
+    res = {}
+    for line in out.splitlines() if code == 0 else []:
+        t, _, vals = line.partition('\t')
+        for v in vals.split(','):
+            v = v.strip()
+            if v.startswith(f'{item}/') and t.isdigit():
+                sid = v[len(item) + 1:]
+                res[sid] = max(res.get(sid, 0), int(t))
+    return res
+
+
+def lane_progress(root, row, now):
+    """({spec id: progress text}, run line or None). Read-only: git log and the marker file, nothing else."""
+    specs, lanes = row.get('specs') or {}, row.get('lanes') or {}
+    times = trailer_times(root, row)
+    marker = run_marker(row.get("item"))
+    prog = {}
+    for sid, s in specs.items():
+        if s.get('status') in NO_PROGRESS:
+            prog[sid] = ''
+        elif sid in times:
+            prog[sid] = f'committed {time.strftime("%H:%M", time.localtime(times[sid]))} ({dur(now - times[sid])} ago)'
+        else:
+            prog[sid] = 'left'
+    if not marker:
+        return prog, None
+    parts = []
+    for name in marker['lanes']:
+        ids = (lanes.get(name) or {}).get('specs') or []
+        if not ids:
+            continue
+        has = [k for k in ids if k in times or (specs.get(k) or {}).get('status') in ('done', 'deferred')]
+        nxt = next((k for k in ids if k not in times and (specs.get(k) or {}).get('status') not in NO_PROGRESS), None)
+        if nxt:
+            prog[nxt] = 'in progress'
+        parts.append(f'lane {name} {len(has)}/{len(ids)}' + (f' · next {nxt}' if nxt else ''))
+    age = now - marker['started']
+    if age > MARKER_STALE:
+        return prog, f'a run may still be active (marker {age // 3600}h old)'
+    return prog, ' · '.join([f'execute running {dur(age)}'] + parts)
 
 
 # ----------------------------------------------------------------------------- timeline (data from item_state.timeline)
@@ -249,6 +316,8 @@ def render_md(m, path, one=None):
             out += ['', 'Other copies: ' + ', '.join(f'{md(c["branch"])} ({md(c.get("phase"))}, {md(c.get("state"))})' for c in others)]
         if it['worktree'] and not it['current']:
             out += [f'Worktree: {md(it["worktree"])}']
+        if it.get('run_line'):
+            out += ['', md(it['run_line'])]
         out += ['', *lane_table(it)]
         if 'timeline' in it:
             out += ['', *timeline_lines(it['timeline'])]
@@ -287,10 +356,14 @@ def lane_table(it):
     rows = lane_rows(it)
     if not rows:
         return ['No specs yet.']
-    out = ['| Lane | Worker | Depends on | Spec | Title | Status | Note |', '|---|---|---|---|---|---|---|']
+    if 'progress' in it:
+        out = ['| Lane | Worker | Depends on | Spec | Title | Status | Note | Progress |', '|---|---|---|---|---|---|---|---|']
+    else:
+        out = ['| Lane | Worker | Depends on | Spec | Title | Status | Note |', '|---|---|---|---|---|---|---|']
     for lane, worker, deps, sid, s in rows:
         note = spec_note(s)
-        out.append('| ' + ' | '.join(md(x) for x in (lane, worker, deps, sid, s.get('title'), s.get('status'), note)) + ' |')
+        prog = (it['progress'].get(sid, ''),) if 'progress' in it else ()
+        out.append('| ' + ' | '.join(md(x) for x in (lane, worker, deps, sid, s.get('title'), s.get('status'), note, *prog)) + ' |')
     return out
 
 
@@ -363,15 +436,19 @@ def render_html(m, one=None):
         it = items[0]
         lr = lane_rows(it)
         body.append('<h2>Lanes and specs</h2>')
+        if it.get('run_line'):
+            body.append(f'<p class="run">{e(it["run_line"])}</p>')
         if lr:
-            trs = []
+            trs, has_prog = [], 'progress' in it
             for lane, worker, deps, sid, s in lr:
                 note = spec_note(s)
                 cls = SPEC_CLASS.get(s.get('status'), '')
+                prog = f'<td>{e(it["progress"].get(sid, ""))}</td>' if has_prog else ''
                 trs.append(f'<tr><td>{e(lane)}</td><td>{e(worker)}</td><td>{e(deps)}</td><td>{e(sid)}</td><td>{e(s.get("title"))}</td>'
-                           f'<td class="spec {cls}">{e(s.get("status"))}</td><td>{e(note)}</td></tr>')
+                           f'<td class="spec {cls}">{e(s.get("status"))}</td><td>{e(note)}</td>{prog}</tr>')
             body.append('<div class="wrap"><table><thead><tr><th>Lane</th><th>Worker</th><th>Depends on</th><th>Spec</th><th>Title</th>'
-                        '<th>Status</th><th>Note</th></tr></thead><tbody>' + ''.join(trs) + '</tbody></table></div>')
+                        '<th>Status</th><th>Note</th>' + ('<th>Progress</th>' if has_prog else '') + '</tr></thead><tbody>'
+                        + ''.join(trs) + '</tbody></table></div>')
         else:
             body.append('<p>No specs yet.</p>')
         if 'timeline' in it:
@@ -428,10 +505,15 @@ def main(argv):
             rows = [r for r in rows if r.get('item') == one]
             if not rows:
                 raise st.Error(f'no item {one!r} on any local branch')
-            rows = [dict(rows[0], timeline=item_timeline(root, rows[0], int(time.time())))]
+            now = int(time.time())
+            rows = [dict(rows[0], timeline=item_timeline(root, rows[0], now))]
             if header:
                 print(header_line(rows[0]['timeline']))
                 return 0
+            prog, run_line = lane_progress(root, rows[0], now)
+            rows[0].update(progress=prog)
+            if run_line:
+                rows[0]['run_line'] = run_line
         m = model(cur, rows)
         write_html(path, render_html(m, one))
         if as_json:

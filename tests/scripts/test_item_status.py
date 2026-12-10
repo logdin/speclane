@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from test_scripts import ROOT, S, defer, sh
@@ -386,6 +387,107 @@ class PipelineHeader(Base):
         code, out, _ = run(r.dir, '--html', self.html)                      # the no-item form is unchanged
         self.assertEqual(code, 0)
         self.assertNotIn('Timeline', out)
+
+
+
+# ======================================================================= item-pipeline-view SPEC-004: live lane progress
+THREE = [('A', ['SPEC-001', 'SPEC-002', 'SPEC-003'], 'default', [])]
+
+
+class LiveProgress(Base):
+    def setUp(self):
+        super().setUp()
+        self.tmp = tempfile.mkdtemp(prefix='speclane-tmpdir-')
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.env = dict(os.environ, TMPDIR=self.tmp)
+
+    def item(self, cfg=None):
+        return Item(self, [S('SPEC-001', 'A'), S('SPEC-002', 'A', deps=['SPEC-001']), S('SPEC-003', 'A', deps=['SPEC-002'])], THREE,
+                    cfg=cfg)
+
+    def marker(self, text):
+        os.makedirs(os.path.join(self.tmp, 'speclane-run'), exist_ok=True)
+        open(os.path.join(self.tmp, 'speclane-run', 'fx.json'), 'w').write(text)
+
+    def view(self, r):
+        code, out, err = run(r.dir, '--html', self.html, 'fx', env=self.env)
+        self.assertEqual(code, 0, out + err)
+        rows = {l.split(' | ')[3]: l for l in out.splitlines() if l.startswith('| A | ')}
+        return out, {sid: l.rstrip(' |').rsplit(' | ', 1)[1] if not l.endswith('|  |') else '' for sid, l in rows.items()}
+
+    def state(self, r):
+        g = lambda *a: sh(r.dir, 'git', *a)
+        return g('status', '--porcelain'), g('for-each-ref'), g('rev-parse', 'HEAD')
+
+    def test_committed_in_progress_left_and_run_line(self):
+        r = self.item()
+        r.commit_spec('SPEC-001')
+        t = int(sh(r.dir, 'git', 'log', '-1', '--format=%at').strip())
+        self.marker(json.dumps({'started': int(time.time()) - 1860, 'lanes': ['A']}))
+        before = self.state(r)
+        out, prog = self.view(r)
+        self.assertRegex(prog['SPEC-001'], r'^committed \d\d:\d\d \(\d+m ago\)$')
+        self.assertIn(time.strftime('%H:%M', time.localtime(t)), prog['SPEC-001'])
+        self.assertEqual((prog['SPEC-002'], prog['SPEC-003']), ('in progress', 'left'))
+        self.assertIn('\nexecute running 31m · lane A 1/3 · next SPEC-002\n', out)
+        self.assertLess(out.index('execute running'), out.index('| Lane |'))
+        self.assertIn('| Note | Progress |', out)
+        page = open(self.html).read()
+        self.assertIn('<p class="run">execute running 31m · lane A 1/3 · next SPEC-002</p>', page)
+        self.assertIn('<td>in progress</td>', page)
+        self.assertEqual(self.state(r), before)
+
+    def test_wave_mode_trailer_on_the_lane_branch(self):
+        r = self.item(cfg={'maxParallelLanes': 2})
+        base = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+        sh(r.dir, 'git', 'switch', '-q', '-c', 'speclane/fx/A')
+        r.commit_spec('SPEC-001')
+        sh(r.dir, 'git', 'switch', '-q', base)
+        self.marker(json.dumps({'started': int(time.time()) - 60, 'lanes': ['A']}))
+        before = self.state(r)
+        out, prog = self.view(r)
+        self.assertTrue(prog['SPEC-001'].startswith('committed '), prog)
+        self.assertEqual(prog['SPEC-002'], 'in progress')
+        self.assertIn('lane A 1/3 · next SPEC-002', out)
+        self.assertEqual(self.state(r), before)
+
+    def test_no_marker(self):
+        r = self.item()
+        r.commit_spec('SPEC-001')
+        before = self.state(r)
+        out, prog = self.view(r)
+        self.assertNotIn('execute running', out)
+        self.assertNotIn('in progress', out)
+        self.assertEqual((prog['SPEC-002'], prog['SPEC-003']), ('left', 'left'))
+        self.assertEqual(self.state(r), before)
+
+    def test_stale_marker(self):
+        r = self.item()
+        self.marker(json.dumps({'started': int(time.time()) - 7 * 3600 - 60, 'lanes': ['A']}))
+        before = self.state(r)
+        out, _ = self.view(r)
+        self.assertIn('\na run may still be active (marker 7h old)\n', out)
+        self.assertNotIn('execute running', out)
+        self.assertEqual(self.state(r), before)
+
+    def test_invalid_marker_is_ignored(self):
+        r = self.item()
+        for text in ('{nope', '[]', '{"started": "x", "lanes": ["A"]}'):
+            self.marker(text)
+            before = self.state(r)
+            out, prog = self.view(r)
+            self.assertNotIn('execute running', out)
+            self.assertNotIn('may still be active', out)
+            self.assertNotIn('in progress', out)
+            self.assertEqual(self.state(r), before)
+
+    def test_done_and_blocked_specs_show_no_progress(self):
+        r = Item(self, [S('SPEC-001', 'A', status='done'), S('SPEC-002', 'A', status='blocked', deps=['SPEC-001'], reason='x'),
+                        S('SPEC-003', 'A', deps=['SPEC-002'])], THREE)
+        self.marker(json.dumps({'started': int(time.time()) - 60, 'lanes': ['A']}))
+        out, prog = self.view(r)
+        self.assertEqual((prog['SPEC-001'], prog['SPEC-002']), ('', ''))
+        self.assertEqual(prog['SPEC-003'], 'in progress')
 
 
 if __name__ == '__main__':
