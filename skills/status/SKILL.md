@@ -34,7 +34,8 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_status.py" "{item}"
 Then, as a **non-fatal** step (ADR-0005; without a board it writes nothing and prints `skipped`), with the same `{item}` argument when one was given:
 
 ```bash
-python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/outbox.py" snapshot [{item}]
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/outbox.py" snapshot            # without an item
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/outbox.py" snapshot {item}     # with an item
 ```
 
 Whatever it prints or returns, carry on. Print nothing from it unless its JSON has a `warning`, or stderr has a `speclane: board outbox:` line; then print that one line. It changes nothing in the repo or git state and makes no network call.
