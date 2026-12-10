@@ -621,6 +621,10 @@ await scenario('shared/11: after a fix, a suite result whose HEAD is not the fix
   const { logs, out } = await run(body, { workItem: 'w', settings: SHARED, lanes: [committedLane(3)] }, replies)
   assert(logs.includes('Lane A: shared suite unavailable (HEAD aaaaaaa is not the latest fix commit bbbbbbb); grading one at a time'), JSON.stringify(logs))
   assert(out.lanes[0].finished, 'not finished')
+  const newestFirst = { ...replies, 'fix:A1:1': { ...fixOk('A1'), commits: [fixSha, 'c'.repeat(40)] } }
+  const good0 = { ...newestFirst, 'suite:A:2': suiteOk({ head: fixSha, runs: ['test', 'analyze'].map((k) => run1(k, 0, { log: `/repo/.git/speclane/suite/w/A/${fixSha.slice(0, 12)}-${k}.log` })) }) }
+  const r0 = await run(body, { workItem: 'w', settings: SHARED, lanes: [committedLane(3)] }, good0)
+  assert(r0.logs.filter((l) => l.includes('shared suite green')).length === 2, 'newest-first fix commits: ' + JSON.stringify(r0.logs))
   const good = { ...replies, 'suite:A:2': suiteOk({ head: fixSha, runs: ['test', 'analyze'].map((k) => run1(k, 0, { log: `/repo/.git/speclane/suite/w/A/${fixSha.slice(0, 12)}-${k}.log` })) }) }
   const r2 = await run(body, { workItem: 'w', settings: SHARED, lanes: [committedLane(3)] }, good)
   assert(r2.logs.filter((l) => l.includes('shared suite green')).length === 2, JSON.stringify(r2.logs))
@@ -692,7 +696,9 @@ await scenario('equivalence: 400 random lanes give the same return and fix calls
     for (let k = 1; k <= 12; k++) rep[`suite:A:${k}`] = okSuite
     return rep
   }
+  // Fix shas are `f<n>` (not hex), so no fix-commit HEAD check applies and every round after a fix is shared too.
   let diffs = 0
+  let sharedRounds = 0
   for (let i = 0; i < 400; i++) {
     const n = 1 + Math.floor(rnd() * 7)
     const specs = Array.from({ length: n }, (_, j) => spec(`A${j + 1}`, 'committed', [`s${j}`], Math.floor(rnd() * 3)))
@@ -701,10 +707,13 @@ await scenario('equivalence: 400 random lanes give the same return and fix calls
     for (const cap of [1, 2 + Math.floor(rnd() * 4)]) {
       const res = await run(body, { workItem: 'w', settings: { commands: { test: 't' }, maxParallelGraders: cap }, lanes: [lane('A', specs)] }, replies(n, table), { delays: {} })
       outs.push(JSON.stringify(res.out) + '|' + res.labels.filter((l) => l.startsWith('fix:')).join())
+      if (cap > 1) sharedRounds += res.logs.filter((l) => l.includes('shared suite green')).length
+      if (cap > 1) assert(!res.logs.some((l) => l.includes('shared suite unavailable')), 'a cap>1 round fell back: ' + JSON.stringify(res.logs))
     }
     if (outs[0] !== outs[1]) diffs++
   }
   assert(diffs === 0, `${diffs} lanes differ`)
+  assert(sharedRounds >= 400, `only ${sharedRounds} shared rounds: the cap>1 runs did not exercise shared mode`)
 })
 
 summary('execute.test.mjs')

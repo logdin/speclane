@@ -116,7 +116,7 @@
 //               (none, no HEAD or not the latest fix commit, dirty tree, a run missing,
 //               skipped or naming another command, a log not named after this HEAD): no shared block,
 //               one grader at a time: exactly the original loop.
-//   shared      every shared command exited 0 (or was skipped by its `when`): graders
+//   shared      every shared command ran and exited 0 (a skip by `when` means legacy): graders
 //               in chunks of maxParallelGraders (default 4), in lane order.
 //   shared-red  a shared command failed: one grader at a time, with the logs, so the
 //               first spec in lane order attributes the failure, as before.
@@ -446,11 +446,11 @@ function suitePrompt(l) {
   ].join('\n')
 }
 
-// Why a suite result can't be shared (null when it can). `expectHead`: the latest fix commit, when one is known.
+// Why a suite result can't be shared (null when it can). `expectHead`: the last fix's commits (any order), when known.
 function suiteProblem(l, st, expectHead) {
   if (!st) return 'no result'
   if (typeof st.head !== 'string' || !/^[0-9a-f]{40,64}$/.test(st.head)) return 'no HEAD in the result'
-  if (expectHead && !st.head.startsWith(expectHead)) return `HEAD ${st.head.slice(0, 7)} is not the latest fix commit ${expectHead.slice(0, 7)}`
+  if (expectHead && !expectHead.some((x) => st.head.startsWith(x))) return `HEAD ${st.head.slice(0, 7)} is not the latest fix commit ${expectHead[0].slice(0, 7)}`
   if (st.dirty) return 'uncommitted changes in the tree'
   for (const c of sharedCmds) {
     const x = (st.runs || []).find((y) => y.kind === c.kind)
@@ -535,7 +535,7 @@ async function convergeSpecs(l, ids, r, rounds) {
   const pos = (id) => l.specs.findIndex((x) => x.specId === id)
   let queue = l.specs.filter((s) => ids.includes(s.specId))
   let suite // undefined: no suite run yet for the current HEAD; null: legacy round
-  let expectHead = null // the latest fix commit, which the next suite run must report as HEAD
+  let expectHead = null // the last fix's commits: the next suite run must report one of them as HEAD
   const grade = (s) => agent(convergePrompt(l, s, r, suite), {
     label: `converge:${s.specId}`,
     phase: convergePhase(l),
@@ -635,8 +635,9 @@ async function convergeSpecs(l, ids, r, rounds) {
       queue = l.specs.slice(from).filter((x) => (r.commits[x.specId] || []).length)
       dropAfter(chunk, k, `the ${resp.specId} fix`)
       suite = undefined // HEAD moved: the next round gets a fresh suite run
-      const last = fx.commits[fx.commits.length - 1]
-      expectHead = typeof last === 'string' && /^[0-9a-f]{7,64}$/.test(last) ? last : null
+      // Any of the fix's commits (a worker may list them newest-first); a non-hex or short sha turns the check off.
+      const shas = (fx.commits || []).filter((x) => typeof x === 'string' && /^[0-9a-f]{7,64}$/.test(x))
+      expectHead = shas.length && shas.length === fx.commits.length ? shas : null
       fixed = true
     }
   }
