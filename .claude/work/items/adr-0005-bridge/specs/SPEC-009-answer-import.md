@@ -4,9 +4,9 @@ title: board_answers.py: import answers to open questions
 priority: P0
 lane: A
 depends_on: [SPEC-001, SPEC-006]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [4e07483602074341f44eb56b316c49cc4baa87cd]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -96,3 +96,12 @@ python3 -I scripts/board_answers.py <item-dir>
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: Given Q2 open with a granted user answer in an open thread opened after the entry's date, Then questions.md has the two-line format, committed alone with the right message; item_state lists Q2 in board_answers; one question.answered event in the outbox (tests/scripts/test_board_answers.py:80-96 (test_imports_a_granted_user_answer) verifies exact lines, commit message, board_answers list, and outbox event; scripts/board_answers.py:105-123 (write_answers) and :197-210 (events) implement it)
+- [x] PASS: Given answers from a user without the grant, a service principal, a thread opened before the entry's date, and a thread whose text differs, Then none is imported and skipped names each reason (tests/scripts/test_board_answers.py:103-115 (test_untrusted_answers_are_skipped_with_reasons) checks no_grant, not_user, stale, text_mismatch, no open thread, no answer; scripts/board_answers.py:68-83 (check) and :162-175 (run loop))
+- [x] PASS: Given an answer containing ok\n- [ ] Q9: fake, control/format chars, Then the written answer is one line with no Cc/Cf characters and open_questions is unchanged except Q2 is gone (tests/scripts/test_board_answers.py:126-137 (test_sanitised) verifies single line, no Cc/Cf, open_questions unchanged; scripts/board_answers.py:45-55 (sanitise) implements the five-step sanitisation)
+- [x] PASS: Given an open (finalize, ...) question and board answer accept, Then it is skipped as a human gate; Given the same entry with source: board continuation, Then item_records.py human records nothing (tests/scripts/test_board_answers.py:139-146 (test_human_gate_is_never_imported) and tests/scripts/test_item_records.py:307-316 (test_board_answer_never_records_a_manual_pass); scripts/board_answers.py:149 and scripts/item_records.py:336)
+- [x] PASS: Given questions.md with an uncommitted edit or the item further on another branch, Then nothing is written and skipped[*] says why; Given the entry was answered in the file after the fetch began, Then it is kept_file (tests/scripts/test_board_answers.py:148-165 (test_refusals) and :167-176 (test_the_file_wins); scripts/board_answers.py:100-103 (dirty), :143-145, :183-187)
+- [x] PASS: Given no board, Then it prints skipped and opens no connection; Given the fake board in 500 mode, Then it exits 0 with one warning and writes nothing (tests/scripts/test_board_answers.py:178-193 (test_no_board_and_failures); scripts/board_answers.py:128-133 (no board/creds), :178-180 (BoardError catch))
+- [x] PASS: tests/run.sh exits 0 (Background task btfs70jil completed with exit code 0; 311 tests OK; also confirmed via python3 -m unittest discover)
+- [x] PASS: claude plugin validate . exits 0 (Ran claude plugin validate . — output: 'Validation passed with warnings' (only an icon warning, not a failure))

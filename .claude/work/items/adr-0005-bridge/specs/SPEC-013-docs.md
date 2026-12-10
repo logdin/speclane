@@ -4,9 +4,9 @@ title: Docs: ADR-0005 amendment, runbook, CHANGELOG, README, SPEC-009 prose
 priority: P1
 lane: A
 depends_on: [SPEC-010, SPEC-011]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [c2cf896c5ee17e66f873c069f3c15b3ad997475a]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -72,3 +72,10 @@ Plan "Contract rulings", needs-decisions 1–5, Decision 11 and "Rollout".
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: ADR-0005 diff only adds lines after the last line on origin/main, containing all required strings: question id regex, outbox.lock, 255, application/json, Sec-Fetch-Site, observed, SPECLANE_BOARD_URL, and item in the branch.gone id rule (git diff origin/main -- docs/adr/0005-board-is-a-view-and-an-answer-source.md: no removed lines (grep '^-[^-]' empty), all 8 required strings present in added lines)
+- [x] PASS: docs/runbook.md has a ## Board section naming SPECLANE_BOARD_URL, SPECLANE_BOARD_CLIENT_ID, SPECLANE_BOARD_CLIENT_SECRET, --backfill, ingest and git revert -m 1, and does not contain .env (docs/runbook.md:66-81 — Board section at line 66; all 6 required strings present; grep '.env' returns 0 matches)
+- [x] PASS: CHANGELOG.md Unreleased section names board_ship.py, board_answers.py and outbox.py (CHANGELOG.md:7-9 — outbox.py on line 7, board_ship.py on line 8, board_answers.py on line 9)
+- [x] PASS: SPEC-009 diff changes no line between the two --- frontmatter markers; body contains outbox.py and no longer contains 'Blocked on' (git diff origin/main -- SPEC-009: hunks start at lines 15, 25, 36 (frontmatter ends at line 14); body has outbox.py in the replacement line; grep 'Blocked on' returns empty)
+- [x] PASS: tests/run.sh exits 0 (tests/run.sh output: 22 static tests OK, 41+9 workflow harness passed, 311 embedded script tests OK, 4 examples PASS; exit code 0)
+- [x] PASS: claude plugin validate . exits 0 (claude plugin validate . output: 'Validation passed with warnings' (only an icon warning, not a failure); exit code 0)

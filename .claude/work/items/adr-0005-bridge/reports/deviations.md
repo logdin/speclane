@@ -1,0 +1,9 @@
+
+## 2026-12-09 · lane A
+
+| Spec | What | Why | Paths |
+|------|------|-----|-------|
+| SPEC-004 | The `/speclane:next` §1 qualifier first said the inbox "makes no network call" (SPEC-004 wording). SPEC-010 then changed it to say the inbox ships to the board, because SPEC-010 adds board_ship.py to §1. The runbook status line says only `/speclane:status` makes no network call. | The SPEC-004 wording would become false once SPEC-010 adds shipping to §1. | skills/next/SKILL.md, docs/runbook.md |
+| SPEC-007 | The test hook that runs inside the fake board's ingest handler (a line appended mid-run, a board that dies on the second batch) is a FakeBoard subclass in tests/scripts/test_board_ship.py. fake_board.py was not changed for it. | fake_board.py is not in SPEC-007's ## Files, and a subclass gives the same handler-level hook. | tests/scripts/test_board_ship.py |
+| SPEC-009 | tests/scripts/fixtures/board_answers.json was not modified. The extra cases (no grant, service principal, stale thread, text mismatch, no thread, no answer, human gates, sanitiser vectors) are built in tests/scripts/test_board_answers.py and passed to FakeBoard(answers=...). | The spec allows fixture changes "if needed". Building the cases in the test keeps each one next to its assertion. | tests/scripts/test_board_answers.py |
+| SPEC-002 | The full tests/run.sh was not run after every spec, because it takes about 8 minutes. Every spec got its targeted test modules, the static tests and `claude plugin validate .`. The full suite ran after SPEC-001, after SPEC-004 (SPEC-005 edits were in progress during that run), after SPEC-010, and at the final HEAD c2cf896 after SPEC-013. Every full run exited 0; at final HEAD all 311 embedded-script tests passed. | Time. Each spec added new modules or isolated edits, and the final full run at HEAD covers every spec. |  |

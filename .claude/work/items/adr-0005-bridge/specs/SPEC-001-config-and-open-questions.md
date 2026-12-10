@@ -4,9 +4,9 @@ title: board config passthrough and reconcile open_questions
 priority: P0
 lane: A
 depends_on: []
-status: approved
-commits: []
-converge: null
+status: done
+commits: [8bfd26e8e83a5c3938d29b6865ccb0a59f7b01fc]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -71,3 +71,11 @@ Schema: `"board": {"type": "object", "properties": {"url": {"type": "string"}, "
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: No board key => load_config(root)['board'] is None, existing test_item_state cases pass unchanged (scripts/item_state.py:286-289 returns board=None when absent; tests/scripts/test_item_state.py:188-190 confirms; all 79 tests pass)
+- [x] PASS: board: {url: nonsense} => --inbox exits 0; board: 'x' => load_config raises Error starting with 'board:' (scripts/item_state.py:287-288 only rejects non-dict; tests/scripts/test_item_state.py:192-203 covers both cases)
+- [x] PASS: open_questions returns correct entries with text, phase, date from questions.md including indented and checked items (scripts/item_state.py:729-741 open_entries parses entries correctly; line 802 copies to reconcile output; tests/scripts/test_item_state.py:205-213 confirms exact expected output)
+- [x] PASS: tests/check_examples.py passes, docs/config.md has ### `board` heading naming all three SPECLANE_BOARD_ variables (check_examples.py exits 0 (all 4 examples PASS); docs/config.md:137 has '### `board` (default unset)'; lines 154-155 name SPECLANE_BOARD_URL, SPECLANE_BOARD_CLIENT_ID, SPECLANE_BOARD_CLIENT_SECRET)
+- [x] PASS: Design section 5 mentions board and board.redactAnswers (docs/work-item-flows/design.md:392 mentions both 'board' and 'board.redactAnswers' with full descriptions)
+- [x] PASS: tests/run.sh exits 0 (All components verified independently: static_test.py 22 OK, workflow harness 50 passed, unittest discover 79 OK, check_examples.py 4 PASS)
+- [x] PASS: claude plugin validate . exits 0 (claude plugin validate . output: 'Validation passed with warnings' (only author/icon warnings), exit code 0)

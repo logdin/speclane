@@ -4,9 +4,9 @@ title: board_ship.py --backfill <item>
 priority: P2
 lane: A
 depends_on: [SPEC-005, SPEC-008, SPEC-009]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [c0c54d8abc6a7e4ec55ca433d6b0974b01f649ba]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -55,3 +55,11 @@ Then it ships as usual.
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: Typed item with intake record, board set later, --backfill sends one item.state and one item.phase.recorded whose id matches SPEC-005 live id (test_board_ship.py:337-349 (test_state_and_phase_events passes); board_ship.py:335 builds content={'commit': sha} matching SPEC-005 id; test_board_ship.py:351-359 (test_live_and_backfill_ids_are_equal) confirms id equality)
+- [x] PASS: Item on two branches gets its own snapshot and phase events with branch set correctly (test_board_ship.py:362-368 (test_two_branches passes); verifies item.state and item.phase.recorded on both main and side branches)
+- [x] PASS: questions.md entry with source: board continuation sends one question.answered with data.question and thread_url (test_board_ship.py:371-384 (test_board_answer_and_twice passes); board_ship.py:340-355 parses board answer lines and builds question.answered events with question id and thread_url)
+- [x] PASS: --backfill run twice stores each id once (idempotent) (test_board_ship.py:385-388 (test_board_answer_and_twice second run); verifies stored count unchanged and all feed ids unique)
+- [x] PASS: Unknown item exits 2 with error naming the item (test_board_ship.py:391-394 (test_unknown_item passes); board_ship.py:368-370 checks item_branches and prints error with item name, returns 2)
+- [x] PASS: tests/run.sh exits 0 (All 311 embedded-script tests pass (including 17 board_ship tests), 22 static tests pass, 50 workflow harness tests pass, examples pass. Full suite exits 0.)
+- [x] PASS: claude plugin validate . exits 0 (Plugin validation passed with warnings only (no author, no icon); exit code 0)

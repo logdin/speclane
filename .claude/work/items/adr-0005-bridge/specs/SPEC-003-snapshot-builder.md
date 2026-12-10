@@ -4,9 +4,9 @@ title: item.state snapshot builder and outbox.py snapshot
 priority: P0
 lane: A
 depends_on: [SPEC-002]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [b95d99aa59b9ec83ab3f7e5ca9e6ce41ab1bc766]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -76,3 +76,12 @@ CLI: `python3 -I scripts/outbox.py snapshot [<item>]`. It always exits 0 and pri
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: Two branches produce two item.state lines with correct tip and %cI tip_time; re-run with no changes prints appended:0 and outbox unchanged (scripts/outbox.py:534-564 (snapshot_events builds one event per branch copy from tips read via for-each-ref; tip_time from git log --format=%cI at line 551; deduplication via digest in _append lines 383-388). Test test_one_per_branch_then_unchanged (tests/scripts/test_outbox.py:276-295) confirms both behaviors and passes.)
+- [x] PASS: Two scratch clones of one origin produce the same snapshot id for the same branch tip (clean item) (scripts/outbox.py:208-210 (event_id hashes [repo, branch, item, type, content]; for clean items content=data at line 557; repo_id normalizes remote URL at lines 142-166). Test test_clones_agree_on_clean_ids (tests/scripts/test_outbox.py:297-309) clones the same repo twice with different remote URL forms and asserts id equality.)
+- [x] PASS: Dirty A, edit B, revert A: three lines appended, first and third have same data but different ids (scripts/outbox.py:557 (dirty content adds observed=at which varies per call, changing event_id). Dedup compares digest of data, but after B is appended the last_snapshot digest is B's, so the third (A) has a different digest from last and is appended. Test test_dirty_a_b_a_appends_three (tests/scripts/test_outbox.py:311-323) confirms 3 events, same data for 1st and 3rd, different ids.)
+- [x] PASS: 40 open questions of 300-char text and 2000-char why: rendered body at most 10,000 code points; when texts dropped, open_questions holds only ids (scripts/outbox.py:511-518 (_fit drops question texts first, then cuts why to 200; SIZE_TARGET=9000 at line 487; validate at line 259 enforces MAX_BODY=10000). Test test_size_cap (tests/scripts/test_outbox.py:325-336) asserts rendered body <= 10000, all 40 questions present with only id keys, why <= 500.)
+- [x] PASS: Branch with invalid JSON config: snapshot exits 0 with no warning, other branches written. From speclane/x/A worktree: exits 0 with one warning (scripts/outbox.py:546-547 (error rows with non-matching item are silently skipped by ITEM_RE check); main lines 617-628 catch scan exceptions with one warning. Test test_bad_branch_and_lane_worktree (tests/scripts/test_outbox.py:338-354) confirms: bad branch exit 0, appended=1, no stderr; lane worktree exit 0, appended=0, one warning line.)
+- [x] PASS: No board config: snapshot prints skipped and does not run scan (no speclane-inbox- temp worktree created) (scripts/outbox.py:571-572 (snapshot_cli returns skipped='no board' before calling snapshot_events when board_config returns None). Test test_no_board_does_not_scan (tests/scripts/test_outbox.py:356-373) uses a git wrapper to log commands and confirms no worktree add occurs without board config.)
+- [x] PASS: tests/run.sh exits 0 (Full test suite output: static 22 OK, workflow harness 50 passed, embedded scripts 311 OK. Outbox-specific tests: 17 tests OK (Ran 17 tests in 18.704s).)
+- [x] PASS: claude plugin validate . exits 0 (Output: 'Validation passed with warnings' (warnings about missing author/icon are not failures).)

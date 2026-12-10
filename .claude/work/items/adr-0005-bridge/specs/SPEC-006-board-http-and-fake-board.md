@@ -4,9 +4,9 @@ title: board_http.py, fake board and golden event fixtures
 priority: P0
 lane: A
 depends_on: [SPEC-002]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [809daa93a3e6c56bb6834b423095aac69ae1d5a3]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -80,3 +80,11 @@ def request(cfg, creds, method, path, body=None, query=None, timeout=15) -> dict
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: credentials() returns None when SPECLANE_BOARD_URL is unset or set to another origin; returns the (id, secret) pair when it equals the config URL apart from a trailing / (board_http.py:51-59 (normalise_origin strips trailing /); test_board_http.py:51-62 covers all branches)
+- [x] PASS: In redirect mode request raises kind=='auth' and the second board logged no request; html mode is auth; 500 mode is network; a 415 is client with code=='unsupported_media_type' (board_http.py:66-68 (_NoRedirect), :87-93 (_status_error); test_board_http.py:100-128 covers all four modes)
+- [x] PASS: A POST through request reaches the fake board with content-type: application/json and no Origin or Sec-Fetch-Site header; the fake board returns 415 for a body sent as text/plain (board_http.py:99-104 (headers built without Origin/Sec-Fetch); test_board_http.py:88-98 (post_headers), :113-119 (415 for text/plain))
+- [x] PASS: Given secrets id-SECRET1 and sec-SECRET2, neither string appears in any exception's str() or in captured stdout or stderr across all error paths (test_board_http.py:22 (CID/SECRET constants), :74-78 (tearDown asserts no leaks in str/repr/stdout/stderr); board_http.py never includes header values in messages)
+- [x] PASS: Each golden event in fixtures/board_events.json passes outbox.event() re-validation, the fake board's checks, and the recorded id and body length (test_board_http.py:146-157 (test_golden_events): validates event_id, outbox.validate, body_length for both outbox and fake_board, posts all events accepted; line 148 confirms non-ASCII presence)
+- [x] PASS: tests/run.sh exits 0 (tests/run.sh exited with code 0: ALL PASS (22 static, 50 workflow, 311 embedded, 4 examples))
+- [x] PASS: claude plugin validate . exits 0 (claude plugin validate . output: 'Validation passed with warnings' (only ICON_MISSING warning, not an error))

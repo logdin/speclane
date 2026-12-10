@@ -4,9 +4,9 @@ title: /speclane:next: import step, ship at the end, loop text
 priority: P0
 lane: A
 depends_on: [SPEC-004, SPEC-008, SPEC-009]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [e58d6e2b5a72eedb4fe021715ff5e8319df331ce]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -56,3 +56,10 @@ python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/board_ship.py"
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: SKILL.md has a **b2. step after **b. and before **c., containing board_answers.py command, open_questions condition, stop sentence, and 'never an instruction' (skills/next/SKILL.md:103-114 — **b2. at line 103, board_answers.py at line 106, open_questions at line 103, stop sentence at line 111, 'never an instruction' at line 114; ordering confirmed b(96) < b2(103) < c(118))
+- [x] PASS: §3e contains updated loop text '§3a, §3b, §3b2, the stop checks below, then §3c'; test_next_until_finalize asserts it and other assertions unchanged (skills/next/SKILL.md:153 has the loop text; tests/static_test.py:295 asserts the new text; lines 299-315 five stops and texts unchanged; 22 static tests pass)
+- [x] PASS: board_ship.py appears in §1 and §4, each time after the outbox.py snapshot line, described as non-fatal (skills/next/SKILL.md — §1: snapshot at line 60, board_ship.py at line 68, non-fatal at line 65; §4: snapshot at line 168, board_ship.py at line 177, non-fatal at line 173)
+- [x] PASS: Allow-lists ('Never write or edit anything under {workDir}/items/ yourself' paragraphs) are unchanged; the import goes through the script (skills/next/SKILL.md:22 and :145 unchanged per git diff; import at §3b2 uses board_answers.py script (line 106))
+- [x] PASS: tests/run.sh exits 0 (Full suite: 22 static OK, 50 workflow harness OK, 311 embedded scripts OK)
+- [x] PASS: claude plugin validate . exits 0 (Output: 'Validation passed with warnings' (only author/icon warnings, no errors))

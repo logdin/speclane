@@ -4,9 +4,9 @@ title: outbox.py core: config, files and lock, envelope, ids, lane CLI
 priority: P0
 lane: A
 depends_on: [SPEC-001]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [d08d0d9bf465468f7009b93ee58b154771f7864a]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -90,3 +90,12 @@ def update_state(root, fn) -> dict                    # fn(state) -> state; {"v"
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: No board config -> lane CLI exits 0 with skipped, speclane dir not created (scripts/outbox.py:605-606 (board_config None -> skipped='no board'), line 628-629 (always exits 0); tests/scripts/test_outbox.py:65-73 (test_no_board_writes_nothing asserts exit 0, skipped, no dir))
+- [x] PASS: Two processes each append 200 events while a third compacts -> all 400 lines present; lock held 6s -> append returns 0 with exactly one warning line (tests/scripts/test_outbox.py:96-116 (test_parallel_appends_survive_compaction: 2 procs x 200 events + compactor, asserts 400 lines); tests/scripts/test_outbox.py:118-139 (test_lock_timeout_drops_with_one_warning: holds lock 6s, asserts append returns 0, exactly 1 warning line starting 'speclane: board outbox:'). Code: scripts/outbox.py:273-298 (fcntl LOCK_EX with LOCK_NB polling up to 5s), line 401-410 (best-effort append catches Exception, calls warn once).)
+- [x] PASS: repo_id normalizes three URL forms to github.com/logdin/speclane, ghp_secret in no output; local repo_id is local: + 16 hex, same from main and linked worktree (Direct verification: normalise_remote produces 'github.com/logdin/speclane' for all three URLs. tests/scripts/test_outbox.py:143-151 (test_remote_forms: all three URLs, asserts ghp_secret absent); tests/scripts/test_outbox.py:153-162 (test_local_repo_same_from_a_linked_worktree: local: + 16 hex, equal from main and linked worktree).)
+- [x] PASS: event() raises Invalid for each bad case (255+ byte branch, \x01 branch, item Bad, repo 4-segment, question id with backtick/semicolon, at without offset, tip_time 25h ahead); accepts 255-byte multi-byte branch; event_id stable and 64 hex (tests/scripts/test_outbox.py:179-189 (test_invalid: all cases raise Invalid); tests/scripts/test_outbox.py:191-200 (test_valid: 'é'*127+'a' = 255 bytes accepted, event_id is 64 hex and stable). Code: scripts/outbox.py:225-260 (validate checks all conditions).)
+- [x] PASS: Non-JSON line in outbox -> read_pending returns it in second list; remove keeps other lines and writes rejected file; corrupt outbox.state becomes .bad, update_state returns v:1 (tests/scripts/test_outbox.py:203-222 (test_bad_lines_remove_and_rejected: bad line in second list, remove writes rejected file with reason/line/at); tests/scripts/test_outbox.py:224-239 (test_corrupt_state_moved_aside: broken JSON and v:2 both renamed to .bad, update_state returns v:1). Code: scripts/outbox.py:334-353 (_read_state renames bad file, returns empty_state).)
+- [x] PASS: board_config returns None with one warning for URLs with user info, query, path, or http on public host; strips trailing / (tests/scripts/test_outbox.py:243-260 (test_board_config: bad URLs return None with 1 warning line; trailing / stripped; http://localhost and 127.0.0.1 accepted). Code: scripts/outbox.py:86-131 (normalise_origin rejects user info/query/path/http-public, strips trailing /; board_config warns once and returns None).)
+- [x] PASS: tests/run.sh exits 0 (tests/run.sh ran: 311 embedded-script tests OK, 22 static tests OK, 50 workflow harness tests OK, all examples pass. Exit 0.)
+- [x] PASS: claude plugin validate . exits 0 (claude plugin validate . output: 'Validation passed with warnings' (only cosmetic warnings about author/icon, no errors). Exit 0.)

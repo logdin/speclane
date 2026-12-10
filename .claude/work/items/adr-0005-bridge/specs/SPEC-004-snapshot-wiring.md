@@ -4,9 +4,9 @@ title: Snapshot steps in /speclane:status and /speclane:next
 priority: P1
 lane: A
 depends_on: [SPEC-003]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [cbc8dd2d45d6d0013085e5a6f3c0a9afc1f050a0]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -60,3 +60,11 @@ The status skill's `allowed-tools` stay `[Read, Bash]`.
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: skills/status/SKILL.md contains outbox.py snapshot command, description no longer ends with bare Read-only, says changes nothing in the repo or git state (skills/status/SKILL.md:3 (description field) and :37 (outbox.py snapshot command))
+- [x] PASS: test_status_skill_is_read_only asserts allowed-tools == ['Read', 'Bash'], outbox.py snapshot line, and makes no network call phrase (tests/static_test.py:146 (allowed-tools), :150 (outbox.py snapshot), :151 (makes no network call), :152 (not Read-only), :153 (changes nothing in repo or git state))
+- [x] PASS: skills/next/SKILL.md §1 and §4 each contain outbox.py snapshot command and non-fatal; §1 no longer says bare 'the inbox changes nothing.' (skills/next/SKILL.md:57-60 (§1 snapshot, non-fatal), :73 (qualified wording, not bare), :165-169 (§4 snapshot, non-fatal))
+- [x] PASS: The runbook's status bullet says snapshots go to the outbox only with a board configured (docs/runbook.md:34 — 'Snapshots go to the outbox only with a board configured (ADR-0005)')
+- [x] PASS: Every existing tests/static_test.py assertion on §3e (test_next_until_finalize) still passes unchanged (SPEC-004 commit (cbc8dd2) did not touch test_next_until_finalize; the one later change (§3b → §3b2) is by SPEC-010 (e58d6e2). All 22 tests pass at HEAD.)
+- [x] PASS: tests/run.sh exits 0 (python3 -I tests/static_test.py -v: Ran 22 tests in 0.077s, OK)
+- [x] PASS: claude plugin validate . exits 0 (claude plugin validate . output: 'Validation passed with warnings' (only an icon warning, no errors))

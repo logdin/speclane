@@ -4,9 +4,9 @@ title: branch.gone and the forward-only shipped record
 priority: P1
 lane: A
 depends_on: [SPEC-007]
-status: approved
-commits: []
-converge: null
+status: done
+commits: [72a0d30681f63b819a859e33d8dbbb4c32e98ada]
+converge: pass
 rounds: 0
 blocked_reason: null
 agents:
@@ -55,3 +55,11 @@ The summary's `gone` field counts `branch.gone` events accepted in the run.
 - [ ] `claude plugin validate .` exits 0
 
 ### Converge Checklist
+<!-- converge 2026-12-09, round 0 -->
+- [x] PASS: Deleted branch b2 gets one branch.gone accepted, shipped drops b2, re-run sends nothing (tests/scripts/test_board_ship.py:239-254 (test_deleted_branch_gets_one_gone); scripts/board_ship.py:195-224 (gone method), 165-184 (applied drops shipped entry))
+- [x] PASS: Two items on one deleted branch produce two branch.gone events with different ids (tests/scripts/test_board_ship.py:256-265 (test_two_items_on_one_deleted_branch); scripts/board_ship.py:209-216 iterates known keys which include item, so fx\tb2 and fy\tb2 are separate)
+- [x] PASS: Remote branch refs/remotes/origin/b2 present prevents branch.gone (tests/scripts/test_board_ship.py:267-276 (test_remote_branch_keeps_it); scripts/board_ship.py:186-193 refs() collects both refs/heads and refs/remotes/origin, line 211 checks branch in live)
+- [x] PASS: shipped never moves backwards: older snapshot accepted later keeps newer tip; branch.gone carries the newer tip (tests/scripts/test_board_ship.py:278-291 (test_shipped_never_moves_backwards); scripts/board_ship.py:178 entry_order(new) > entry_order(shipped[k]) guard)
+- [x] PASS: Branch deleted before first ship: pending snapshot not sent, branch.gone with that tip accepted (tests/scripts/test_board_ship.py:293-306 (test_branch_deleted_before_its_first_ship); scripts/board_ship.py:238-242 held snapshots excluded from ship, passed to gone(); line 206-207 adds them to known, line 222 removes them)
+- [x] PASS: tests/run.sh exits 0 (Test output: static 22 OK, workflow harness 41+9 passed, embedded scripts 311 OK)
+- [x] PASS: claude plugin validate . exits 0 (Output: Validation passed with warnings (warnings are about missing author/icon, not errors))
