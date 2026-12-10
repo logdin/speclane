@@ -31,7 +31,7 @@ For plan-driven, multi-spec work. The main session plans; workers implement one 
 - The phase comes from `scripts/item_state.py`, never from memory. Items without a `type` (all items today) follow the legacy flow: spec → approve → execute → finalize. A finalized legacy item counts as done once `reports/validation-*.md` exists.
 - `/speclane:next {item} --redo {phase}` deletes a recorded phase's result and every later one, so it runs again. Derived phases (`spec`, `approve`, `execute`) keep no record; a blocked spec unblocks as in "State" below.
 - If the item has got further on another branch, `next` refuses and names that branch: run it there.
-- `/speclane:status` shows every item on every local branch, one column per phase, waiting on you first, and writes an HTML copy to `${TMPDIR}/speclane-status.html`. `/speclane:status {item}` adds its lanes and specs. It reads what the inbox reads and changes nothing.
+- `/speclane:status` shows every item on every local branch, one column per phase, waiting on you first, and writes an HTML copy to `${TMPDIR}/speclane-status.html`. `/speclane:status {item}` adds its lanes and specs. It reads what the inbox reads and changes nothing in the repo or git state. Snapshots go to the outbox only with a board configured (ADR-0005): then it appends `item.state` snapshots to the outbox under the git dir (`.git/speclane/`), as the inbox does, and makes no network call. Without a board, nothing is written.
 - For an item whose README sets `type`, `/speclane:init {item}` fills the existing folder: it keeps the README frontmatter and anything already in the folder. Then `/speclane:finalize` commits its reports with a `phases/finalize.md` record. The verdict comes from the gate commands alone: `pass`, `fail`, or `unverified` when none are configured. `unverified` asks you in `questions.md`; answer `→ accept` for a manual pass. Reviewer and verifier findings are advisory and show on the report's Verdict line.
 - Typed flows (`bug`, `chore`, `feature` …) and their phases are in `docs/work-item-flows/`. Their own phases (intake, diagnose, the spec drafter, decide, review, deploy) arrive over the next releases; until then `next` says which release brings them.
 
@@ -62,6 +62,23 @@ Opt-in, per type (ADR-0006). After you accept an item's doc set, the lead (the s
 - **The ask path**: for a `--tier ask` decision the lead writes a new Proposed ADR first. It numbers it one more than the highest `NNNN-*.md` in the repo's `docs/adr/` or under the item's `docs/`, copies the bundled `skills/init/adr-template.md` to `docs/adr/NNNN-<slug>.md` at the repo root, fills it in keeping `- **Status:** Proposed`, and runs `decision … --tier ask --adr ADR-NNNN`, which commits the ADR with the decision and the open question. If `decision` refuses, the lead deletes the file. It never edits an existing ADR. **You answer** by setting the ADR's status to `Accepted` or `Rejected`, then closing the question. Numbers are picked per branch, so two items on different branches can pick the same `NNNN`: check for a clash before merging, and renumber the later one.
 - **Run `decision` (and every lead writer) from the session worktree**, on the item's branch. They refuse on a `speclane/` lane branch and when the item has got further on another branch.
 - **What stays yours**: `/speclane:finalize` (its Sonnet pin applies only when you start it), merging (and pushing, PRs, deploy), anything under an ask-tier ADR (an ADR whose header says `- **Tier:** ask`), approving `refactor` specs, and the decide record itself.
+
+## Board
+
+Opt-in ([ADR-0005](adr/0005-board-is-a-view-and-an-answer-source.md)). With `board` set in `.claude/speclane.json`, speclane feeds an agent board through a local outbox and imports answers to open questions from it. Without it, nothing is written and no network call is made.
+
+- **What is sent, and when.** `/speclane:next` and `/speclane:status` append an `item.state` snapshot per item and branch (unchanged ones are not appended again); every record `item_records.py` writes appends `item.phase.recorded`; imported answers append `question.answered`; lane events come through `scripts/outbox.py lane`. `scripts/board_ship.py` sends the outbox to the board's `POST /v1/ingest` at the end of `/speclane:next` (inbox and item), at the end of `/speclane:execute`, or by hand. It also sends `branch.gone` for a branch deleted locally and on `origin`. Shipping is non-fatal: on a failure everything stays queued for the next run.
+- **Answers.** `/speclane:next {item}` imports board answers to the item's open questions (step §3b2) into `questions.md`, committed, then stops so you see them before any phase acts on them. Only a user who holds the post grant, in the question's current open thread, counts; a human gate (finalize's no-gate question, `decision --tier ask`) is never settled from the board.
+- **Board side (you, as board owner).** Create a Cloudflare Access service token, map it to a person on the board (otherwise every request gets 403 `unmapped_principal`), and grant it `ingest` on `<repo>/` (for example `github.com/logdin/speclane/`).
+- **Your environment (you).** Export three variables from your shell profile or a secrets manager, never in the repo or in `.claude/speclane.json`:
+  - `SPECLANE_BOARD_URL`: the board origin you trust;
+  - `SPECLANE_BOARD_CLIENT_ID` and `SPECLANE_BOARD_CLIENT_SECRET`: the service token.
+
+  They are sent only when `SPECLANE_BOARD_URL` equals the origin of `board.url`. Without them, shipping and import say so in one line and skip; the outbox keeps filling.
+- **The config key.** `"board": {"url": "https://<your board>", "redactAnswers": false}` ([config](config.md#board-default-unset)). `redactAnswers: true` keeps answer text out of `question.answered` events.
+- **Items already in flight.** `python3 -I scripts/board_ship.py --backfill <item>` (`scripts/` is the plugin's folder) appends a current snapshot, the item's phase records and its board answers for every local branch that holds it, then ships. It can't rebuild `question.asked`, `lane.*` or `run.summary`.
+- **Files.** Under the git common dir (`$(git rev-parse --git-common-dir)/speclane/`): `outbox.jsonl` (events not yet accepted), `outbox.rejected.jsonl` (events the board refused for good, with the reason), `outbox.state` (what was shipped, the last snapshot digests, the last run) and `outbox.lock`. They never enter the repo.
+- **Rollback.** Remove `board` from `.claude/speclane.json`, or unset `SPECLANE_BOARD_URL`: every network call stops at once. To remove the code, `git revert -m 1 <merge commit>`; the files under `.git/speclane/` are inert without it and can be deleted.
 
 ## State
 
@@ -118,6 +135,8 @@ Off by default. Set `maxParallelLanes` in `.claude/speclane.json` to 2 or more (
 
 **Don't edit the main tree during a parallel run.** The skill snapshots the main tree before each wave and compares after it; a change no single lane's `## Files` accounts for stops every lane of the wave (`ambiguous`) and nothing merges. The paths are printed, never discarded.
 
+**Don't commit on the main tree's branch during a wave either.** The snapshot also records the branch's HEAD. Before merging, the skill checks the commits made on that branch since then (leaving out its own merges): one that touches a path a lane of the wave owns (its specs' `## Files`, or a path its branch changed) stops every lane of the wave with `main-moved`, and nothing merges. A commit that lands between two merges stops the later lane. A rewound or rewritten branch (a reset, amend or rebase of the target) counts too. The message names each path, its lane and the commit. Commits made between runs, before the next run's snapshot, aren't checked.
+
 ### Stops
 
 A stop ends the run after the current wave: no later wave starts. The stopped lane keeps its worktree and branch (except after a failed check, whose merge is already in HEAD), and its specs stay `committed` with `blocked_reason` set to the result. Each stop adds one open entry to the item's `questions.md`, `- [ ] Q<n>: Lane X stopped: <result>. Resolve it (see the run summary), tick this entry, then run /speclane:next <item>.`, so `/speclane:next` and the inbox show the item as waiting on you. The run summary prints the recovery for each:
@@ -129,6 +148,7 @@ A stop ends the run after the current wave: no later wave starts. The stopped la
 | `wrong-branch` | The main tree left the branch the run merges into | `git switch <target>` |
 | `check-failed` | The post-merge check failed; the merge is in HEAD | Fix forward, or undo with `git revert -m 1 <merge sha>`. The skill prints this command and never runs it |
 | `ambiguous` | The main tree changed outside every worktree | Sort out the printed paths |
+| `main-moved` | A commit on the main tree's branch during the wave touched a path the lane owns (nothing merged) | Look at the printed commit. If the lane's work still holds, tick the question and re-run: that accepts the lane as graded (the next run merges it first as a real merge commit and runs the post-merge check, but converge doesn't grade it again). Otherwise revert the outside commit, or fix the lane in its worktree, first |
 | `setup-failed` | `commands.setup` failed in a new worktree | Fix the setup command or the checkout, then re-run |
 
 Then tick the `questions.md` entry and re-run (`/speclane:next <item>`). The next run merges any finished, unmerged lane before its first wave.
@@ -136,7 +156,8 @@ Then tick the `questions.md` entry and re-run (`/speclane:next <item>`). The nex
 ### Recovery and rollback
 
 - **Unmerged lane branches** are found from their `Spec:` trailers (`git log HEAD --branches='speclane/<item>/*'`). Merge one by hand with `git merge --no-ff speclane/<item>/<lane>`, or let the next run merge it.
-- **Throw lane work away** with the lane helper's `lane prune <item> --force` (§9 of the execute skill): it deletes the item's lane worktrees and branches. Without `--force` it refuses any branch holding commits not in HEAD. With it, it names the specs whose recorded commits are lost; the next reconcile clears those shas and moves the specs back to `approved`.
+- **Throw lane work away** with the lane helper's `lane prune <item> --force` (§9 of the execute skill): it deletes the item's lane worktrees and branches. Without `--force` it refuses any branch holding commits not in HEAD. With it, it names the specs whose recorded commits are lost; the next reconcile clears those shas and moves the specs back to `approved`, unless a rewritten copy of the commit (same patch-id or subject, same `Spec:` trailer) is still reachable.
+- **Rewritten spec commits** (a rebase of a lane branch or of the item branch, or an amend) keep their specs' status: reconcile replaces each recorded sha with the commit it became, matched by patch-id or else by subject, and lists the pair in `rewritten`. Only a sha with no match, or whose old object `git gc` already pruned, sends its spec back to `approved`.
 - **Undo a merged lane** with `git revert -m 1 <merge sha>` (it doesn't rewrite history), then re-run.
 - **Rollback (turn parallel runs off)**: set `maxParallelLanes` to 1 (or remove it) only once no lane branch holds unmerged work: merge them (re-run with parallel on) or prune them first. Otherwise pre-flight refuses with `maxParallelLanes` at 1 and names the merge-or-prune commands (re-run with parallel lanes on, or `lane prune <item> --force`). After that, runs are serial in the main tree exactly as before.
 

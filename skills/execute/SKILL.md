@@ -161,6 +161,7 @@ for ref in lane_refs:
         if sid in specs and sid not in unmerged.setdefault(ref.rsplit('/', 1)[1], []): unmerged[ref.rsplit('/', 1)[1]].append(sid)
 unmerged = {l: sorted(v) for l, v in sorted(unmerged.items()) if v}
 new = {}
+recorded = {sid: list(s['commits']) for sid, s in specs.items()}  # commits: as recorded before this run
 for sid, s in specs.items():
     have = s['commits']; add = [x for x in found.get(sid, []) if not any(x.startswith(h) or h.startswith(x) for h in have)]
     st = s['status']
@@ -173,13 +174,44 @@ for sid, s in specs.items():
         new[sid] = dict(status=nst, commits=have + add)
         out['changes'].append(f'{sid}: ' + (f'commits +{len(add)}' if add else 'has commits') + (f', {st} -> {nst}' if nst != st else ''))
     if sid in new: s['status'], s['commits'] = new[sid]['status'], new[sid]['commits']
-# Recorded shas no ref contains (e.g. a lane branch deleted with `prune --force`): cleared, spec back to approved.
-# The only backward move reconcile makes. A draft, blocked or deferred spec keeps its status.
+# Recorded shas no ref contains. A rewritten one (rebase, amend) whose commit object still exists is replaced by the
+# spec's reachable trailer commit it became: patch-id first (any candidate), then subject (only candidates not recorded
+# before this run), one to one, status kept. The rest (e.g. a lane branch deleted with `prune --force`): cleared,
+# spec back to approved. The only backward move reconcile makes. A draft, blocked or deferred spec keeps its status.
 known = {x for v in found.values() for x in v}
+def gitout(*a, inp=None):
+    return subprocess.run(['git', *a], input=inp, capture_output=True, text=True, cwd=root).stdout.strip()
+def patch_id(sha):
+    p = gitout('patch-id', '--stable', inp=subprocess.run(['git', 'show', '--format=', sha], capture_output=True, text=True, cwd=root).stdout)
+    return p.split()[0] if p else None
 for sid, s in specs.items():
     gone = [h for h in s['commits'] if not any(x.startswith(h) for x in known)
             and subprocess.run(['git', 'merge-base', '--is-ancestor', h, 'HEAD'], capture_output=True, cwd=root).returncode
             and not subprocess.run(['git', 'for-each-ref', '--contains', h], capture_output=True, text=True, cwd=root).stdout.strip()]
+    if not gone: continue
+    repl = {}  # gone sha -> (new sha, how)
+    if s['status'] not in ('draft', 'deferred'):
+        olds = [h for h in gone if subprocess.run(['git', 'cat-file', '-e', h + '^{commit}'], capture_output=True, cwd=root).returncode == 0]
+        cands, used = found.get(sid, []), set()  # oldest first
+        pids = {c: patch_id(c) for c in cands}
+        for h in olds:
+            pid = patch_id(h)
+            c = next((c for c in cands if c not in used and pid and pids[c] == pid), None)
+            if c: repl[h] = (c, 'patch-id'); used.add(c)
+        fresh = [c for c in cands if not any(c.startswith(r) or r.startswith(c) for r in recorded[sid])]
+        subj = {c: gitout('log', '-1', '--format=%s', c) for c in fresh}
+        for h in olds:
+            if h in repl: continue
+            hs = gitout('log', '-1', '--format=%s', h)
+            c = next((c for c in fresh if c not in used and subj[c] == hs), None)
+            if c: repl[h] = (c, 'subject'); used.add(c)
+    if repl:
+        s['commits'] = list(dict.fromkeys(repl[h][0] if h in repl else h for h in s['commits']))
+        out.setdefault('rewritten', {})[sid] = {h: c for h, (c, _) in repl.items()}
+        new[sid] = dict(status=s['status'], commits=s['commits'])
+        for h, (c, how) in repl.items():
+            out['changes'].append(f'{sid}: recorded commit {h[:7]} rewritten as {c[:7]} ({how}), {s["status"]} kept')
+        gone = [h for h in gone if h not in repl]
     if not gone: continue
     out.setdefault('unreachable', {})[sid] = gone
     st = s['status']; s['commits'] = [h for h in s['commits'] if h not in gone]
@@ -301,7 +333,7 @@ Exit code: `0` ready, `1` pre-flight errors (including a merge, rebase, cherry-p
 
 Pre-flight rejects a `deferred` spec that `item_records.py defer` didn't set: it needs a non-empty `deferred_reason`, no uncommitted change to its file, and the last commit changing its `status:` line (`git log -1 -G'^status:' -- <spec>`) must have the subject `chore(items): {item} defer SPEC-NNN`.
 
-`heldBy` (`{specId: [held specIds]}`, keyed by each `blocked` or `deferred` spec that holds others back) appears only when non-empty. Two more keys appear only when non-empty, so a run without lane branches prints what it always did: `unmerged` (`{lane: [specId]}`: specs whose `Spec:` commits are on `speclane/{item}/<lane>` but not in HEAD, left by a parallel run) and `unreachable` (`{specId: [sha]}`: recorded shas that no ref contains).
+`heldBy` (`{specId: [held specIds]}`, keyed by each `blocked` or `deferred` spec that holds others back) appears only when non-empty. Two more keys appear only when non-empty, so a run without lane branches prints what it always did: `unmerged` (`{lane: [specId]}`: specs whose `Spec:` commits are on `speclane/{item}/<lane>` but not in HEAD, left by a parallel run) `unreachable` (`{specId: [sha]}`: recorded shas that no ref contains and that matched no rewritten commit) and `rewritten` (`{specId: {oldSha: newSha}}`: recorded shas replaced by the commit a rebase or amend rewrote them into).
 
 The output's `specs` (every spec after reconcile: title, lane, status, deps, rounds, commits, converge, blocked_reason, deferred_reason) and `laneTable` (the README lanes table) are read by `${CLAUDE_PLUGIN_ROOT}/scripts/item_state.py`. This skill doesn't print them.
 
@@ -315,7 +347,8 @@ Report `changes` to the user. Reconcile only moves forward:
 - It never overrides `done`, `blocked`, `skipped`, `committed` or `deferred`. A trailer commit on a `deferred` spec leaves it `deferred` (a `changes` note says so) and `--write` never records it: undefer it, approve it, then execute.
 - A `skipped` spec returns to `approved` once it's no longer held.
 - Trailers are read from HEAD **and** from this item's lane branches (`git log HEAD --branches='speclane/{item}/*'`). A spec committed only on a lane branch is `committed` and listed in `unmerged` under its lane. With `maxParallelLanes` unset or 1, unmerged lane branches are a pre-flight error: re-run with parallel lanes on to merge them, or delete them with `lane prune {item} --force` (§9).
-- The one backward move: a recorded sha that no ref contains (listed in `unreachable`, e.g. after `lane prune --force`) is cleared from `commits`, and the spec goes back to `approved` (a `draft`, `blocked` or `deferred` spec keeps its status). `changes` says so.
+- A recorded sha that no ref contains but whose commit object still exists (`git cat-file -e`) was usually rewritten: a rebase of a lane branch or of the item branch, or an amend. For a spec that isn't `draft` or `deferred`, it is replaced by one of the spec's reachable trailer commits (HEAD and the item's lane branches): first by `git patch-id --stable` against any of them (tried for every gone sha before any subject match), then by subject against those not in `commits:` before this run. Each candidate matches at most once; gone shas are taken in recorded order, candidates oldest first. The new sha takes the old one's place in `commits` (duplicates removed), the status is kept, the pair is listed in `rewritten`, and `changes` says `SPEC-NNN: recorded commit <old7> rewritten as <new7> (patch-id|subject), <status> kept`.
+- The one backward move: a recorded sha that no ref contains and that matched nothing (listed in `unreachable`, e.g. after `lane prune --force`, or once `git gc` pruned the old object) is cleared from `commits`, and the spec goes back to `approved` (a `draft`, `blocked` or `deferred` spec keeps its status). `changes` says so.
 - It edits frontmatter one line at a time (`status:`, `commits:`), so keys it doesn't know, such as `approved_by`, are kept.
 
 ### §3 Guard
@@ -357,11 +390,13 @@ Workflow({ name: 'speclane:execute-lanes', args: { ...input, mode: 'wave', lanes
 ```
 
 6. **Compare, then merge in input order**:
-   - `lane compare`. A changed path with `lane: null` means something edited the main tree outside every worktree: every lane of the wave stops with `ambiguous` and nothing merges. Print the paths; never discard them.
+   - `lane compare <the wave's lanes>` (comma-separated, e.g. `lane compare A,B`). When it returns `moved`, a commit on the target branch since the baseline (or a rewind of it) touched a path a lane of the wave owns: every lane of the wave stops with `main-moved` and nothing merges. Print its `message`. `moved` wins over `ambiguous`; print both when both apply.
+   - A changed path with `lane: null` means something edited the main tree outside every worktree: every lane of the wave stops with `ambiguous` and nothing merges. Print the paths; never discard them.
    - For each lane whose return has `finished: true`, in input order: `lane merge X`.
      - `ff`: `lane remove X`. No check: the tree equals what converge graded.
      - `merge`: `lane remove X`, then run the check in the main tree on the whole project, `commands.test` then `commands.analyze` (a command using `{files}` gets `.`). The check runs **only after a real merge commit, never after a fast-forward**. If it fails, the lane stops with `check-failed`: print `git revert -m 1 <merge sha>` (the `head` from `merge`) and **do not run it**: the user decides. Merge no more lanes in this wave (the rest stay unmerged; the next run merges them first, step 2).
      - `conflict`, `dirty-overlap` or `wrong-branch`: the lane stops with that result.
+     - `main-moved` (a commit landed on the target after `compare`, touching lane X's paths; nothing merged): the lane stops with `main-moved`, printing its `error`. Merge no more lanes in this wave.
    - A lane that didn't finish (converge failed, blocked or untestable) isn't merged and isn't a stop: §8 records it as usual and its worktree stays for the next run.
 7. **Record**: save the return, then §6 and §8 with `--merged <lanes that merged and whose check passed or wasn't needed>` (comma-separated; `''` when none) and one `--stopped X:<result>` per stopped lane. §8 sets `done` only for merged lanes and writes one `questions.md` entry per stopped lane.
 8. **Bookkeeping**: the §7 bookkeeping commit (it includes `questions.md`).
@@ -533,6 +568,7 @@ Recovery by result, then tick the question and run `/speclane:next {item}` (the 
 - `wrong-branch`: `git switch {target}`.
 - `check-failed`: the merge is in HEAD. Fix forward, or undo it with `git revert -m 1 {merge sha}` (not run by this skill).
 - `ambiguous`: the listed paths changed in the main tree outside every worktree: commit them or `git restore --source=HEAD --staged --worktree -- {paths}`.
+- `main-moved`: a commit on {target} during the wave touched the lane's paths (printed above). Look at that commit. If the lane's work still holds, tick the question and re-run: that accepts the lane as graded (the next run merges it first as a real merge commit and runs the post-merge check, but converge doesn't grade it again). Otherwise revert the outside commit, or fix the lane in its worktree, before re-running.
 - `setup-failed`: fix `commands.setup` (its output tail is above).
 
 **Needs your decision** (converge `untestable`: not a pass, so the spec stays `committed`)
@@ -707,19 +743,27 @@ PYEOF
 - **`blocked`**: status `blocked`, plus `blocked_reason` and `rounds`. Add these to the §7 summary with the unblock procedure.
 - **`notRun`**: approved specs the lane never reached become `skipped`. They return to `approved` automatically once they're no longer held (§2).
 - **Wave runs** (`--merged` / `--stopped`): a lane is finished only when converge passed, `lane merge` returned `ff` or `merge`, and the post-merge check passed or wasn't needed. So only specs of lanes in `--merged` become `done`; every other `pass` spec stays `committed` and is listed in `unmerged`. A lane in `--merged` that isn't in this return (a pending unmerged lane merged before the first wave) has its `committed` specs whose `converge` is already `pass` made `done`.
-- **`--stopped X:<result>`** (`conflict`, `dirty-overlap`, `wrong-branch`, `check-failed`, `ambiguous`, `setup-failed`): lane X's `committed` specs get `blocked_reason: "<result>"` (status unchanged, so the next run retries the merge), and `questions.md` (created if missing) gains one line, unless an open line already contains `Lane X stopped:` and `(execute,`:
+- **`--stopped X:<result>`** (`conflict`, `dirty-overlap`, `wrong-branch`, `main-moved`, `check-failed`, `ambiguous`, `setup-failed`): lane X's `committed` specs get `blocked_reason: "<result>"` (status unchanged, so the next run retries the merge), and `questions.md` (created if missing) gains one line, unless an open line already contains `Lane X stopped:` and `(execute,`:
   `- [ ] Q<n>: Lane X stopped: <result>. Resolve it (see the run summary), tick this entry, then run /speclane:next {item}. (execute, <YYYY-MM-DD>)`
   `<n>` is the highest existing `Q` number plus one. Every line terminator in the text becomes a space, so the entry is exactly one line (the open-entry reader matches `^\s*- \[ \] (Q\d+)\b` on any line). `stopped` in the output lists each lane, its result and the new `Q` id (`null` when an open entry already existed). The recovery commands go in the §7 summary, never in `questions.md`.
 - Without `--merged` and `--stopped` (serial runs), nothing in this list applies and the output has no `unmerged` or `stopped` key.
 
 Then make the §7 bookkeeping commit and print the summary.
 
-## §9 Lane helper (parallel runs)
-
-Parallel runs (`maxParallelLanes` ≥ 2) do every git write between waves through this helper: lane worktrees, their merges, their removal and the main-tree baseline. Run it from the repo root (the main tree, never a lane worktree) through Bash, one subcommand per call, and give `create` an explicit long timeout because it runs `commands.setup`. It prints JSON and exits `0` when `ok`, else `1`. A lane `X` lives in the worktree `<root>/<worktreeDir>/{item}/X` (`worktreeDir` defaults to `.speclane/worktrees`) on the branch `speclane/{item}/X`; the run's state (merge target, per-lane base, baseline) is kept in `$(git rev-parse --git-common-dir)/speclane/{item}.json`. Its delimiter is `LANEEOF`, not `PYEOF`, so readers of the first `PYEOF` heredoc (the state script) are unaffected.
+**Board shipping** (ADR-0005): the very last step of a run, after the summary is printed. Skip it on `--dry-run`. It sends the board outbox to the board when one is configured (without `board` in `.claude/speclane.json`, or without credentials, it prints `skipped` and makes no network call):
 
 ```bash
-python3 -I - "{workDir}/items/{item}" <create|merge|remove|prune|status|baseline|compare> [<lane>] [--force] <<'LANEEOF'
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/board_ship.py"
+```
+
+It is **non-fatal**: whatever it prints or returns, it never changes the run's result, and nothing else runs after it. Print nothing from it unless its JSON has a `warning`; then print that one line.
+
+## §9 Lane helper (parallel runs)
+
+Parallel runs (`maxParallelLanes` ≥ 2) do every git write between waves through this helper: lane worktrees, their merges, their removal and the main-tree baseline. Run it from the repo root (the main tree, never a lane worktree) through Bash, one subcommand per call, and give `create` an explicit long timeout because it runs `commands.setup`. It prints JSON and exits `0` when `ok`, else `1`. A lane `X` lives in the worktree `<root>/<worktreeDir>/{item}/X` (`worktreeDir` defaults to `.speclane/worktrees`) on the branch `speclane/{item}/X`; the run's state (merge target, per-lane base, baseline, and the baseline's `head`, `head_branch` and `own`: the HEAD and branch at `baseline`, and the lane tips and merge commits this helper merged since) is kept in `$(git rev-parse --git-common-dir)/speclane/{item}.json`. Its delimiter is `LANEEOF`, not `PYEOF`, so readers of the first `PYEOF` heredoc (the state script) are unaffected.
+
+```bash
+python3 -I - "{workDir}/items/{item}" <create|merge|remove|prune|status|baseline|compare> [<lane> | <lanes, for compare: A,B>] [--force] <<'LANEEOF'
 import json, os, re, shutil, subprocess, sys
 args = [a for a in sys.argv[1:] if a != '--force']; force = '--force' in sys.argv[1:]
 item = args[0].rstrip('/') if args else ''; cmd = args[1] if len(args) > 1 else ''; lane = args[2] if len(args) > 2 else None
@@ -735,6 +779,7 @@ if not root: done(False, error='not inside a git repository')
 if cmd not in ('create', 'merge', 'remove', 'prune', 'status', 'baseline', 'compare'):
     done(False, error=f'unknown command {cmd!r}: create|merge|remove|prune|status|baseline|compare')
 if cmd in ('create', 'merge', 'remove') and not (lane and re.fullmatch(r'[A-Z]', lane)): done(False, error=f'{cmd}: needs a lane (A-Z)')
+if cmd == 'compare' and lane and not re.fullmatch(r'[A-Z](,[A-Z])*', lane): done(False, error=f'compare: lanes must be like A,B, got {lane!r}')
 if not os.path.isdir(os.path.join(item, 'specs')): done(False, error=f'{item}: no specs/ folder')
 branch_now = git('symbolic-ref', '-q', '--short', 'HEAD').stdout.strip()
 if branch_now.startswith('speclane/'): done(False, error=f'the main tree is on lane branch {branch_now}: run this from the session worktree, not a lane worktree')
@@ -747,9 +792,11 @@ wt_dir = os.path.normpath(cfg.get('worktreeDir') or '.speclane/worktrees').strip
 common = os.path.join(root, git('rev-parse', '--git-common-dir', check=True).stdout.strip())
 state_path = os.path.join(common, 'speclane', slug + '.json')
 state = json.load(open(state_path)) if os.path.exists(state_path) else {}
-def save():
+def save():  # atomic: written after every merge
     os.makedirs(os.path.dirname(state_path), exist_ok=True)
-    json.dump(state, open(state_path, 'w'), indent=1)
+    tmp = f'{state_path}.{os.getpid()}.tmp'
+    with open(tmp, 'w') as f: json.dump(state, f, indent=1)
+    os.replace(tmp, state_path)
 def br(l): return f'speclane/{slug}/{l}'
 def wt_path(l): return os.path.join(root, wt_dir, slug, l)
 def rev(ref): r = git('rev-parse', '-q', '--verify', ref + '^{commit}'); return r.stdout.strip() if r.returncode == 0 else None
@@ -819,6 +866,43 @@ def snapshot():  # path -> [XY, blob hash or None]; skips this item's folder and
         h = git('hash-object', '--', p).stdout.strip() if os.path.isfile(full) else None
         snap[np] = [xy, h]
     return snap
+def skip_path(np): return np == item_rel or np.startswith(item_rel + os.sep) or np == wt_dir or np.startswith(wt_dir + os.sep)
+def owns(l):  # the paths lane l owns: its specs' ## Files (an entry ending in / is a prefix), plus what its branch changed
+    files = [f for s in specs.values() if s['lane'] == l for f in s['files']]
+    exact = {os.path.normpath(f) for f in files if not f.endswith('/')}
+    dirs = tuple(os.path.normpath(f) + os.sep for f in files if f.endswith('/'))
+    base = state.get('lanes', {}).get(l, {}).get('base')
+    if base and rev(br(l)):
+        exact |= {os.path.normpath(x) for x in git('diff', '--name-only', '--no-renames', '-z', f'{base}...{br(l)}').stdout.split('\0') if x}
+    return lambda p: p in exact or bool(dirs and p.startswith(dirs))
+def outside(check):  # -> (moved [{commit, path, lane}], rewound) for commits on the target since baseline, not the wave's own merges
+    head = state.get('head')
+    if not head or state.get('head_branch') != branch_now or not rev(head): return [], False
+    own = state.get('own', [])
+    ours = {x for x in own if (rev(x + '^2') or '') in own}  # merge commits this helper made (their second parent is a lane tip)
+    rewound = git('merge-base', '--is-ancestor', head, 'HEAD').returncode != 0
+    hits = []  # (commit or None, path)
+    if rewound:
+        hits = [(None, os.path.normpath(p)) for p in git('diff', '--name-only', '--no-renames', '-z', head, 'HEAD').stdout.split('\0') if p]
+    else:
+        tips = [x for x in own if x not in ours]
+        for c in git('rev-list', '--reverse', f'{head}..HEAD', '--not', *tips).stdout.split():
+            if c in ours: continue
+            par = rev(c + '^1')
+            names = (git('diff', '--name-only', '--no-renames', '-z', par, c) if par else git('show', '--format=', '--name-only', '--no-renames', '-z', c)).stdout
+            hits += [(c, os.path.normpath(p)) for p in names.split('\0') if p]
+    who = {l: owns(l) for l in check}
+    moved, seen = [], set()
+    for c, p in hits:
+        if skip_path(p): continue
+        for l in sorted(check):
+            if who[l](p) and (c, p, l) not in seen: seen.add((c, p, l)); moved.append(dict(commit=c, path=p, lane=l))
+    order = {c: i for i, (c, _) in enumerate(hits)}
+    moved.sort(key=lambda m: (order[m['commit']], m['path'], m['lane']))
+    return moved, rewound
+def moved_msg(moved, rewound):
+    what = '; '.join(f"{m['path']} (lane {m['lane']}, " + (f"commit {m['commit'][:7]})" if m['commit'] else 'rewound branch)') for m in moved)
+    return (f'{branch_now} was rewound or rewritten since the baseline' if rewound else f'commits on {branch_now} since the baseline') + f' touch lane paths: {what}'
 try:
     if cmd == 'create':
         if not branch_now: done(False, error='the main tree has a detached HEAD: check out the branch the lanes should merge into')
@@ -854,6 +938,10 @@ try:
         if not state.get('target') or branch_now != state['target']:
             done(False, error=f'the main tree is on {branch_now or "a detached HEAD"}, the lanes were created from {state.get("target")}: switch back first',
                  **{**res, 'result': 'wrong-branch'})
+        mv, rw = outside([lane])
+        if mv:
+            done(False, error=f'main-moved: {moved_msg(mv, rw)}. Nothing merged for lane {lane}',
+                 **{**res, 'result': 'main-moved', 'paths': sorted({m['path'] for m in mv})})
         dirty = set(snapshot())
         lane_paths = {os.path.normpath(x) for x in git('diff', '--name-only', '-z', 'HEAD...' + b).stdout.split('\0') if x}
         overlap = sorted(dirty & lane_paths)
@@ -865,6 +953,7 @@ try:
             if rev('MERGE_HEAD'): git('merge', '--abort')
             done(False, error=(r.stderr or r.stdout).strip()[-500:], **{**res, 'result': 'conflict', 'head': rev('HEAD'), 'paths': conflicted})
         after = rev('HEAD')
+        state.setdefault('own', []).extend([tip] + ([after] if after not in (tip, before) else [])); save()
         done(True, **{**res, 'result': 'ff' if after in (tip, before) else 'merge', 'head': after,
                       'paths': sorted(git('diff', '--name-only', before, after).stdout.split())})
     elif cmd == 'remove':
@@ -886,7 +975,8 @@ try:
         done(True, target=state.get('target'), lanes=[dict(lane=l, path=wt_path(l), branch=br(l), exists=has_wt(l), merged=merged(l),
                                                            ahead=ahead(br(l)) if rev(br(l)) else 0) for l in names])
     elif cmd == 'baseline':
-        ensure_exclude(); snap = snapshot(); state['baseline'] = snap; save()
+        ensure_exclude(); snap = snapshot(); state['baseline'] = snap
+        state.update(head=rev('HEAD'), head_branch=branch_now, own=[]); save()
         done(True, entries=sorted(snap))
     elif cmd == 'compare':
         if 'baseline' not in state: done(False, error=f'no baseline recorded for {slug}: run baseline first')
@@ -895,7 +985,9 @@ try:
         for sid, s in specs.items():
             for f in s['files']: owners.setdefault(os.path.normpath(f), set()).add(s['lane'])
         changed = sorted(p for p in set(old) | set(now) if old.get(p) != now.get(p))
-        done(True, changed=[dict(path=p, lane=next(iter(owners[p])) if len(owners.get(p, ())) == 1 else None) for p in changed])
+        mv, rw = outside(lane.split(',') if lane else lane_branches())
+        done(True, changed=[dict(path=p, lane=next(iter(owners[p])) if len(owners.get(p, ())) == 1 else None) for p in changed],
+             **(dict(moved=mv, message=moved_msg(mv, rw)) if mv else {}))
 except RuntimeError as e:
     done(False, error=str(e))
 LANEEOF
@@ -904,9 +996,11 @@ LANEEOF
 | Subcommand | Output (besides `ok`, and `error` when not ok) | What it does |
 |------------|-----------------------------------------------|--------------|
 | `create X` | `path, branch, base, target, reused, merged, setup: {ran, ok, tail}` | Worktree on `speclane/{item}/X` from the main tree's HEAD. Records the main tree's branch as `target` on the first create. Adds `/<worktreeDir>/` to `info/exclude` once. Runs `commands.setup` in the worktree unless its marker (in the worktree's git dir, written only on success) exists. A branch already merged into HEAD returns `merged: true` and creates nothing |
-| `merge X` | `result: ff\|merge\|conflict\|dirty-overlap\|wrong-branch, head, paths` | Refuses (`wrong-branch`) if the main tree left `target`, and (`dirty-overlap`, no merge attempted) when dirty main-tree paths meet the lane's changes. Otherwise fast-forwards or makes the merge commit `speclane: merge lane X of {item}` (no `Spec:` trailer); a failed merge is aborted, only when `MERGE_HEAD` exists, as `conflict` |
+| `merge X` | `result: ff\|merge\|conflict\|dirty-overlap\|wrong-branch\|main-moved, head, paths` | Checks in this order: refuses (`wrong-branch`) if the main tree left `target`; (`main-moved`, nothing merged) when commits on the target since `baseline`, other than this helper's own merges, touch a path lane X owns (or the target was rewound), its `error` naming the paths, lane X and the commits; and (`dirty-overlap`, no merge attempted) when dirty main-tree paths meet the lane's changes. Otherwise fast-forwards or makes the merge commit `speclane: merge lane X of {item}` (no `Spec:` trailer); a failed merge is aborted, only when `MERGE_HEAD` exists, as `conflict`. On success it adds the lane tip, and the merge commit if any, to the state's `own` |
 | `remove X [--force]` | `removed, cleared` | Deletes the worktree and branch. Refuses a branch with commits not in HEAD (or a worktree with uncommitted changes) unless `--force`; then `cleared` names the specs whose recorded shas exist only on that branch |
 | `prune [--force]` | `removed: [lane], cleared` | `remove` for every lane of the item (`refused` lists the ones it kept) |
 | `status` | `target, lanes: [{lane, path, branch, exists, merged, ahead}]` | Read-only |
-| `baseline` | `entries` | Snapshots the main tree's dirty paths (with blob hashes), skipping the item folder and the worktree folder |
-| `compare` | `changed: [{path, lane}]` | Paths changed since `baseline`, each attributed to the one lane whose specs' `## Files` list it (`null` when no lane or several do) |
+| `baseline` | `entries` | Snapshots the main tree's dirty paths (with blob hashes), skipping the item folder and the worktree folder. Also records `head` (HEAD) and `head_branch`, and resets `own` to `[]` |
+| `compare [A,B]` | `changed: [{path, lane}]`; `moved: [{commit, path, lane}]` and `message`, only when non-empty | `changed`: paths changed since `baseline`, each attributed to the one lane whose specs' `## Files` list it (`null` when no lane or several do). `moved`: commits on the target since `baseline` (first-parent diff, `--no-renames`), leaving out this helper's own merges, that touch a path one of the given lanes (default: every lane with a branch) owns: its specs' `## Files` (an entry ending in `/` is a prefix) or a path its branch changed since its base. A rewound target lists `git diff <head> HEAD` paths with `commit: null`. Skipped when the state has no `head` (an older helper's run) or `head_branch` isn't the current branch. Always `ok: true`: the skill decides (`main-moved`, §4 step 6) |
+
+The `head` stays fixed during a wave, so a commit that lands between two merges is still seen by the later lane. `merge` belongs to the wave loop: run by hand long after a run, it reports `main-moved` for every commit since that run's last `baseline`, which `baseline` resets.

@@ -26,6 +26,8 @@ The full flow, state machine and rules are in [`docs/runbook.md`](docs/runbook.m
 
 **Lead mode (opt-in).** Set `flows.feature.lead` (or `flows.refactor.lead`) to `true`, and once you record that you accepted an item's doc set (a `decide` record with `accepted_by: human`), `/speclane:next` owns the spec phase and, for features, approval: it drafts specs from the accepted plan through `/speclane:init --lead`, and approves the drafts that trace to the plan and pass the hand-off check (`approved_by: lead`). Script guards in `scripts/item_records.py` back every step, and each lead decision goes into the item's `decisions.md`. Finalize, merge and anything under an ask-tier ADR stay yours. See the runbook's "Lead mode" section and [ADR-0006](docs/adr/0006-lead-owns-delivery-after-doc-set-acceptance.md).
 
+**Board (opt-in).** Set `board` in `.claude/speclane.json` and three environment variables, and speclane feeds an agent board through a local outbox (`scripts/board_ship.py`) and imports board answers to open questions into `questions.md` ([ADR-0005](docs/adr/0005-board-is-a-view-and-an-answer-source.md), runbook "Board").
+
 ## Install
 
 **Requirements**: Claude Code with the Workflow tool (saved workflows), `git` 2.22+ (for `%(trailers:key=…,valueonly)`), `python3` 3.9+, and macOS or Linux. Commands in specs run in the session's shell (zsh on macOS, usually bash on Linux); Windows is untested. `/speclane:plan` needs Opus access. `/speclane:finalize` and `/speclane:review-plan` fall back to plain `Agent` calls without `Workflow`; `/speclane:execute` needs it.

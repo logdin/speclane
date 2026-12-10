@@ -81,6 +81,7 @@ class Repo:
         sh(self.dir, 'git', 'config', 'user.email', 't@t')
         sh(self.dir, 'git', 'config', 'user.name', 't')
         sh(self.dir, 'git', 'config', 'commit.gpgsign', 'false')
+        sh(self.dir, 'git', 'config', 'rebase.updateRefs', 'false')  # a global `true` would move other branches in rebase tests
         os.makedirs(self.p(self.item, 'specs'))
         if cfg is not None:
             os.makedirs(self.p('.claude'), exist_ok=True)

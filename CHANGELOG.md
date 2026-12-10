@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Rewritten spec commits and main-tree commits during a wave (bug item lane-rewrite-reconcile).
+
+- **A rewritten spec commit no longer sends a `done` spec back to `approved`.** When a recorded sha left every ref (a rebase of a lane branch or of the item branch, or an amend) but its object still exists, execute's reconcile replaces it with the spec's reachable trailer commit it became: by `git patch-id --stable` first, then by subject against commits not recorded before, one to one. The status is kept, the state script's output gains `rewritten` (`{specId: {oldSha: newSha}}`, only when non-empty), and `changes` says so. Unmatched or pruned shas are cleared as before.
+- **A commit on the main tree's branch during a wave stops the wave.** The §9 lane helper's `baseline` also records `head`, `head_branch` and `own`; `compare A,B` reports `moved: [{commit, path, lane}]` and a `message` for commits since then (or a rewind) that touch a path one of those lanes owns, and `merge X` refuses with the new result `main-moved` before `dirty-overlap`. Execute's wave loop stops every lane of the wave with `main-moved` and merges nothing. The helper's state file is now written atomically.
+
+Board bridge (ADR-0005), opt-in with the new `board` config key.
+
+- **Outbox.** `scripts/outbox.py` owns a local event outbox under the git common dir (`speclane/outbox.jsonl`, locked by `speclane/outbox.lock`). With `board` set, `/speclane:next` and `/speclane:status` append `item.state` snapshots (`outbox.py snapshot`), `item_records.py` appends `item.phase.recorded` after each record commit, and `outbox.py lane` is ready for parallel-lanes SPEC-009. Appends are best effort: one warning, never a failed command. Without `board`, nothing is written.
+- **Shipper.** `scripts/board_ship.py` sends the outbox to the board's `POST /v1/ingest` in batches under its limits, applies each response by id, emits `branch.gone` for deleted branches, and resumes safely after a crash. `--backfill <item>` rebuilds an in-flight item's events. It runs non-fatally at the end of `/speclane:next` and `/speclane:execute`.
+- **Answer import.** `scripts/board_answers.py` imports board answers to open questions into `questions.md` (new `/speclane:next` step §3b2), only from a granted user in the question's open thread, never for a human gate, sanitised and committed; the pass then stops so you see them. `item_records.py human` refuses a manual finalize pass from a board answer.
+- **Credentials** come only from `SPECLANE_BOARD_URL`, `SPECLANE_BOARD_CLIENT_ID` and `SPECLANE_BOARD_CLIENT_SECRET`, and are sent only to the configured origin; redirects are never followed (`scripts/board_http.py`).
+- `item_state.py` passes `board` through after a type check and reports `open_questions` with their text. Docs: ADR-0005 amendment with the contract rulings (question ids, lock file, `branch.gone` ids, dirty snapshots), runbook "Board" section, config and design §5.
+
 ## 0.4.0 (2026-12-09)
 
 Lead mode (ADR-0006), opt-in per type.

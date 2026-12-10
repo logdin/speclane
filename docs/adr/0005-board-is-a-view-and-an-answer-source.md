@@ -152,3 +152,20 @@ Two things must not change:
 - people outside git must change item state (approve, waive, drop), not just watch and answer;
 - parallel sessions on different machines need to claim items (Q8);
 - a team runs speclane where the outbox's location in the common dir isn't shared, for example separate clones per agent.
+
+## Amendments
+
+### 2026-12-09: contract rulings for the bridge (speclane side built)
+
+Recorded when the speclane side was built (work item `adr-0005-bridge`). The status stays Accepted; the text above is unchanged, and these rulings fill in or refine it.
+
+1. **Times.** `at` and `tip_time` are RFC 3339 with `Z` or a numeric offset. speclane writes `at` in UTC with milliseconds and `Z` (`YYYY-MM-DDTHH:MM:SS.mmmZ`), and `tip_time` as git's `%cI`, which carries an offset.
+2. **Ids.** `id` is 64 lowercase hex characters: the SHA-256 of the UTF-8 bytes of `json.dumps([repo, branch, item, type, content], sort_keys=True, separators=(',', ':'), ensure_ascii=False)`, where `content` depends on the type. The board accepts the wider `[A-Za-z0-9._:-]{1,128}`; speclane is stricter by choice.
+3. **Branches.** `branch` is any valid git ref name without `refs/heads/`, at most 255 UTF-8 bytes, with no ASCII control characters.
+4. **Requests.** `POST /v1/ingest` requires `content-type: application/json`. A request with neither `Origin` nor `Sec-Fetch-Site` must pass the board's browser guard; the shipper sends neither.
+5. **Question ids (new ruling, approved 2026-12-09).** Every question id speclane emits, in `item.state`'s `open_questions` and in `question.*` events, matches `[A-Za-z0-9._:-]{1,128}`. speclane only ever writes `Q<n>`. This closes the copy-paste injection class through crafted ids; the board can reject anything else at ingest.
+6. **Lock file.** Decision 2's lock is a sibling file, `speclane/outbox.lock`, not `outbox.jsonl` itself: compaction replaces `outbox.jsonl` by renaming a temp file over it, and a lock on the old inode would protect nothing. The guarantee is unchanged: no append is lost during a compaction.
+7. **`branch.gone` id.** Its content is `{"tip": <newest known tip>}`, hashed with `repo`, `branch`, `item` and the type, so the id includes `item`: two items on one deleted branch get two events. `data` carries `tip` and `tip_time`.
+8. **Dirty snapshots.** When the item folder has uncommitted changes, an `item.state` id's content adds `observed: <at>`, so a state that goes A → B → A on one tip isn't dropped as a duplicate. A clean item keeps deterministic ids, so clones agree.
+9. **Human gates.** A board answer never settles a question that a human gate owns: finalize's "no gate commands" question and `decision --tier ask` questions (entries ending `(finalize, …)` or `(decision, …)`). The importer skips them, and `item_records.py human` refuses a manual finalize pass from an entry marked `source: board`.
+10. **Credentials.** The service token is read from the environment only (`SPECLANE_BOARD_CLIENT_ID`, `SPECLANE_BOARD_CLIENT_SECRET`) and sent only when `SPECLANE_BOARD_URL` equals the origin of the configured `board.url`, so a branch's committed config can't send it elsewhere. Redirects are never followed, because urllib would copy the Access headers onto the redirect target.
