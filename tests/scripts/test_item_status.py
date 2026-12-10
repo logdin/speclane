@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # run by path, not only via discover
 from test_scripts import ROOT, S, defer, sh
 from test_item_state import DIAG, ONE, TWO, Item, lead_item
 from test_item_timeline import TL
