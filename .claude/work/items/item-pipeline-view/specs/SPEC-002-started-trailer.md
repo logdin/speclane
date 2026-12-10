@@ -4,7 +4,7 @@ title: item_records.py --started trailer
 priority: P0
 lane: B
 depends_on: []
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0
