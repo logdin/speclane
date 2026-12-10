@@ -4,7 +4,7 @@ title: Match rewritten SHAs in reconcile; stop the wave on outside main commits
 priority: P0
 lane: B
 depends_on: [SPEC-001]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

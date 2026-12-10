@@ -4,7 +4,7 @@ title: Regression tests for rewritten spec SHAs and main commits during a wave
 priority: P0
 lane: A
 depends_on: []
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0
