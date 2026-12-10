@@ -4,7 +4,7 @@ title: item.phase.recorded from item_records.write()
 priority: P1
 lane: A
 depends_on: [SPEC-002]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

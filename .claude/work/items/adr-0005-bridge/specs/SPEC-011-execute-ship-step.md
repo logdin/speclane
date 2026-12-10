@@ -4,7 +4,7 @@ title: /speclane:execute: one non-fatal ship step at the end
 priority: P1
 lane: A
 depends_on: [SPEC-007]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

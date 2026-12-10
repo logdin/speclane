@@ -4,7 +4,7 @@ title: Docs: ADR-0005 amendment, runbook, CHANGELOG, README, SPEC-009 prose
 priority: P1
 lane: A
 depends_on: [SPEC-010, SPEC-011]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

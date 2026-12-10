@@ -4,7 +4,7 @@ title: board config passthrough and reconcile open_questions
 priority: P0
 lane: A
 depends_on: []
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0
@@ -44,6 +44,8 @@ reconcile(...)['open_questions'] -> [{"id": "Q3", "text": str, "phase": str | No
 ```
 
 The error row that `scan_tree` builds for an item (`dict(item=..., state='error', ...)`) doesn't need the key.
+
+**Keep `load_item`'s existing `open_questions` as a list of id strings.** `finish()` (`scripts/item_state.py:935`) joins it into `why`. Put the richer entries under a new `load_item` key (for example `open_entries`), and have `reconcile` copy that into its output as `open_questions`.
 
 Schema: `"board": {"type": "object", "properties": {"url": {"type": "string"}, "redactAnswers": {"type": "boolean"}}, "required": ["url"], "additionalProperties": false}`, with a description that cites ADR-0005 and says credentials come only from the environment (`SPECLANE_BOARD_URL`, `SPECLANE_BOARD_CLIENT_ID`, `SPECLANE_BOARD_CLIENT_SECRET`).
 

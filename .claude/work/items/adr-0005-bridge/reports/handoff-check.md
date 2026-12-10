@@ -8,6 +8,8 @@
 |------|-------|--------|-----|
 | SPEC-001 | standalone | `finish()` does `', '.join(it['open_questions'])`, which needs string elements. Changing `load_item`'s `open_questions` to dicts raises TypeError there; the "existing tests pass" criterion would catch it, but a note (keep `load_item`'s ids, or update `finish()`) saves a round. | scripts/item_state.py:935 |
 
+Fixed after the check (at your request, 2026-12-09): SPEC-001 now says to keep `load_item`'s id list and add the rich entries under a new key.
+
 ## Notes
 | Spec | Check | Detail | Ref |
 |------|-------|--------|-----|

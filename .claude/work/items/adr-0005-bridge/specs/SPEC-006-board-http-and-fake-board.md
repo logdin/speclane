@@ -4,7 +4,7 @@ title: board_http.py, fake board and golden event fixtures
 priority: P0
 lane: A
 depends_on: [SPEC-002]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

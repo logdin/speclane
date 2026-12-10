@@ -4,7 +4,7 @@ title: branch.gone and the forward-only shipped record
 priority: P1
 lane: A
 depends_on: [SPEC-007]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

@@ -4,7 +4,7 @@ title: /speclane:next: import step, ship at the end, loop text
 priority: P0
 lane: A
 depends_on: [SPEC-004, SPEC-008, SPEC-009]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

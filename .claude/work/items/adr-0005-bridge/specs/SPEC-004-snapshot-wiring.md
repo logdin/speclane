@@ -4,7 +4,7 @@ title: Snapshot steps in /speclane:status and /speclane:next
 priority: P1
 lane: A
 depends_on: [SPEC-003]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

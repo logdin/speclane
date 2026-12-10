@@ -4,7 +4,7 @@ title: board_ship.py --backfill <item>
 priority: P2
 lane: A
 depends_on: [SPEC-005, SPEC-008, SPEC-009]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

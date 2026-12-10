@@ -4,7 +4,7 @@ title: board_answers.py: import answers to open questions
 priority: P0
 lane: A
 depends_on: [SPEC-001, SPEC-006]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

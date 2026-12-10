@@ -4,7 +4,7 @@ title: board_ship.py core: batches, response handling, failures
 priority: P0
 lane: A
 depends_on: [SPEC-003, SPEC-006]
-status: draft
+status: approved
 commits: []
 converge: null
 rounds: 0

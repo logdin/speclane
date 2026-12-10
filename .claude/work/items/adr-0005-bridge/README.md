@@ -45,19 +45,19 @@ Builds the speclane side of ADR-0005. With `board` set in `.claude/speclane.json
 
 | ID | Title | Lane | Depends on | Status |
 |----|-------|------|------------|--------|
-| [SPEC-001](specs/SPEC-001-config-and-open-questions.md) | board config passthrough and reconcile open_questions | A | — | draft |
-| [SPEC-002](specs/SPEC-002-outbox-core.md) | outbox.py core: config, files and lock, envelope, ids, lane CLI | A | SPEC-001 | draft |
-| [SPEC-003](specs/SPEC-003-snapshot-builder.md) | item.state snapshot builder and outbox.py snapshot | A | SPEC-002 | draft |
-| [SPEC-004](specs/SPEC-004-snapshot-wiring.md) | Snapshot steps in /speclane:status and /speclane:next | A | SPEC-003 | draft |
-| [SPEC-005](specs/SPEC-005-phase-recorded-event.md) | item.phase.recorded from item_records.write() | A | SPEC-002 | draft |
-| [SPEC-006](specs/SPEC-006-board-http-and-fake-board.md) | board_http.py, fake board and golden event fixtures | A | SPEC-002 | draft |
-| [SPEC-007](specs/SPEC-007-board-ship-core.md) | board_ship.py core: batches, response handling, failures | A | SPEC-003, SPEC-006 | draft |
-| [SPEC-008](specs/SPEC-008-branch-gone.md) | branch.gone and the forward-only shipped record | A | SPEC-007 | draft |
-| [SPEC-009](specs/SPEC-009-answer-import.md) | board_answers.py: import answers to open questions | A | SPEC-001, SPEC-006 | draft |
-| [SPEC-010](specs/SPEC-010-next-wiring.md) | /speclane:next: import step, ship at the end, loop text | A | SPEC-004, SPEC-008, SPEC-009 | draft |
-| [SPEC-011](specs/SPEC-011-execute-ship-step.md) | /speclane:execute: one non-fatal ship step at the end | A | SPEC-007 | draft |
-| [SPEC-012](specs/SPEC-012-backfill.md) | board_ship.py --backfill <item> | A | SPEC-005, SPEC-008, SPEC-009 | draft |
-| [SPEC-013](specs/SPEC-013-docs.md) | Docs: ADR-0005 amendment, runbook, CHANGELOG, README, SPEC-009 prose | A | SPEC-010, SPEC-011 | draft |
+| [SPEC-001](specs/SPEC-001-config-and-open-questions.md) | board config passthrough and reconcile open_questions | A | — | approved |
+| [SPEC-002](specs/SPEC-002-outbox-core.md) | outbox.py core: config, files and lock, envelope, ids, lane CLI | A | SPEC-001 | approved |
+| [SPEC-003](specs/SPEC-003-snapshot-builder.md) | item.state snapshot builder and outbox.py snapshot | A | SPEC-002 | approved |
+| [SPEC-004](specs/SPEC-004-snapshot-wiring.md) | Snapshot steps in /speclane:status and /speclane:next | A | SPEC-003 | approved |
+| [SPEC-005](specs/SPEC-005-phase-recorded-event.md) | item.phase.recorded from item_records.write() | A | SPEC-002 | approved |
+| [SPEC-006](specs/SPEC-006-board-http-and-fake-board.md) | board_http.py, fake board and golden event fixtures | A | SPEC-002 | approved |
+| [SPEC-007](specs/SPEC-007-board-ship-core.md) | board_ship.py core: batches, response handling, failures | A | SPEC-003, SPEC-006 | approved |
+| [SPEC-008](specs/SPEC-008-branch-gone.md) | branch.gone and the forward-only shipped record | A | SPEC-007 | approved |
+| [SPEC-009](specs/SPEC-009-answer-import.md) | board_answers.py: import answers to open questions | A | SPEC-001, SPEC-006 | approved |
+| [SPEC-010](specs/SPEC-010-next-wiring.md) | /speclane:next: import step, ship at the end, loop text | A | SPEC-004, SPEC-008, SPEC-009 | approved |
+| [SPEC-011](specs/SPEC-011-execute-ship-step.md) | /speclane:execute: one non-fatal ship step at the end | A | SPEC-007 | approved |
+| [SPEC-012](specs/SPEC-012-backfill.md) | board_ship.py --backfill <item> | A | SPEC-005, SPEC-008, SPEC-009 | approved |
+| [SPEC-013](specs/SPEC-013-docs.md) | Docs: ADR-0005 amendment, runbook, CHANGELOG, README, SPEC-009 prose | A | SPEC-010, SPEC-011 | approved |
 
 ---
 
