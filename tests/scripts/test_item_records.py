@@ -1,14 +1,16 @@
 """Scratch-repo tests for scripts/item_records.py and item_state.py --inbox (plan phase 3a).
 
-Run: python3 -m unittest discover -s tests/scripts   (or tests/run.sh)
+Run: python3 -m unittest tests/scripts/test_item_records.py   (or tests/run.sh)
 """
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # run by path, not only via discover
 from test_scripts import ROOT, S, cached, sh
 from test_item_state import DIAG, ONE, Item, approvable_item, lead_item, write_handoff
 
@@ -1159,6 +1161,109 @@ class PhaseRecordedEvent(unittest.TestCase):
         sh(r.dir, 'git', 'checkout', '-q', '-b', 'speclane/fx/A')
         self.raw(r, 'write', r.item, 'diagnose', '--fail', '--why', 'x')
         self.assertEqual(outbox_events(r.dir), [])
+
+
+class StartedTrailer(unittest.TestCase):
+    """item-pipeline-view SPEC-002: --started N adds a `Started: N` trailer to write, finalize and handoff-record."""
+
+    N = '1796860000'
+    INTAKE = ('--by', 'human', 'type=bug', 'ask=x', 'source=README')
+
+    def msg(self, r):
+        """HEAD's commit message, byte for byte (what follows the header's blank line)."""
+        return sh(r.dir, 'git', 'cat-file', 'commit', 'HEAD').split('\n\n', 1)[1]
+
+    def trailer(self, r):
+        return sh(r.dir, 'git', 'log', '-1', '--format=%(trailers:key=Started,valueonly)').strip()
+
+    def finalize_item(self):
+        r = Item(self, [S('SPEC-001', 'A', status='done')], ONE)
+        r.set_readme_fm({'type': 'feature', 'waivers': WAIVE})
+        os.makedirs(r.p('.claude'), exist_ok=True)
+        open(r.p('.claude', 'speclane.json'), 'w').write(json.dumps({'commands': {'test': 'true', 'analyze': None}}))
+        os.makedirs(r.p(r.item, 'reports'), exist_ok=True)
+        open(r.p(r.item, 'reports', 'validation.md'), 'w').write('# report\n')
+        r.commit_all('feature item')
+        self.assertEqual(run(r.dir, RECORDS, 'human', r.item)[1]['recorded'], 'intake')
+        return r
+
+    def handoff_json(self):
+        d = tempfile.mkdtemp(prefix='speclane-json-')
+        self.addCleanup(shutil.rmtree, d, True)
+        p = os.path.join(d, 'h.json')
+        open(p, 'w').write(json.dumps(HandoffRecord.GOOD))
+        return p
+
+    def test_write_adds_the_trailer(self):
+        r = typed(self, 'bug')
+        code, out = run(r.dir, RECORDS, 'write', r.item, 'intake', *self.INTAKE, '--started', self.N)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.msg(r), f'chore(items): fx intake pass\n\nStarted: {self.N}\n')
+        self.assertTrue(self.msg(r).rstrip('\n').endswith(f'Started: {self.N}'))
+        self.assertEqual(self.trailer(r), self.N)
+
+    def test_write_without_the_flag_is_unchanged(self):
+        r = typed(self, 'bug')
+        code, out = run(r.dir, RECORDS, 'write', r.item, 'intake', *self.INTAKE)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.msg(r), 'chore(items): fx intake pass\n')
+        self.assertEqual(self.trailer(r), '')
+
+    def test_finalize_adds_the_trailer(self):
+        r = self.finalize_item()
+        code, out = run(r.dir, RECORDS, 'finalize', r.item, '--verdict', 'pass', '--report', 'reports/validation.md',
+                        '--started', self.N)
+        self.assertEqual((code, out.get('exit')), (0, 'pass'), out)
+        self.assertEqual(self.msg(r), f'chore(items): fx finalize pass\n\nStarted: {self.N}\n')
+        self.assertEqual(self.trailer(r), self.N)
+
+    def test_finalize_without_the_flag_is_unchanged(self):
+        r = self.finalize_item()
+        code, out = run(r.dir, RECORDS, 'finalize', r.item, '--verdict', 'pass', '--report', 'reports/validation.md')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.msg(r), 'chore(items): fx finalize pass\n')
+
+    def test_handoff_record_adds_the_trailer(self):
+        r = approvable_item(self)
+        code, out = run(r.dir, RECORDS, 'handoff-record', r.item, '--json', self.handoff_json(), '--started', self.N)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.msg(r), f'chore(items): fx handoff-check round 1\n\nStarted: {self.N}\n')
+        self.assertEqual(self.trailer(r), self.N)
+
+    def test_handoff_record_without_the_flag_is_unchanged(self):
+        r = approvable_item(self)
+        code, out = run(r.dir, RECORDS, 'handoff-record', r.item, '--json', self.handoff_json())
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.msg(r), 'chore(items): fx handoff-check round 1\n')
+
+    def test_bad_values_are_refused_before_anything_is_written(self):
+        import time
+        r = typed(self, 'bug')
+        head = sh(r.dir, 'git', 'rev-parse', 'HEAD')
+        for bad in ('0', '-5', 'abc', '1.5', '+12', '', str(int(time.time()) + 3600)):
+            code, out = run(r.dir, RECORDS, 'write', r.item, 'intake', *self.INTAKE, '--started', bad)
+            self.assertEqual(code, 1, (bad, out))
+            self.assertIn('--started', out['errors'][0], bad)
+        self.assertEqual(sh(r.dir, 'git', 'rev-parse', 'HEAD'), head)
+        self.assertFalse(os.path.exists(r.p(r.item, 'phases', 'intake.md')))
+        self.assertTrue(r.clean())
+
+    def test_a_value_just_ahead_of_now_is_accepted(self):
+        import time
+        r = typed(self, 'bug')
+        n = str(int(time.time()) + 60)
+        code, out = run(r.dir, RECORDS, 'write', r.item, 'intake', *self.INTAKE, '--started', n)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.trailer(r), n)
+
+    def test_other_commands_refuse_the_flag(self):
+        r = typed(self, 'bug')
+        run(r.dir, RECORDS, 'human', r.item)
+        for args in (('redo', r.item, 'intake'), ('human', r.item), ('decisions', r.item)):
+            code, out = run(r.dir, RECORDS, *args, '--started', self.N)
+            self.assertEqual(code, 1, (args, out))
+            self.assertIn("unexpected argument '--started'", out['errors'][0])
+        self.assertTrue(os.path.exists(r.p(r.item, 'phases', 'intake.md')))
 
 
 if __name__ == '__main__':
