@@ -10,7 +10,7 @@ Workflow scripts can't read files, so the skills read the config and pass what's
 
 | Reader | Keys | How |
 |--------|------|-----|
-| `/speclane:execute` state script and single-spec script | `workDir`, `commands`, `derivedFiles`, `contextFiles`, `mcpTools`, `maxParallelLanes`, `worktreeDir` | Read from `<repo root>/.claude/speclane.json` and embedded in the workflow input as `settings`. The workflow puts them in worker, fix and converge prompts. `maxParallelLanes` and `worktreeDir` are passed only when the file sets them |
+| `/speclane:execute` state script and single-spec script | `workDir`, `commands`, `derivedFiles`, `contextFiles`, `mcpTools`, `maxParallelLanes`, `maxParallelGraders`, `worktreeDir` | Read from `<repo root>/.claude/speclane.json` and embedded in the workflow input as `settings`. The workflow puts them in worker, fix and converge prompts. `maxParallelLanes`, `maxParallelGraders` and `worktreeDir` are passed only when the file sets them |
 | `/speclane:finalize` gate script | `reviewers.default`, `reviewers.aliases`, `highRisk` | Read by the script itself |
 | `/speclane:execute` workflow, `/speclane:init`, `/speclane:finalize` | `graderModel` | Passed as `model` to converge, the hand-off check and the verifier |
 | `/speclane:finalize` skill | `workDir`, `commands`, `contextFiles`, `mcpTools` | Read at the start (fix/format, gate, reviewer prompts, verifier brief) |
@@ -56,6 +56,14 @@ A command run once in each new lane worktree when a parallel run creates it (`ma
 ### `maxParallelLanes` (default `1`)
 
 How many lanes `/speclane:execute` may run at the same time. An integer, at least `1`. At `1` (or unset) lanes run one at a time in the session's working tree, exactly as before, and the dry-run output is unchanged. At `2` or more, independent lanes run in waves, each lane in its own git worktree under [`worktreeDir`](#worktreedir) on a branch `speclane/<item>/<lane>`; between waves the skill merges each finished lane and runs the project's checks. Lanes whose specs share a `## Files` path never run in the same wave. This key is the feature's switch: set it back to `1` to turn parallel runs off, after merging or pruning any lane branches a parallel run left behind. See [Parallel runs](runbook.md#parallel-runs).
+
+### `maxParallelGraders` (default `4`)
+
+How many `speclane:converge` graders `/speclane:execute` runs at the same time within one lane. An integer, at least `1`.
+
+Before grading at a new HEAD (when converge starts, and after each fix round), the read-only `speclane:suite` agent runs `commands.test` and `commands.analyze` once. Commands containing `{files}` are left to the graders, and a `when` condition is honoured. Each command's output goes to a log under `<git common dir>/speclane/suite/` (inside the project, never tracked), ending with a `SPECLANE_EXIT=<n>` line that the shell writes. When every shared command passes, graders run in chunks of this size, in lane order, and read those logs instead of each re-running the suite. The first failure in lane order gets the fix round, exactly as before. When a shared command fails, the run is unusable (no result, a dirty tree, a command skipped by its condition, a log not named after this HEAD, or a HEAD that isn't the latest fix commit), or the lane's worker stopped mid-lane, graders run one at a time. Each command runs grouped (`( <command> )`), so a compound command is logged and judged as a whole. The shared run needs git 2.31 or later (`rev-parse --path-format`). Logs are kept per item, lane and HEAD and not cleaned up: remove `<git common dir>/speclane/suite/` whenever you like.
+
+At `1`, converge grades one spec at a time with no shared run, exactly as before: the switch for a project whose targeted tests share on-disk state (a build folder, a dev database) and can't run side by side. With parallel lanes (`maxParallelLanes` ≥ 2), up to lanes × this many graders can run at once; the Workflow runtime runs at most 12 agents at a time. See [Model routing](runbook.md#model-routing).
 
 ### `worktreeDir` (default `.speclane/worktrees`)
 
