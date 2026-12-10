@@ -166,7 +166,8 @@ def run(root, item_abs):
             if t is None:
                 skipped[q['id']] = 'no open thread'
                 continue
-            if isinstance(t.get('text'), str) and t['text'] and one_line(t['text']) != one_line(q['text']):
+            sent = {one_line(q['text']), one_line(outbox._cut(q['text'], outbox.QUESTION_MAX))}   # snapshots cut long text
+            if isinstance(t.get('text'), str) and t['text'] and one_line(t['text']) not in sent:
                 skipped[q['id']] = 'text_mismatch'
                 continue
             ans = board_http.request(cfg, creds, 'GET', '/v1/answers', query={'repo': repo, 'item': slug, 'question': q['id']})

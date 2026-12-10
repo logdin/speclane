@@ -114,6 +114,13 @@ class Import(unittest.TestCase):
         self.assertEqual(self.questions(), before)
         self.assertEqual(self.outbox(), [])
 
+    def test_long_question_matches_the_cut_text_the_board_holds(self):
+        """Snapshots send question text cut to 300 characters; the board's thread text is that cut text."""
+        long = 'Which region should we use for the primary database ' + 'x' * 320 + '?'
+        fx = dict(questions=[thread('Q2', 42, long[:300])], answers={'Q2': [answer(42)]})
+        self.setup(f'- [ ] Q2: {long} (spec, 2026-12-07)\n', fx)
+        self.assertEqual(self.run_import()[1], {'imported': ['Q2'], 'skipped': {}})
+
     def test_newest_granted_answer_wins_and_closed_or_foreign_threads_lose(self):
         fx = dict(questions=[thread('Q2', 42, 'Which region?')],
                   answers={'Q2': [answer(42, body='eu', at='2026-12-08T10:00:00Z', aid=1),

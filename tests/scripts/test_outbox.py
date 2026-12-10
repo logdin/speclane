@@ -150,6 +150,17 @@ class RepoId(unittest.TestCase):
             self.assertEqual(out, {'appended': 1})
             self.assertNotIn('ghp_secret', json.dumps(out) + err + '\n'.join(outbox_lines(d)))
 
+    def test_path_origin_is_local(self):
+        """A path or file:// origin gets the local: id, never a repo id built from a local path."""
+        m = load()
+        for url in ('/Users/someone/src/x.git', './x.git', 'file:///Users/someone/x.git', '~/x'):
+            self.assertTrue(m.is_local_remote(url), url)
+        for url in ('https://github.com/logdin/speclane.git', 'git@github.com:logdin/speclane.git',
+                    'ssh://git@github.com/logdin/speclane'):
+            self.assertFalse(m.is_local_remote(url), url)
+        d = scratch(self, origin='/Users/someone/src/x.git')
+        self.assertRegex(load().repo_id(d), r'^local:[0-9a-f]{16}$')
+
     def test_local_repo_same_from_a_linked_worktree(self):
         d = scratch(self, origin=None)
         wt = tempfile.mkdtemp(prefix='speclane-wt-')

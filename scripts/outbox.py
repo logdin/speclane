@@ -169,11 +169,19 @@ def normalise_remote(url):
 _repo_ids = {}
 
 
+def is_local_remote(url):
+    """A path or file:// origin names no shared repo (and may hold a local user name): use the local: id."""
+    u = url.strip()
+    if '://' in u:
+        return u.lower().startswith('file://')
+    return ':' not in u.partition('/')[0]
+
+
 def repo_id(root):
     key = os.path.realpath(root)
     if key not in _repo_ids:
         code, url = git(root, 'config', '--get', 'remote.origin.url')
-        if code == 0 and url.strip():
+        if code == 0 and url.strip() and not is_local_remote(url):
             _repo_ids[key] = normalise_remote(url)
         else:
             _, wl = git(root, 'worktree', 'list', '--porcelain')
