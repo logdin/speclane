@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Execute's pre-flight asks git once for its in-progress checks.** The state script resolved `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge` and `rebase-apply` with five `git rev-parse --git-path` calls. It now makes one call with five `--git-path` arguments. Errors are unchanged, and a test now covers each operation.
+
 Faster converge for long lanes (plan converge-parallel).
 
 - **The project's suite runs once per converge round, not once per grader.** Before grading at a new HEAD (when converge starts and after each fix round), the new read-only `speclane:suite` agent runs `commands.test` and `commands.analyze` once. It skips commands with `{files}` and honours `when`. Each output goes to a log in the repository's git directory (untracked), and the shell appends `SPECLANE_EXIT=<n>`. Graders read those logs for criteria that run the same command, instead of running the suite again. `speclane:suite` is pinned to `claude-opus-4-6`, and `graderModel` overrides it, as for converge.
