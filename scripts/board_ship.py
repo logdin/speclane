@@ -178,13 +178,19 @@ class Run:
                 if k not in shipped or entry_order(new) > entry_order(shipped[k]):
                     shipped[k] = new
             for e in gones:
-                k = key_of(e)
-                if k in shipped and shipped[k].get('tip') == (e.get('data') or {}).get('tip'):
+                k, d = key_of(e), e.get('data') or {}
+                gone = dict(tip=d.get('tip'), tip_time=d.get('tip_time'), at=e['at'], id=e['id'])
+                # The gone covers every entry it is not older than: its tip may be a held snapshot's, newer than shipped.
+                if k in shipped and (shipped[k].get('tip') == gone['tip'] or entry_order(gone) >= entry_order(shipped[k])):
                     del shipped[k]
         outbox.update_state(self.root, fn)
 
     def refs(self):
-        _, out = outbox.git(self.root, 'for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin')
+        """Branch names in refs/heads and refs/remotes/origin, or None when git failed or listed no local
+        branch: then nothing can be called gone, so the gone step and the holding of snapshots are skipped."""
+        code, out = outbox.git(self.root, 'for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin')
+        if code != 0 or not any(r.startswith('refs/heads/') for r in out.splitlines()):
+            return None
         names = set()
         for r in out.splitlines():
             for pre in ('refs/heads/', 'refs/remotes/origin/'):
@@ -192,9 +198,8 @@ class Run:
                     names.add(r[len(pre):])
         return names
 
-    def gone(self, held):
+    def gone(self, held, live):
         """Append and ship branch.gone for every (item, branch) whose branch is gone; drop its held snapshots."""
-        live = self.refs()
         state = outbox.read_state(self.root)
         events, _ = outbox.read_pending(self.root)
         queued = {key_of(e) for e in events if e.get('type') == 'branch.gone'}
@@ -236,10 +241,13 @@ class Run:
             outbox.remove(self.root, [], rejected=[(e, 'too_large') for e in big])
             self.summary['rejected'] += len(big)
         live = self.refs()
-        held = [e for e in send if e.get('type') == 'item.state' and e.get('branch') not in live]   # never sent: the branch is gone
+        held = [] if live is None else [e for e in send if e.get('type') == 'item.state' and e.get('branch') not in live]   # never sent: the branch is gone
         held_ids = {e['id'] for e in held}
         if self.ship([e for e in send if size(e) <= BATCH_BYTES and e['id'] not in held_ids]):
-            self.gone(held)
+            if live is None:
+                outbox.warn('could not list branches; branch.gone skipped this run')
+            else:
+                self.gone(held, live)
         else:
             self.summary['kept'] += len(held)
         return self.finish()

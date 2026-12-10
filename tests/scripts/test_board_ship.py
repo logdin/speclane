@@ -264,6 +264,31 @@ class Gone(unittest.TestCase):
         ids = {e['id'] for e in b.feed if e['type'] == 'branch.gone'}
         self.assertEqual(len(ids), 2)
 
+    def test_held_newer_snapshot_gone_once(self):
+        """The gone carries a held snapshot's newer tip; the older shipped entry is still dropped, so one gone only."""
+        d, b = self.d, self.b
+        sh(d, 'git', 'branch', 'b2')
+        outbox.append(d, [state_event(d, '2026-12-01T10:00:00Z', branch='b2', tip=self.tip)])
+        ship(d, b.url)
+        outbox.append(d, [state_event(d, '2026-12-02T10:00:00Z', branch='b2', tip='b' * 40)])
+        sh(d, 'git', 'branch', '-D', 'b2')
+        out = ship(d, b.url)[1]
+        self.assertEqual(out['gone'], 1, out)
+        self.assertEqual([e['data']['tip'] for e in b.feed if e['type'] == 'branch.gone'], ['b' * 40])
+        self.assertNotIn('fx\tb2', self.shipped())
+        self.assertEqual(ship(d, b.url)[1]['sent'], 0)
+        self.assertEqual(len([e for e in b.feed if e['type'] == 'branch.gone']), 1)
+
+    def test_unlisted_branches_are_not_gone(self):
+        """git failing, or listing no local branch, never reads as every branch deleted."""
+        import board_ship
+        empty = tempfile.mkdtemp(prefix='speclane-test-')
+        self.addCleanup(shutil.rmtree, empty, True)
+        self.assertIsNone(board_ship.Run(empty, None, None).refs())          # not a repository
+        sh(empty, 'git', 'init', '-q')
+        self.assertIsNone(board_ship.Run(empty, None, None).refs())          # no branch yet
+        self.assertIn('main', board_ship.Run(self.d, None, None).refs())
+
     def test_remote_branch_keeps_it(self):
         d, b = self.d, self.b
         sh(d, 'git', 'branch', 'b2')
