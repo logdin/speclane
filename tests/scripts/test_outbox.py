@@ -2,14 +2,17 @@
 
 Run: python3 -m unittest discover -s tests/scripts   (or tests/run.sh)
 """
+import contextlib
 import datetime
 import importlib.util
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from test_scripts import ROOT, S, sh
@@ -298,7 +301,7 @@ class Snapshots(unittest.TestCase):
             self.assertEqual((e['type'], e['item'], e['data']['tip'], e['data']['dirty']), ('item.state', 'fx', head, False))
             self.assertEqual(e['data']['tip_time'], sh(r.dir, 'git', 'log', '-1', '--format=%cI', head).strip())
             self.assertEqual(set(e['data']), {'title', 'type', 'phase', 'state', 'why', 'waived', 'open_questions', 'specs',
-                                              'board_answers', 'tip', 'tip_time', 'dirty'})
+                                              'board_answers', 'tip', 'tip_time', 'dirty', 'timeline'})
         self.assertEqual(evs[0]['data']['specs'], {'approved': 1})
         code, out, err = snap(r.dir)
         self.assertEqual(out, {'appended': 0, 'unchanged': 2})
@@ -382,6 +385,112 @@ class Snapshots(unittest.TestCase):
         self.assertEqual((code, out, err), (0, {'appended': 0, 'skipped': 'no board'}, ''))
         self.assertNotIn('worktree add', open(log).read() if os.path.exists(log) else '')
         self.assertNotIn('speclane-inbox-', open(log).read() if os.path.exists(log) else '')
+
+
+
+# ======================================================================= item-pipeline-view SPEC-007: compact timeline
+B = 1_790_000_000                     # in the past: the board refuses a tip_time over 24 h ahead
+BASE_KEYS = {'title', 'type', 'phase', 'state', 'why', 'waived', 'open_questions', 'specs', 'board_answers', 'tip', 'tip_time', 'dirty'}
+
+
+def timed_board_item(tc):
+    """A board-configured legacy item in execute: lane A (2 specs, one committed and done), lane B (1 spec)."""
+    from test_item_timeline import TL
+    r = TL(tc, [S('SPEC-001', 'A', status='draft'), S('SPEC-002', 'A', status='draft', deps=['SPEC-001']),
+                S('SPEC-003', 'B', status='draft')],
+           [('A', ['SPEC-001', 'SPEC-002'], 'default', []), ('B', ['SPEC-003'], 'default', [])], cfg=BOARD, drafts_at=B)
+    sh(r.dir, 'git', 'remote', 'add', 'origin', 'https://github.com/logdin/fixture.git')
+    r.status_at(B + 600, 'approved', 'SPEC-001', 'SPEC-002', 'SPEC-003', msg='chore(items): fx approve')
+    r.code_at(B + 900, 'SPEC-001')
+    r.status_at(B + 1200, 'done', 'SPEC-001', started=B + 700)
+    return r
+
+
+class SnapshotTimeline(unittest.TestCase):
+    def test_compact_timeline_with_no_time_dependent_key(self):
+        r = timed_board_item(self)
+        code, out, err = snap(r.dir, 'fx')
+        self.assertEqual(out, {'appended': 1, 'unchanged': 0}, err)
+        e = json.loads(outbox_lines(r.dir)[0])
+        self.assertEqual(e['data']['phase'], 'execute')
+        self.assertEqual(e['data']['timeline'], [
+            {'phase': 'spec', 'state': 'done', 'actor': 'human', 'start': B, 'end': B, 'agent': 0, 'wait': 0},
+            {'phase': 'approve', 'state': 'done', 'actor': 'human', 'start': B, 'end': B + 600, 'agent': 0, 'wait': 600},
+            {'phase': 'execute', 'state': 'current', 'actor': 'agent', 'start': B + 600,
+             'lanes': {'done': 0, 'total': 2}, 'specs': {'done': 1, 'total': 3}, 'estimate': True},
+            {'phase': 'finalize', 'state': 'pending', 'actor': 'agent'},
+        ])
+        m = load()
+        m.validate(e)
+        time.sleep(1.1)                                       # minutes apart, in spirit: no key follows the clock
+        code, out, err = snap(r.dir, 'fx')
+        self.assertEqual(out, {'appended': 0, 'unchanged': 1}, err)
+        self.assertEqual(len(outbox_lines(r.dir)), 1)
+
+    def test_too_large_ships_without_timeline(self):
+        r = timed_board_item(self)
+        open(r.p(r.item, 'questions.md'), 'w').write(''.join(f'- [ ] Q{i}: ' + 'q' * 290 + '\n' for i in range(1, 25)))
+        r.set_fm('SPEC-003', 'blocked_reason', '"' + 'w' * 3000 + '"')
+        r.commit_at(B + 1300, 'chore: long')
+        m = load()
+        cwd = os.getcwd()
+        os.chdir(r.dir)
+        try:
+            (e, _, _), = m.snapshot_events(r.dir, 'fx')
+            tl = m._timeline(r.dir, e['branch'], dict(st_row(r), branch=e['branch'], worktree=r.dir))
+        finally:
+            os.chdir(cwd)
+        self.assertIsNotNone(tl)                              # a timeline exists, but would make the body too long
+        self.assertGreater(len(m.feed_body('item.state', e['at'], e['id'], dict(e['data'], timeline=tl))), 8_000)
+        self.assertNotIn('timeline', e['data'])
+        self.assertEqual(set(e['data']), BASE_KEYS)
+        self.assertEqual(len(e['data']['open_questions']), 24)
+        self.assertTrue(all('text' in q for q in e['data']['open_questions']))     # fits without the timeline: kept whole
+        code, out, err = snap(r.dir, 'fx')
+        self.assertEqual((out['appended'], err), (1, ''))
+        self.assertNotIn('timeline', json.loads(outbox_lines(r.dir)[0])['data'])
+
+    def test_timeline_error_leaves_the_key_out_quietly(self):
+        r = timed_board_item(self)
+        m = load()
+        self.addCleanup(setattr, m.st, 'timeline', m.st.timeline)     # item_state is shared by every module here
+        m.st.timeline = lambda *a: {'error': 'git log failed (exit 128)'}
+        err = io.StringIO()
+        cwd = os.getcwd()
+        os.chdir(r.dir)
+        try:
+            with contextlib.redirect_stderr(err):
+                snaps = m.snapshot_events(r.dir, 'fx')
+                m.st.timeline = lambda *a: 1 / 0                  # an exception, too
+                snaps2 = m.snapshot_events(r.dir, 'fx')
+        finally:
+            os.chdir(cwd)
+        for s in (snaps, snaps2):
+            self.assertEqual(len(s), 1)
+            self.assertEqual(set(s[0][0]['data']), BASE_KEYS)
+        self.assertEqual(err.getvalue(), '')
+        self.assertEqual(snaps[0][2], snaps2[0][2])
+
+    def test_no_board_computes_nothing(self):
+        r = timed_board_item(self)
+        open(r.p('.claude', 'speclane.json'), 'w').write('{}')
+        m = load()
+        self.addCleanup(setattr, m.st, 'timeline', m.st.timeline)
+        called = []
+        m.st.timeline = lambda *a: called.append(a)
+        cwd = os.getcwd()
+        os.chdir(r.dir)
+        try:
+            out = m.snapshot_cli(['fx'])
+        finally:
+            os.chdir(cwd)
+        self.assertEqual((out, called), ({'appended': 0, 'skipped': 'no board'}, []))
+        self.assertFalse(os.path.exists(os.path.join(common_dir(r.dir), 'speclane')))
+
+
+def st_row(r):
+    import item_state
+    return item_state.reconcile(r.dir, r.p(r.item), item_state.load_config(r.dir))
 
 
 if __name__ == '__main__':

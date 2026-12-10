@@ -493,6 +493,7 @@ def read_state(root):
 
 # ----------------------------------------------------------------------------- item.state snapshots (plan Decision 5)
 WHY_MAX, QUESTION_MAX, SIZE_TARGET = 500, 300, 9_000
+TIMELINE_TARGET = 8_000     # the rendered body with the timeline; over it, the snapshot ships without one (plan Decision 6)
 
 
 def _cut(s, n):
@@ -514,6 +515,46 @@ def _data(c, tip, tip_time, dirty):
                 specs=dict(sorted(counts.items())), board_answers=list(c.get('board_answers') or []),
                 tip=tip, tip_time=tip_time, dirty=dirty)
     return data
+
+
+def _timeline(root, branch, c):
+    """The compact timeline for one copy, or None (an error, or anything unexpected: the key is then left out).
+
+    One entry per phase: phase, state and actor; done phases add start and end, and agent and wait when known;
+    the current phase adds start only; execute adds lane and spec counts; estimate only when true. Nothing
+    depends on the current time (now=None), so the snapshot's digest changes only when git does."""
+    try:
+        tl = st.timeline(root, f'refs/heads/{branch}', _item_path(c), c, None)
+        if not isinstance(tl, dict) or 'error' in tl:
+            return None
+        out = []
+        for p in tl['phases']:
+            d = dict(phase=p['phase'], state=p['state'], actor=p['actor'])
+            if p['state'] == 'done':
+                d.update({k: p[k] for k in ('start', 'end', 'agent', 'wait') if p.get(k) is not None})
+            elif p['state'] == 'current' and p.get('start') is not None:
+                d['start'] = p['start']
+            ex = p.get('execute')
+            if ex:
+                lanes = list((ex.get('lanes') or {}).values())
+                d['lanes'] = dict(done=sum(1 for l in lanes if l['total'] and l['done'] == l['total']), total=len(lanes))
+                d['specs'] = dict(done=ex['specs']['done'], total=ex['specs']['total'])
+            if p.get('estimate') is True:
+                d['estimate'] = True
+            out.append(d)
+        return out
+    except Exception:                                 # noqa: BLE001 - the timeline is optional: never an error
+        return None
+
+
+def _with_timeline(data, tl):
+    """data plus `timeline`, when the rendered body with it stays within TIMELINE_TARGET; else data unchanged."""
+    if tl is None:
+        return data
+    with_tl = dict(data, timeline=tl)
+    if len(feed_body('item.state', '0000-00-00T00:00:00.000Z', '0' * 64, with_tl)) > TIMELINE_TARGET:
+        return data
+    return with_tl
 
 
 def _fit(data):
@@ -560,7 +601,7 @@ def snapshot_events(root, item=None):
         dirty = False
         if c.get('worktree'):                        # a live worktree; temporary checkouts are committed state
             dirty = bool(git(c['worktree'], 'status', '--porcelain', '--', _item_path(c))[1].strip())
-        data = _fit(_data(c, tip, times[tip], dirty))
+        data = _fit(_with_timeline(_data(c, tip, times[tip], dirty), _timeline(root, b, c)))
         at = now()
         content = dict(data, observed=at) if dirty else data
         try:
