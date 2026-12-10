@@ -304,6 +304,17 @@ class Finalize(unittest.TestCase):
         self.assertTrue(r.clean())                                  # the answer went in with the record
         self.assertEqual(r.state()[1]['state'], 'done')
 
+    def test_board_answer_never_records_a_manual_pass(self):
+        # ADR-0005 bridge SPEC-009: a `source: board` answer to the finalize question records nothing.
+        r = self.r
+        self.gate(False)
+        self.fin('--verdict', 'unverified', '--report', self.report())
+        self.answer('accept')
+        p = r.p(r.item, 'questions.md')
+        open(p, 'a').write('  answered_by: user:x · answered_at: 2026-12-09T10:00:00Z · source: board · https://b/v1/threads/1\n')
+        self.assertIsNone(run(r.dir, RECORDS, 'human', r.item)[1]['recorded'])
+        self.assertEqual(r.state()[1]['phase'], 'finalize')
+
     def test_other_answers_record_nothing(self):
         r = self.r
         self.gate(False)

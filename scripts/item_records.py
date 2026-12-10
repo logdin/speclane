@@ -329,8 +329,11 @@ def finalize(root, item_abs, verdict=None, report=None, with_=(), why=None, advi
 def accept_unverified(root, item_abs, s):
     """An unverified finalize whose question you answered `→ accept`: record a manual pass."""
     prev = st.parse_fm(st.read(os.path.join(item_abs, 'phases', 'finalize.md')))
-    q = finalize_q(st.read(os.path.join(item_abs, 'questions.md')))
+    text = st.read(os.path.join(item_abs, 'questions.md'))
+    q = finalize_q(text)
     if prev.get('exit') != 'unverified' or not q or q[1] or not re.match(r'(?i)accept\b', q[2]):
+        return None
+    if q[0] in st.board_answers(text or ''):    # ADR-0005: a board answer never settles a human gate
         return None
     if st.elsewhere(root, s):
         return None
