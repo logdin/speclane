@@ -449,7 +449,7 @@ await scenario('shared/3: grader prompts carry head, every log path and the neve
   }
   const sp = calls.find((c) => c.label === 'suite:A:1').prompt
   assert(sp.includes('tests/run.sh > "$d/<head12>-test.log" 2>&1; echo "SPECLANE_EXIT=$?" >> "$d/<head12>-test.log"'), sp)
-  assert(sp.includes('lint . > "$d/<head12>-analyze.log"') && sp.includes('speclane-suite/w/A'), sp)
+  assert(sp.includes('lint . > "$d/<head12>-analyze.log"') && sp.includes('$(git rev-parse --path-format=absolute --git-common-dir)/speclane/suite/w/A'), sp)
 })
 
 await scenario('shared/3b: wave workspace -> suite prompt cds into it and reads HEAD with git -C', async () => {
@@ -457,17 +457,22 @@ await scenario('shared/3b: wave workspace -> suite prompt cds into it and reads 
   const l = { ...committedLane(2), workspace: ws }
   const { calls } = await run(body, { workItem: 'w', mode: 'wave', settings: SHARED, lanes: [l] }, { 'suite:A:1': suiteOk(), ...all(ids(2)) })
   const sp = calls.find((c) => c.label === 'suite:A:1').prompt
+  assert(sp.includes(`$(git -C ${ws} rev-parse --path-format=absolute --git-common-dir)/speclane/suite/w/A`), sp)
   assert(sp.includes(`cd ${ws} && tests/run.sh >`) && sp.includes(`git -C ${ws} rev-parse HEAD`) && sp.includes(`Workspace: ${ws}`), sp)
 })
 
-await scenario('shared/3c: a {files} analyze command is not shared; a when-condition is passed on', async () => {
-  const settings = { commands: { test: { run: 'tests/run.sh', when: 'tests/ changed' }, analyze: 'lint {files}' } }
-  const st = { head: HEAD, dirty: false, runs: [run1('test', null, { skipped: true, log: null })] }
+await scenario('shared/3c: a {files} command is not shared; a when-condition is passed on; a skipped run is not listed', async () => {
+  const fileCmd = { commands: { test: 'tests/run.sh', analyze: 'lint {files}' } }
+  const r1 = await run(body, { workItem: 'w', settings: fileCmd, lanes: [committedLane(1)] }, { 'suite:A:1': suiteOk({ runs: [run1('test')] }), ...all(ids(1)) })
+  const sp1 = r1.calls.find((c) => c.label === 'suite:A:1').prompt
+  assert(sp1.includes('tests/run.sh >') && !sp1.includes('lint'), sp1)
+  const settings = { commands: { test: { run: 'tests/run.sh', when: 'tests/ changed' }, analyze: 'lint .' } }
+  const st = { head: HEAD, dirty: false, runs: [run1('test', null, { skipped: true, log: null }), run1('analyze')] }
   const { calls, logs } = await run(body, { workItem: 'w', settings, lanes: [committedLane(2)] }, { 'suite:A:1': st, ...all(ids(2)) })
   const sp = calls.find((c) => c.label === 'suite:A:1').prompt
-  assert(sp.includes('(only when tests/ changed; otherwise report it skipped)') && !sp.includes('lint'), sp)
+  assert(sp.includes('(only when tests/ changed; otherwise report it skipped)'), sp)
   assert(logs.some((l) => l.includes('shared suite green')), JSON.stringify(logs))
-  assert(graders(calls).every((g) => !g.prompt.includes('- test `')), 'a skipped command listed as shared')
+  assert(graders(calls).every((g) => !g.prompt.includes('- test `') && g.prompt.includes('- analyze `lint .`')), 'shared list')
 })
 
 await scenario('shared/4: A2 and A4 fail in one chunk -> one fix, for A2; A3/A4 results dropped and logged; new suite, re-grade from A2', async () => {
@@ -544,11 +549,26 @@ await scenario('fallback/1: suite null, dirty, no HEAD, or a missing run -> one 
     [suiteOk({ runs: [run1('test')] }), 'no analyze run'],
     [suiteOk({ runs: [run1('test'), run1('analyze', null)] }), 'analyze run has no log or exit code'],
   ]
+  {
+    // every shared command skipped by its `when`: nothing shared, so no parallel graders
+    const settings = { commands: { test: { run: 'tests/run.sh', when: 'tests/ changed' } } }
+    const st = { head: HEAD, dirty: false, runs: [run1('test', null, { skipped: true, log: null })] }
+    const { maxActive, logs } = await run(body, { workItem: 'w', settings, lanes: [committedLane(3)] }, { 'suite:A:1': st, ...all(ids(3)) }, { delays: slow(3) })
+    assert(maxActive === 1 && logs.includes('Lane A: shared suite unavailable (every shared command skipped by its condition); grading one at a time'), JSON.stringify([maxActive, logs]))
+  }
   for (const [st, why] of cases) {
     const { calls, maxActive, logs } = await run(body, { workItem: 'w', settings: SHARED, lanes: [committedLane(3)] }, { 'suite:A:1': st, ...all(ids(3)) }, { delays: slow(3) })
     assert(maxActive === 1 && graders(calls).every((g) => !g.prompt.includes('Shared suite')), `${why}: maxActive ${maxActive}`)
     assert(logs.includes(`Lane A: shared suite unavailable (${why}); grading one at a time`), JSON.stringify([why, logs]))
   }
+})
+
+await scenario('fallback/2: worker stopped mid-lane -> its committed specs are graded one at a time with no suite run', async () => {
+  const lanes = [lane('A', [spec('A1'), spec('A2'), spec('A3')])]
+  const replies = { 'lane:A': worker('A', ['A1', 'A2'], { failedAt: 'A3', failure: 'tests red' }), ...all(ids(2)) }
+  const { labels, maxActive, logs } = await run(body, { workItem: 'w', settings: SHARED, lanes }, replies, { delays: slow(2) })
+  assert(labels.join() === 'lane:A,converge:A1,converge:A2' && maxActive === 1, JSON.stringify([labels, maxActive]))
+  assert(logs.includes('Lane A: worker stopped at A3; grading one at a time without a shared suite'), JSON.stringify(logs))
 })
 
 await scenario('red/1: a shared command exits non-zero -> graders one at a time, each with the red-round block', async () => {

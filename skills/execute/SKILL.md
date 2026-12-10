@@ -630,7 +630,7 @@ On exit `1`, print `refused`. If the state script's output listed `written` spec
 
 ## §8 Write converge results
 
-The workflow converges each lane with the independent `speclane:converge` agent (pinned `claude-opus-4-6`). It runs fix rounds itself and stops a lane at 3 failed rounds. Before grading at a new HEAD, the read-only `speclane:suite` agent runs the project's test and analyze commands once (those without `{files}`), logging their output outside the repo; when they pass, up to `maxParallelGraders` graders (default 4) run at once and read those logs instead of re-running the suite. A failing or unusable shared run, or `maxParallelGraders: 1`, grades one spec at a time. None of this changes the return below. Its return carries, per lane:
+The workflow converges each lane with the independent `speclane:converge` agent (pinned `claude-opus-4-6`). It runs fix rounds itself and stops a lane at 3 failed rounds. Before grading at a new HEAD, the read-only `speclane:suite` agent runs the project's test and analyze commands once (those without `{files}`), logging their output in the repository's git directory; when they pass, up to `maxParallelGraders` graders (default 4) run at once and read those logs instead of re-running the suite. A failing or unusable shared run, a worker that stopped mid-lane, or `maxParallelGraders: 1`, grades one spec at a time. None of this changes the return below. Its return carries, per lane:
 - `converge`: `{ specId: { result, rounds, criteria, outOfScope } }`
 - `blocked`: `[{ specId, reason }]`
 - `notRun`: specIds

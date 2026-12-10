@@ -107,11 +107,13 @@
 // Converge rounds: before grading at a new HEAD (the start of a converge, and after
 // every fix), the read-only `speclane:suite` agent runs the project's whole-project
 // test/analyze commands (those without {files}) ONCE, writing each output to a log
-// outside the repo with a shell-appended `SPECLANE_EXIT=<n>` line. Graders read that
+// in the repo's git dir (untracked, inside the project, shared by worktrees) with a
+// shell-appended `SPECLANE_EXIT=<n>` line. Graders read that
 // log for criteria that run those commands instead of each re-running the suite.
 // The suite result picks the round's mode:
-//   legacy      maxParallelGraders 1, no shared command, or no usable suite result
-//               (none, no HEAD, dirty tree, a run missing): no shared block,
+//   legacy      maxParallelGraders 1, no shared command, the worker stopped mid-lane
+//               (its partial edits may be in the tree), or no usable suite result
+//               (none, no HEAD, dirty tree, a run missing, every command skipped): no shared block,
 //               one grader at a time: exactly the original loop.
 //   shared      every shared command exited 0 (or was skipped by its `when`): graders
 //               in chunks of maxParallelGraders (default 4), in lane order.
@@ -420,7 +422,8 @@ function convergePrompt(l, s, r, suite = null) {
 
 function suitePrompt(l) {
   const where = l.workspace ? l.workspace : 'the repository root (your starting directory)'
-  const dir = `\${TMPDIR:-/tmp}/speclane-suite/${workItem}/${l.lane}`
+  const git = l.workspace ? `git -C ${l.workspace}` : 'git'
+  const dir = `$(${git} rev-parse --path-format=absolute --git-common-dir)/speclane/suite/${workItem}/${l.lane}`
   return [
     `Shared suite run for lane ${l.lane} of work item "${workItem}", per your agent instructions.`,
     ...wsRules(l),
@@ -441,21 +444,29 @@ function suiteProblem(st) {
   if (!st) return 'no result'
   if (typeof st.head !== 'string' || !/^[0-9a-f]{40,64}$/.test(st.head)) return 'no HEAD in the result'
   if (st.dirty) return 'uncommitted changes in the tree'
+  let ran = 0
   for (const c of sharedCmds) {
     const x = (st.runs || []).find((y) => y.kind === c.kind)
     if (!x) return `no ${c.kind} run`
     if (x.skipped) {
       if (!c.when) return `${c.kind} skipped without a condition`
     } else if (!x.log || !Number.isInteger(x.exitCode)) return `${c.kind} run has no log or exit code`
+    else ran++
   }
-  return null
+  // Nothing shared: parallel graders whose specs need a skipped command would each run it at once.
+  return ran ? null : 'every shared command skipped by its condition'
 }
 
 const suiteRounds = new Map() // lane -> suite runs so far (labels suite:<lane>:<n>)
 // One shared suite run for the lane's current HEAD. Returns { mode: 'shared' | 'shared-red', st }, or null
 // for a legacy round. Never blocks a spec: a missing or unusable result only costs speed.
-async function shareRound(l) {
+async function shareRound(l, r) {
   if (graderCap === 1 || sharedCmds.length === 0) return null
+  if (r.failedAt) {
+    // A worker that stopped leaves its partial edits in place, untracked files included: never share that tree.
+    log(`Lane ${l.lane}: worker stopped at ${r.failedAt}; grading one at a time without a shared suite`)
+    return null
+  }
   const n = (suiteRounds.get(l.lane) || 0) + 1
   suiteRounds.set(l.lane, n)
   let st = null
@@ -527,7 +538,7 @@ async function convergeSpecs(l, ids, r, rounds) {
     for (const x of chunk.slice(k + 1)) log(`${x.specId} converge result dropped: graded before ${why}`)
   }
   while (queue.length) {
-    if (suite === undefined) suite = await shareRound(l)
+    if (suite === undefined) suite = await shareRound(l, r)
     const cap = suite && suite.mode === 'shared' ? graderCap : 1
     const chunk = queue.slice(0, cap)
     // A chunk of one is awaited directly, exactly as the one-at-a-time loop did.
