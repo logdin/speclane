@@ -348,6 +348,29 @@ class Static(unittest.TestCase):
         for w in ('board_ship.py', 'non-fatal', '--dry-run'):
             self.assertIn(w, para)
 
+    def test_board_docs(self):
+        # ADR-0005 bridge SPEC-013: the amendment, the runbook's Board section, the changelog and SPEC-009's prose.
+        adr = open(os.path.join(ROOT, 'docs/adr/0005-board-is-a-view-and-an-answer-source.md')).read()
+        self.assertIn('- **Status:** Accepted', adr)
+        amend = adr[adr.index('\n## Amendments\n'):]
+        for w in ('[A-Za-z0-9._:-]{1,128}', 'outbox.lock', '255', 'application/json', 'Sec-Fetch-Site', 'observed', 'SPECLANE_BOARD_URL'):
+            self.assertIn(w, amend)
+        self.assertRegex(amend, r'`branch.gone` id\.\*\*[^\n]*`item`')
+        runbook = open(os.path.join(ROOT, 'docs/runbook.md')).read()
+        board = re.search(r'(?ms)^## Board\n(.*?)(?=^## )', runbook).group(1)
+        for w in ('SPECLANE_BOARD_URL', 'SPECLANE_BOARD_CLIENT_ID', 'SPECLANE_BOARD_CLIENT_SECRET', '--backfill', 'ingest', 'git revert -m 1'):
+            self.assertIn(w, board)
+        self.assertNotIn('.env', runbook)
+        changelog = open(os.path.join(ROOT, 'CHANGELOG.md')).read()
+        unreleased = re.search(r'(?ms)^## Unreleased\n(.*?)(?=^## )', changelog).group(1)
+        for w in ('board_ship.py', 'board_answers.py', 'outbox.py'):
+            self.assertIn(w, unreleased)
+        spec = open(os.path.join(ROOT, '.claude/work/items/parallel-lanes/specs/SPEC-009-lane-events.md')).read()
+        self.assertRegex(spec, r'(?m)^status: draft$')
+        body = spec.split('\n---\n', 1)[1]
+        self.assertIn('outbox.py', body)
+        self.assertNotIn('Blocked on', body)
+
     def test_json_files_parse(self):
         for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'schema/speclane.schema.json'):
             json.load(open(os.path.join(ROOT, p)))
