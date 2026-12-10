@@ -137,7 +137,7 @@ def run(root, item_abs):
     if branch.startswith('speclane/'):
         return skip('lane branch: run this from the session worktree')
     s = st.reconcile(root, item_abs, st.load_config(root))
-    far = st.elsewhere(root, s)
+    far = st.elsewhere(root, s, item_abs)
     if far:
         return skip(f'elsewhere: {far["branch"]}')
     qpath = os.path.join(item_abs, 'questions.md')
