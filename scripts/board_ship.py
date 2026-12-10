@@ -21,11 +21,19 @@ the board's idempotency on (repo, id) makes that a no-op.
 
 Usage (from the repo root, or any directory inside it):
   python3 -I scripts/board_ship.py
+  python3 -I scripts/board_ship.py --backfill <item>
+      for a board configured after the work started: for every local branch holding the item (never
+      speclane/*), append a current item.state, one item.phase.recorded per phases/*.md record (at = the
+      record commit's time, id as the live writer makes it) and one question.answered per answer imported
+      from the board (`source: board`), then ship. It can't rebuild question.asked, lane.* or run.summary.
 Prints one JSON summary {"sent", "accepted", "rejected", "kept", "gone"} (plus "warning" when the run
-stopped early), or {"skipped": "no board" | "no credentials"}. Exits 0, or 2 on bad arguments.
+stopped early, and "backfilled" with --backfill), or {"skipped": "no board" | "no credentials"}.
+Exits 0, or 2 on bad arguments (including an item no local branch holds).
 """
+import datetime
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -247,21 +255,134 @@ class Run:
         return out
 
 
+# ----------------------------------------------------------------------------- --backfill (ADR-0005 decision 4)
+def utc_at(iso):
+    t = outbox.parse_time(iso)
+    t = t.astimezone(datetime.timezone.utc)
+    return t.strftime('%Y-%m-%dT%H:%M:%S.') + f'{t.microsecond // 1000:03d}Z'
+
+
+def item_branches(root, item):
+    """Local branches (never speclane/*) whose tree holds {workDir}/items/<item>: [(branch, item path)]."""
+    work_dir = st.load_config(root)['workDir']
+    path = f'{work_dir.rstrip("/")}/items/{item}'
+    _, refs = outbox.git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads')
+    out = []
+    for ref in refs.splitlines():
+        b = ref[len('refs/heads/'):]
+        if b.startswith('speclane/'):
+            continue
+        code, ls = outbox.git(root, 'ls-tree', '--name-only', ref, '--', f'{path}/README.md')
+        if code == 0 and ls.strip():
+            out.append((b, path))
+    return out
+
+
+BOARD_LINE = re.compile(r'^[ \t]+(.*\bsource:[ \t]*board\b.*)$')
+
+
+def board_answer_lines(text):
+    """[(question id, answer text, continuation line)] for answered entries with a `source: board` line."""
+    out, cur = [], None
+    for line in text.splitlines():
+        m = re.match(r'^\s*- \[[xX]\] (Q\d+)\b(.*)$', line)
+        if m:
+            ans = m.group(2).rsplit(' → ', 1)
+            cur = (m.group(1), ans[1].strip() if len(ans) == 2 else '')
+            continue
+        if re.match(r'^\s*- \[ \] ', line) or not re.match(r'^[ \t]+\S', line):
+            cur = None
+            continue
+        b = BOARD_LINE.match(line)
+        if cur and b and cur[0] not in [q for q, _, _ in out]:
+            out.append((cur[0], cur[1], line))
+    return out
+
+
+def parse_board_line(line):
+    fields = {}
+    for part in line.strip().split(' · '):
+        k, sep, v = part.partition(': ')
+        if sep:
+            fields[k.strip()] = v.strip()
+        elif part.strip().startswith(('http://', 'https://')):
+            fields['thread_url'] = part.strip()
+    return fields
+
+
+def backfill_events(root, cfg, item):
+    """-> (events, snapshot_keys) for --backfill."""
+    events, keys = [], {}
+    for e, k, dg in outbox.snapshot_events(root, item):
+        if e['item'] == item:
+            events.append(e)
+            keys[e['id']] = (k, dg)
+    for branch, path in item_branches(root, item):
+        ref = f'refs/heads/{branch}'
+        _, names = outbox.git(root, 'ls-tree', '--name-only', ref, '--', f'{path}/phases/')
+        for rec in sorted(n for n in names.splitlines() if n.endswith('.md')):
+            _, text = outbox.git(root, 'show', f'{ref}:{rec}')
+            fm = st.parse_fm(text)
+            sha = outbox.git(root, 'log', '-1', '--format=%H', ref, '--', rec)[1].strip()
+            if not sha or not fm.get('exit'):
+                continue
+            when = outbox.git(root, 'log', '-1', '--format=%cI', sha)[1].strip()
+            attempt = str(fm.get('attempt') or '')
+            data = dict(phase=fm.get('phase') or os.path.basename(rec)[:-3], exit=fm['exit'],
+                        attempt=int(attempt) if attempt.isdigit() else attempt or None, commit=sha,
+                        checked_by=fm.get('checked_by'))
+            try:
+                events.append(outbox.event(root, branch, item, 'item.phase.recorded', data, {'commit': sha}, at=utc_at(when)))
+            except outbox.Invalid as x:
+                outbox.warn(f'{rec} on {branch}: {x}')
+        qpath = f'{path}/questions.md'
+        code, qtext = outbox.git(root, 'show', f'{ref}:{qpath}')
+        for qid, answer, line in board_answer_lines(qtext if code == 0 else ''):
+            _, shas = outbox.git(root, 'log', f'-S{line}', '--format=%H', '--reverse', ref, '--', qpath)
+            sha = (shas.split() or [None])[0]
+            if not sha:
+                continue
+            f = parse_board_line(line)
+            data = dict(question=qid, answered_by=f.get('answered_by'), answered_at=f.get('answered_at'),
+                        thread_url=f.get('thread_url'))
+            if not cfg['redactAnswers']:
+                data['answer'] = answer
+            when = outbox.git(root, 'log', '-1', '--format=%cI', sha)[1].strip()
+            try:
+                events.append(outbox.event(root, branch, item, 'question.answered', data,
+                                           {'commit': sha, 'question': qid}, at=utc_at(when)))
+            except outbox.Invalid as x:
+                outbox.warn(f'{qid} on {branch}: {x}')
+    return events, keys
+
+
 def main(argv):
+    item = None
     if argv:
-        print(__doc__.strip(), file=sys.stderr)
-        return 2
+        if len(argv) != 2 or argv[0] != '--backfill':
+            print(__doc__.strip(), file=sys.stderr)
+            return 2
+        item = argv[1]
     try:
         root = st.repo_root()
+        if item is not None and (not outbox.ITEM_RE.match(item) or not item_branches(root, item)):
+            print(json.dumps(dict(errors=[f'--backfill: no local branch holds an item {item!r}'])))
+            return 2
         cfg = outbox.board_config(root)
         if cfg is None:
             out = dict(skipped='no board')
         else:
+            backfilled = None
+            if item is not None:
+                evs, keys = backfill_events(root, cfg, item)
+                backfilled = outbox.append(root, evs, keys)
             creds = board_http.credentials(cfg)
             if creds is None:
                 out = dict(skipped='no credentials', warning=board_http.missing_credentials(cfg))
             else:
                 out = Run(root, cfg, creds).run()
+            if backfilled is not None:
+                out['backfilled'] = backfilled
     except Exception as e:                            # noqa: BLE001 - never fails the caller
         outbox.warn(e)
         out = dict(skipped=outbox.one_line(str(e))[:300])

@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from test_scripts import ROOT, sh
+from test_item_state import Item
 from fake_board import FakeBoard
 
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
@@ -303,6 +304,94 @@ class Gone(unittest.TestCase):
         g = [e for e in b.feed if e['type'] == 'branch.gone']
         self.assertEqual([(e['branch'], e['data']['tip']) for e in g], [('b3', '3' * 40)])
         self.assertEqual(pending(d), [])
+
+
+RECORDS = os.path.join(ROOT, 'scripts', 'item_records.py')
+
+
+class Backfill(unittest.TestCase):
+    """SPEC-012: --backfill <item> for a board configured after the work started."""
+
+    def item(self, board_now=False):
+        self.b = fake(self)
+        r = Item(self, [], [], cfg={'board': {'url': self.b.url}} if board_now else {})
+        r.no_specs()
+        r.set_readme_fm({'type': 'chore'})
+        r.commit_all('chore item')
+        sh(r.dir, 'git', 'remote', 'add', 'origin', 'https://github.com/logdin/fixture.git')
+        p = subprocess.run(['python3', '-I', RECORDS, 'human', r.item], cwd=r.dir, capture_output=True, text=True)
+        self.assertEqual(json.loads(p.stdout)['recorded'], 'intake', p.stdout + p.stderr)
+        if not board_now:
+            with open(r.p('.claude', 'speclane.json'), 'w') as f:
+                f.write(json.dumps({'board': {'url': self.b.url}}))
+            r.commit_all('board on')
+        self.r = r
+        return r
+
+    def rec_sha(self, ref='HEAD'):
+        return sh(self.r.dir, 'git', 'log', '-1', '--format=%H', ref, '--', f'{self.r.item}/phases/intake.md').strip()
+
+    def sent(self):
+        return [e for x in posted(self.b) for e in x]
+
+    def test_state_and_phase_events(self):
+        r = self.item()
+        branch = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+        code, out, err = ship(r.dir, self.b.url, '--backfill', 'fx')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out['backfilled'], 2, out)
+        self.assertEqual(sorted(e['type'] for e in self.sent()), ['item.phase.recorded', 'item.state'])
+        ph = [e for e in self.sent() if e['type'] == 'item.phase.recorded'][0]
+        sha = self.rec_sha()
+        self.assertEqual(ph['id'], outbox.event_id(REPO, branch, 'fx', 'item.phase.recorded', {'commit': sha}))
+        self.assertEqual(ph['data'], {'phase': 'intake', 'exit': 'pass', 'attempt': 1, 'commit': sha, 'checked_by': 'human'})
+        self.assertTrue(ph['at'].endswith('Z'))
+        self.assertEqual(out['accepted'], 2)
+
+    def test_live_and_backfill_ids_are_equal(self):
+        r = self.item(board_now=True)
+        live = [e for e in pending(r.dir) if e['type'] == 'item.phase.recorded']
+        self.assertEqual(len(live), 1)
+        self.assertEqual(ship(r.dir, self.b.url)[1]['accepted'], 1)
+        code, out, err = ship(r.dir, self.b.url, '--backfill', 'fx')
+        ph = [e for e in self.sent() if e['type'] == 'item.phase.recorded']
+        self.assertEqual({e['id'] for e in ph}, {live[0]['id']})
+        self.assertEqual(len([e for e in self.b.feed if e['type'] == 'item.phase.recorded']), 1)
+
+    def test_two_branches(self):
+        r = self.item()
+        main = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+        sh(r.dir, 'git', 'branch', 'side')
+        code, out, err = ship(r.dir, self.b.url, '--backfill', 'fx')
+        got = sorted((e['type'], e['branch']) for e in self.sent())
+        self.assertEqual(got, sorted([('item.state', main), ('item.state', 'side'),
+                                      ('item.phase.recorded', main), ('item.phase.recorded', 'side')]), err)
+
+    def test_board_answer_and_twice(self):
+        r = self.item()
+        url = f'{self.b.url}/v1/threads/42'
+        with open(r.p(r.item, 'questions.md'), 'w') as f:
+            f.write('- [x] Q2: Which region? (spec, 2026-12-07) → us-west\n'
+                    f'  answered_by: user:abc · answered_at: 2026-12-08T10:00:00Z · source: board · {url}\n'
+                    '- [x] Q3: By hand? → yes\n')
+        r.commit_all('chore(items): fx import board answers Q2')
+        imp = r.head()
+        code, out, err = ship(r.dir, self.b.url, '--backfill', 'fx')
+        qa = [e for e in self.sent() if e['type'] == 'question.answered']
+        self.assertEqual(len(qa), 1, err)
+        self.assertEqual((qa[0]['data']['question'], qa[0]['data']['thread_url'], qa[0]['data']['answer']), ('Q2', url, 'us-west'))
+        branch = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+        self.assertEqual(qa[0]['id'], outbox.event_id(REPO, branch, 'fx', 'question.answered', {'commit': imp, 'question': 'Q2'}))
+        stored = len(self.b.stored)
+        ship(r.dir, self.b.url, '--backfill', 'fx')
+        self.assertEqual(len(self.b.stored), stored)
+        self.assertEqual(len({(e['repo'], e['id']) for e in self.b.feed}), len(self.b.feed))
+
+    def test_unknown_item(self):
+        r = self.item()
+        code, out, err = ship(r.dir, self.b.url, '--backfill', 'nope')
+        self.assertEqual(code, 2)
+        self.assertIn("'nope'", out['errors'][0])
 
 
 if __name__ == '__main__':
