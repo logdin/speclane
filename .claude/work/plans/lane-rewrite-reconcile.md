@@ -1,7 +1,7 @@
 # Implementation Plan: Rewritten spec SHAs and main-tree commits during a wave (bug)
 
 > **Goal**: A done spec stays done when its recorded commits are rewritten (a rebase of the lane branch or of the item branch). A commit on the main tree's branch that touches a path a lane of the running wave owns stops the wave, naming the path and the lane.
-> **Status**: Revision 2, waiting for your approval. Revision 1 went through `/speclane:review-plan` (architecture and code-quality, both APPROVE_WITH_CHANGES, no critical findings; report in `.claude/work/reviews/lane-rewrite-reconcile-review.md`). Revision 2 takes in every warning. See "Changes from review".
+> **Status**: Revision 2, approved by you on 2026-12-09, together with both points under "Needs your decision". Revision 1 went through `/speclane:review-plan` (architecture and code-quality, both APPROVE_WITH_CHANGES, no critical findings; report in `.claude/work/reviews/lane-rewrite-reconcile-review.md`). Revision 2 takes in every warning. See "Changes from review".
 > **Created**: 2026-12-09
 > **Type**: `bug` (ADR-0004: SPEC-001 commits the failing tests, SPEC-002 makes them pass)
 > **Base**: `origin/main` at f359159 (merge of logdin/speclane#18)
