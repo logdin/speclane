@@ -116,6 +116,37 @@ class Static(unittest.TestCase):
         self.assertIn('[--merged A,B] [--stopped <lane>:<result>]...', sec8)
         self.assertNotIn('one at a time through', frontmatter(os.path.join(ROOT, 'skills/execute/SKILL.md')))
 
+    def test_pipeline_view_wiring(self):
+        # item-pipeline-view SPEC-006: run marker, pipelineHeader, Started: trailers, runbook.
+        md = open(os.path.join(ROOT, 'skills/execute/SKILL.md')).read()
+        sec4 = re.search(r'(?ms)^### §4 Build input and run\n(.*?)(?=^## )', md).group(1)
+        serial, loop = sec4.split('#### Wave loop', 1)
+        self.assertIn('speclane-run/{item}.json', serial)
+        self.assertIn('"started": %s, "lanes": [%s]', serial)
+        self.assertIn('date +%s', serial)
+        self.assertIn('item_status.py" "{item}" --pipeline-header', serial)
+        self.assertLess(serial.index('**run start**'), serial.index("Workflow({ name: 'speclane:execute-lanes'"))
+        self.assertIn('plus `pipelineHeader`', serial)
+        self.assertIn('Leave `pipelineHeader` out when', serial)
+        step5 = re.search(r'(?ms)^5\. \*\*Run\*\*:(.*?)(?=^6\. )', loop).group(1)
+        self.assertLess(step5.index('**run start**'), step5.index("Workflow({ name: 'speclane:execute-lanes'"))
+        self.assertIn('pipelineHeader: HEADER', step5)
+        self.assertIn('Leave `pipelineHeader` out when `HEADER` is empty', step5)
+        sec7 = re.search(r'(?ms)^## §7 .*?(?=^## §8)', md).group(0)
+        self.assertIn('git commit --only -m "chore(specs): {item} status" -m "Started: {START}" -- "{workDir}/items/{item}"', sec7)
+        self.assertIn('rm -f "${TMPDIR:-/tmp}/speclane-run/{item}.json"', sec7)
+        self.assertIn('When no commit was made (nothing staged), keep the marker', sec7)
+        fin = open(os.path.join(ROOT, 'skills/finalize/SKILL.md')).read()
+        self.assertRegex(fin, r'item_records\.py" finalize "\{workDir\}/items/\{item\}" \\\n(?:.*\n){1,3}?\s*--started \{started\}')
+        self.assertLess(fin.index('`date +%s`'), fin.index("Workflow({ name: 'speclane:finalize-agents'"))
+        init = open(os.path.join(ROOT, 'skills/init/SKILL.md')).read()
+        lead = re.search(r'(?ms)^### Lead mode \(`--lead`\)\n(.*?)(?=^##)', init).group(1)
+        self.assertRegex(lead, r'handoff-record "\{workDir\}/items/\{item\}" --json <file> --started <epoch>')
+        self.assertIn('just before that round\'s handoff-check `Agent` call', lead)
+        rb = open(os.path.join(ROOT, 'docs/runbook.md')).read()
+        for k in ('**Timeline and live progress**', 'speclane-run/{item}.json', '**`≈`**', '**`Started: <epoch>`**', '--pipeline-header'):
+            self.assertIn(k, rb)
+
     def test_skill_script_references_exist(self):
         # Skills run plugin scripts through ${CLAUDE_PLUGIN_ROOT}/scripts/<name>; each must ship.
         missing = []

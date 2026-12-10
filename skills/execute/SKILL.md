@@ -367,13 +367,28 @@ When the output has `waves` (only with `maxParallelLanes` ≥ 2), print them too
 
 - **`--dry-run`**: stop here. You've written nothing and committed nothing, so `git log -1` is unchanged.
 - If `input.lanes` is empty and there is no `unmerged` lane to merge: say there's nothing to run, and stop.
-- Otherwise run the script again **with `--write`** to store the reconciled cache. Then, **without `waves`** in the output (serial mode):
+- Otherwise run the script again **with `--write`** to store the reconciled cache. Then, **without `waves`** in the output (serial mode), first do the **run start** below, then:
 
 ```
 Workflow({ name: 'speclane:execute-lanes', args: <input from the script output> })
 ```
 
-Pass `input` exactly as printed, `settings` included. In serial mode the workflow runs one lane at a time and returns `{ lanes, skipped }` (see `${CLAUDE_PLUGIN_ROOT}/workflows/execute.js`). §5–§8 handle the worker contract, recording results, bookkeeping and converge results.
+Pass `input` exactly as printed, `settings` included, plus `pipelineHeader` from the run start (left out when it's empty). In serial mode the workflow runs one lane at a time and returns `{ lanes, skipped }` (see `${CLAUDE_PLUGIN_ROOT}/workflows/execute.js`). §5–§8 handle the worker contract, recording results, bookkeeping and converge results.
+
+**Run start** (right before each `Workflow` call: the serial one, and each wave's in step 5). Timing metadata only: nothing derives state from it, and a failure here never stops the run.
+
+```bash
+M="${TMPDIR:-/tmp}/speclane-run/{item}.json"
+START=$(sed -n 's/.*"started": *\([0-9][0-9]*\).*/\1/p' "$M" 2>/dev/null); START=${START:-$(date +%s)}
+mkdir -p "${TMPDIR:-/tmp}/speclane-run"
+printf '{"started": %s, "lanes": [%s]}\n' "$START" '<this run or wave lane letters, JSON strings, e.g. "A","B">' > "$M"
+echo "START=$START"
+python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/item_status.py" "{item}" --pipeline-header
+```
+
+- `START` is the run's start time (epoch seconds): now, or the `started` of a marker that is already there (below). Shell state doesn't carry between Bash calls, so keep the printed value: §7 needs it.
+- The run marker `${TMPDIR}/speclane-run/{item}.json` holds `started` and `lanes` (the lanes this run or wave runs). The status view reads it for its live lane progress line. When a marker is already there (an earlier run whose §7 made no commit, or one that was interrupted), keep its `started` and write only the new `lanes`: the next bookkeeping commit closes that earlier run too.
+- The line `item_status.py` prints (after `START=…`) is `HEADER`. Pass it as `pipelineHeader` in the `Workflow` args, so the run's first /workflows section shows the item's pipeline. Leave `pipelineHeader` out when the line is empty.
 
 #### Wave loop (`waves` in the output)
 
@@ -383,11 +398,13 @@ Every git write between waves goes through the §9 lane helper, from the main tr
 2. **Pending unmerged lanes first**: for each lane in the state script's `unmerged` whose specs all have `converge: pass`, in lane order: `lane merge X`, `lane remove X` and the post-merge check, exactly as in step 6. Then record with §8 on an empty return (`{"lanes": [], "skipped": []}`) with `--merged` / `--stopped`, and make the §7 bookkeeping commit. A stop ends the run here. Otherwise run `lane baseline` again, so the check's output isn't charged to the first wave.
 3. **Plan**: re-run the state script with `--write` and take the first entry of `waves`. No `waves` left, or an empty `input.lanes`: the run is over (print the §7 summary).
 4. **Create**: `lane create X` for each lane of the wave (one Bash call each, with a long timeout: it runs `commands.setup`). `merged: true`: run `lane remove X` and count X as merged. `ok: false` (setup failed, or the worktree couldn't be made): skip the lane, as a stop with result `setup-failed`, and print the setup `tail`.
-5. **Run**: from `input`, keep the wave's lanes; give each its `workspace` (the `path` from `create`), make every `specPath` absolute (main-tree root + `specPath`) and set `dependsOn: []` (their dependency lanes are merged and `done`). Then:
+5. **Run**: from `input`, keep the wave's lanes; give each its `workspace` (the `path` from `create`), make every `specPath` absolute (main-tree root + `specPath`) and set `dependsOn: []` (their dependency lanes are merged and `done`). Then do the **run start** (above) with the wave's lanes, and:
 
 ```
-Workflow({ name: 'speclane:execute-lanes', args: { ...input, mode: 'wave', lanes: <the wave's lanes> } })
+Workflow({ name: 'speclane:execute-lanes', args: { ...input, mode: 'wave', lanes: <the wave's lanes>, pipelineHeader: HEADER } })
 ```
+
+Leave `pipelineHeader` out when `HEADER` is empty.
 
 6. **Compare, then merge in input order**:
    - `lane compare <the wave's lanes>` (comma-separated, e.g. `lane compare A,B`). When it returns `moved`, a commit on the target branch since the baseline (or a rewind of it) touched a path a lane of the wave owns: every lane of the wave stops with `main-moved` and nothing merges. Print its `message`. `moved` wins over `ambiguous`; print both when both apply.
@@ -532,8 +549,11 @@ PYEOF
 
 ```bash
 git add -- "{workDir}/items/{item}"
-git diff --cached --quiet -- "{workDir}/items/{item}" || git commit --only -m "chore(specs): {item} status" -- "{workDir}/items/{item}"
+git diff --cached --quiet -- "{workDir}/items/{item}" || git commit --only -m "chore(specs): {item} status" -m "Started: {START}" -- "{workDir}/items/{item}"
 ```
+
+- `{START}` is the run marker's `started`: the start of the first run this commit closes (§4 run start). The `Started:` trailer is timing metadata for the status view's timeline; nothing derives state from it. With no marker (no `Workflow` run since the last bookkeeping commit, e.g. wave step 2), leave out `-m "Started: {START}"`.
+- After §7, remove the marker when the commit was made: `rm -f "${TMPDIR:-/tmp}/speclane-run/{item}.json"`. When no commit was made (nothing staged), keep the marker: its `started` goes on the next bookkeeping commit.
 
 **Summary** for the user, from the results script output:
 
