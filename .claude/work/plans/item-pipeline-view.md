@@ -1,7 +1,7 @@
 # Implementation Plan: Item pipeline view (status timeline, live lane progress, `/workflows` lanes up front)
 
 > **Goal**: See an item's whole pipeline, what is done, what is running, what is left and what took long, with a timeline of each phase that includes the time it waited on you.
-> **Status**: Draft, revision 4 (trimmed after the final design review; you chose "trimmed")
+> **Status**: Approved, revision 4 (approved by you 2026-12-09)
 > **Created**: 2026-12-09
 
 ---
