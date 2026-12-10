@@ -14,6 +14,9 @@ With `board` set in .claude/speclane.json, speclane appends v1 events to
 - Without `board`, nothing is written and no directory is created.
 
 Usage (from the repo root, or any directory inside it). Always exits 0; prints JSON:
+  python3 -I scripts/outbox.py snapshot [<item>]
+      one item.state per copy of each item (or one item) on every local branch, from the inbox scan.
+      Changes nothing in the repo or git state. -> {"appended": N, "unchanged": M} or {"appended": 0, "skipped": "<why>"}
   python3 -I scripts/outbox.py lane started|merged|conflict --item I --lane L --lane-branch B --sha S [--result ff|merge]
       one lane event for the current branch (parallel-lanes SPEC-009 calls it).
       -> {"appended": N} or {"appended": 0, "skipped": "<why>"}
@@ -480,6 +483,98 @@ def read_state(root):
         return _read_state(d)
 
 
+# ----------------------------------------------------------------------------- item.state snapshots (plan Decision 5)
+WHY_MAX, QUESTION_MAX, SIZE_TARGET = 500, 300, 9_000
+
+
+def _cut(s, n):
+    return one_line(s or '').strip()[:n]
+
+
+def _data(c, tip, tip_time, dirty):
+    errors = c.get('errors') or []
+    why = errors[0] if c.get('state') == 'error' and errors else c.get('why')
+    data = dict(title=c.get('title') or c['item'], type=c.get('type'), phase=c.get('phase'), state=c.get('state'),
+                why=_cut(why, WHY_MAX))
+    if c.get('actor'):
+        data['actor'] = c['actor']
+    counts = {}
+    for sp in (c.get('specs') or {}).values():
+        counts[sp.get('status')] = counts.get(sp.get('status'), 0) + 1
+    data.update(waived=sorted(c.get('waived') or {}),
+                open_questions=[dict(id=q['id'], text=_cut(q.get('text'), QUESTION_MAX)) for q in c.get('open_questions') or []],
+                specs=dict(sorted(counts.items())), board_answers=list(c.get('board_answers') or []),
+                tip=tip, tip_time=tip_time, dirty=dirty)
+    return data
+
+
+def _fit(data):
+    """Keep the rendered body under SIZE_TARGET code points: drop question texts, then cut why to 200."""
+    probe = lambda d: len(feed_body('item.state', '0000-00-00T00:00:00.000Z', '0' * 64, d))
+    if probe(data) > SIZE_TARGET:
+        data['open_questions'] = [dict(id=q['id']) for q in data['open_questions']]
+    if probe(data) > SIZE_TARGET:
+        data['why'] = data['why'][:200]
+    return data
+
+
+def digest(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
+def _item_path(c):
+    if c.get('path'):
+        return c['path']
+    try:
+        return os.path.join(st.load_config(c['worktree'])['workDir'], 'items', c['item'])
+    except st.Error:
+        return os.path.join('.claude', 'work', 'items', c['item'])
+
+
+def snapshot_events(root, item=None):
+    """[(event, "<item>\t<branch>", digest)]: one item.state per copy of each item on a local branch.
+    Tips are read before the scan; error rows of whole branches, detached HEADs and speclane/* branches
+    are skipped silently. An event that fails validation is dropped with the one warning."""
+    _, refs = git(root, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')
+    tips = {}
+    for l in refs.splitlines():
+        ref, _, sha = l.partition(' ')
+        tips[ref[len('refs/heads/'):]] = sha
+    _, copies = st.scan(root, only=item)
+    times, out = {}, []
+    for c in copies:
+        b = c.get('branch')
+        if not ITEM_RE.match(c.get('item') or '') or b not in tips or b.startswith('speclane/'):
+            continue
+        tip = tips[b]
+        if tip not in times:
+            times[tip] = git(root, 'log', '-1', '--format=%cI', tip)[1].strip()
+        dirty = False
+        if c.get('worktree'):                        # a live worktree; temporary checkouts are committed state
+            dirty = bool(git(c['worktree'], 'status', '--porcelain', '--', _item_path(c))[1].strip())
+        data = _fit(_data(c, tip, times[tip], dirty))
+        at = now()
+        content = dict(data, observed=at) if dirty else data
+        try:
+            e = event(root, b, c['item'], 'item.state', data, content, at=at)
+        except Invalid as x:
+            warn(f'{c["item"]} on {b}: {x}; snapshot dropped')
+            continue
+        out.append((e, f'{c["item"]}\t{b}', digest(data)))
+    return out
+
+
+def snapshot_cli(args):
+    if len(args) > 1:
+        return dict(appended=0, skipped='usage: snapshot [<item>]')
+    root = st.repo_root()
+    if board_config(root) is None:
+        return dict(appended=0, skipped='no board')
+    snaps = snapshot_events(root, args[0] if args else None)
+    n = _append(root, [e for e, _, _ in snaps], {e['id']: (k, dg) for e, k, dg in snaps})
+    return dict(appended=n, unchanged=len(snaps) - n)
+
+
 # ----------------------------------------------------------------------------- CLI
 def current_branch(root):
     code, out = git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD')
@@ -523,8 +618,10 @@ def main(argv):
     try:
         if argv and argv[0] == 'lane':
             out = lane_cli(argv[1:])
+        elif argv and argv[0] == 'snapshot':
+            out = snapshot_cli(argv[1:])
         else:
-            out = dict(appended=0, skipped='usage: outbox.py lane ...')
+            out = dict(appended=0, skipped='usage: outbox.py snapshot [<item>] | lane ...')
     except Exception as e:                            # noqa: BLE001 - best effort: always exit 0
         warn(e)
         out = dict(appended=0, skipped=one_line(str(e))[:300])

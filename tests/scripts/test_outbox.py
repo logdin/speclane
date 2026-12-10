@@ -260,5 +260,118 @@ class Config(unittest.TestCase):
             self.assertIsNone(m.board_config(scratch(self, cfg=cfg)), cfg)
 
 
+def snap(cwd, *args, env=None):
+    r = subprocess.run(['python3', '-I', OUTBOX, 'snapshot', *args], cwd=cwd, capture_output=True, text=True,
+                       env=dict(os.environ, **env) if env else None)
+    return r.returncode, json.loads(r.stdout), r.stderr
+
+
+def board_item(tc, specs=None, **kw):
+    r = Item(tc, specs or [S('SPEC-001', 'A')], ONE, cfg=BOARD, **kw)
+    sh(r.dir, 'git', 'remote', 'add', 'origin', 'https://github.com/logdin/fixture.git')
+    return r
+
+
+class Snapshots(unittest.TestCase):
+    def test_one_per_branch_then_unchanged(self):
+        r = board_item(self)
+        sh(r.dir, 'git', 'branch', 'side')
+        code, out, err = snap(r.dir)
+        self.assertEqual((code, out), (0, {'appended': 2, 'unchanged': 0}), err)
+        lines = outbox_lines(r.dir)
+        evs = sorted((json.loads(l) for l in lines), key=lambda e: e['branch'])
+        cur = sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip()
+        self.assertEqual(sorted(e['branch'] for e in evs), sorted([cur, 'side']))
+        head = r.head()
+        for e in evs:
+            self.assertEqual((e['type'], e['item'], e['data']['tip'], e['data']['dirty']), ('item.state', 'fx', head, False))
+            self.assertEqual(e['data']['tip_time'], sh(r.dir, 'git', 'log', '-1', '--format=%cI', head).strip())
+            self.assertEqual(set(e['data']), {'title', 'type', 'phase', 'state', 'why', 'waived', 'open_questions', 'specs',
+                                              'board_answers', 'tip', 'tip_time', 'dirty'})
+        self.assertEqual(evs[0]['data']['specs'], {'approved': 1})
+        code, out, err = snap(r.dir)
+        self.assertEqual(out, {'appended': 0, 'unchanged': 2})
+        self.assertEqual(outbox_lines(r.dir), lines)
+        self.assertEqual(sh(r.dir, 'git', 'status', '--porcelain'), '')
+
+    def test_clones_agree_on_clean_ids(self):
+        r = board_item(self)
+        ids = []
+        for _ in range(2):
+            c = tempfile.mkdtemp(prefix='speclane-clone-')
+            self.addCleanup(shutil.rmtree, c, True)
+            sh(c, 'git', 'clone', '-q', r.dir, 'repo')
+            cd = os.path.join(c, 'repo')
+            sh(cd, 'git', 'remote', 'set-url', 'origin', 'git@github.com:logdin/fixture.git')
+            code, out, err = snap(cd, 'fx')
+            self.assertEqual(out['appended'], 1, err)
+            ids.append(json.loads(outbox_lines(cd)[0])['id'])
+        self.assertEqual(ids[0], ids[1])
+
+    def test_dirty_a_b_a_appends_three(self):
+        r = board_item(self)
+        q = r.p(r.item, 'questions.md')
+        for text in ('A?', 'B?', 'A?'):
+            open(q, 'w').write(f'- [ ] Q1: {text}\n')
+            code, out, err = snap(r.dir, 'fx')
+            self.assertEqual(out['appended'], 1, (text, out, err))
+        evs = [json.loads(l) for l in outbox_lines(r.dir)]
+        self.assertEqual(len(evs), 3)
+        self.assertTrue(evs[0]['data']['dirty'])
+        self.assertEqual(evs[0]['data'], evs[2]['data'])
+        self.assertNotEqual(evs[0]['id'], evs[2]['id'])
+        self.assertEqual(evs[0]['data']['open_questions'], [{'id': 'Q1', 'text': 'A?'}])
+
+    def test_size_cap(self):
+        r = board_item(self, [S('SPEC-001', 'A', status='blocked', reason='"' + 'x' * 2000 + '"')])
+        open(r.p(r.item, 'questions.md'), 'w').write(''.join(f'- [ ] Q{i}: ' + 'q' * 300 + '\n' for i in range(1, 41)))
+        r.commit_all()
+        code, out, err = snap(r.dir, 'fx')
+        self.assertEqual(out['appended'], 1, err)
+        e = json.loads(outbox_lines(r.dir)[0])
+        m = load()
+        self.assertLessEqual(len(m.feed_body(e['type'], e['at'], e['id'], e['data'])), 10_000)
+        self.assertEqual(len(e['data']['open_questions']), 40)
+        self.assertTrue(all(set(q) == {'id'} for q in e['data']['open_questions']))
+        self.assertLessEqual(len(e['data']['why']), 500)
+
+    def test_bad_branch_and_lane_worktree(self):
+        r = board_item(self)
+        sh(r.dir, 'git', 'checkout', '-q', '-b', 'bad')
+        open(r.p('.claude', 'speclane.json'), 'w').write('{nope')
+        r.commit_all('bad config')
+        sh(r.dir, 'git', 'checkout', '-q', '-')
+        code, out, err = snap(r.dir)
+        self.assertEqual((code, out['appended'], err), (0, 1, ''))
+        self.assertEqual(json.loads(outbox_lines(r.dir)[0])['branch'], sh(r.dir, 'git', 'symbolic-ref', '--short', 'HEAD').strip())
+        wt = tempfile.mkdtemp(prefix='speclane-lane-')
+        shutil.rmtree(wt)
+        self.addCleanup(shutil.rmtree, wt, True)
+        sh(r.dir, 'git', 'worktree', 'add', '-q', '-b', 'speclane/x/A', wt)
+        code, out, err = snap(wt)
+        self.assertEqual((code, out['appended']), (0, 0))
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        self.assertTrue(err.startswith('speclane: board outbox:'))
+
+    def test_no_board_does_not_scan(self):
+        bindir = tempfile.mkdtemp(prefix='speclane-bin-')
+        self.addCleanup(shutil.rmtree, bindir, True)
+        log = os.path.join(bindir, 'calls.log')
+        real = shutil.which('git')
+        open(os.path.join(bindir, 'git'), 'w').write(f'#!/bin/sh\necho "$*" >> {log}\nexec {real} "$@"\n')
+        os.chmod(os.path.join(bindir, 'git'), 0o755)
+        env = {'PATH': bindir + os.pathsep + os.environ['PATH']}
+        r = board_item(self)
+        sh(r.dir, 'git', 'branch', 'side')                   # a ref-only branch: the scan reads it through a temp worktree
+        snap(r.dir, env=env)
+        self.assertIn('worktree add', open(log).read())     # control: with a board, the scan runs
+        os.remove(log)
+        open(r.p('.claude', 'speclane.json'), 'w').write('{}')
+        code, out, err = snap(r.dir, env=env)
+        self.assertEqual((code, out, err), (0, {'appended': 0, 'skipped': 'no board'}, ''))
+        self.assertNotIn('worktree add', open(log).read() if os.path.exists(log) else '')
+        self.assertNotIn('speclane-inbox-', open(log).read() if os.path.exists(log) else '')
+
+
 if __name__ == '__main__':
     unittest.main()
