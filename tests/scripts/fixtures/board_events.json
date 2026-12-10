@@ -1,0 +1,119 @@
+[
+  {
+    "event": {
+      "v": 1,
+      "id": "776270892852d2557ffadfc331f231b23aca8a0cc3a643efc01ea559cc58b524",
+      "at": "2026-12-08T09:30:00.000Z",
+      "repo": "github.com/logdin/fixture",
+      "branch": "main",
+      "item": "fx",
+      "type": "item.state",
+      "data": {
+        "title": "FX",
+        "type": "legacy",
+        "phase": "execute",
+        "state": "active",
+        "why": "",
+        "waived": [],
+        "open_questions": [
+          {
+            "id": "Q2",
+            "text": "Which region?"
+          }
+        ],
+        "specs": {
+          "approved": 1
+        },
+        "board_answers": [],
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "tip_time": "2026-12-08T10:00:00+01:00",
+        "dirty": false
+      }
+    },
+    "content": {
+      "title": "FX",
+      "type": "legacy",
+      "phase": "execute",
+      "state": "active",
+      "why": "",
+      "waived": [],
+      "open_questions": [
+        {
+          "id": "Q2",
+          "text": "Which region?"
+        }
+      ],
+      "specs": {
+        "approved": 1
+      },
+      "board_answers": [],
+      "tip": "0123456789abcdef0123456789abcdef01234567",
+      "tip_time": "2026-12-08T10:00:00+01:00",
+      "dirty": false
+    },
+    "body_length": 492
+  },
+  {
+    "event": {
+      "v": 1,
+      "id": "7f792e0369e207a08a5127713f3f925b74766b1b2cb6179775c2a7c23b634be0",
+      "at": "2026-12-08T09:31:00.000Z",
+      "repo": "github.com/logdin/fixture",
+      "branch": "feature/größe-ü",
+      "item": "fx",
+      "type": "item.phase.recorded",
+      "data": {
+        "phase": "intake",
+        "exit": "pass",
+        "attempt": 1,
+        "commit": "89abcdef0123456789abcdef0123456789abcdef",
+        "checked_by": "human"
+      }
+    },
+    "content": {
+      "commit": "89abcdef0123456789abcdef0123456789abcdef"
+    },
+    "body_length": 268
+  },
+  {
+    "event": {
+      "v": 1,
+      "id": "fbc646581fe3399636b918e2b64fb7f593572af75faa0913c3166469f6be33f5",
+      "at": "2026-12-08T09:32:00.000Z",
+      "repo": "github.com/logdin/fixture",
+      "branch": "main",
+      "item": "fx",
+      "type": "branch.gone",
+      "data": {
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "tip_time": "2026-12-08T10:00:00+01:00"
+      }
+    },
+    "content": {
+      "tip": "0123456789abcdef0123456789abcdef01234567"
+    },
+    "body_length": 220
+  },
+  {
+    "event": {
+      "v": 1,
+      "id": "dbbc82934ff371910fe7ebd240a546f2be7cbe8835224ce0729558687bc54901",
+      "at": "2026-12-08T09:33:00.000Z",
+      "repo": "github.com/logdin/fixture",
+      "branch": "main",
+      "item": "fx",
+      "type": "lane.merged",
+      "data": {
+        "lane": "A",
+        "lane_branch": "speclane/fx/A",
+        "sha": "fedcba9876543210fedcba9876543210fedcba98",
+        "result": "ff"
+      }
+    },
+    "content": {
+      "lane": "A",
+      "sha": "fedcba9876543210fedcba9876543210fedcba98"
+    },
+    "body_length": 244
+  }
+]

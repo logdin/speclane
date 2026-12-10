@@ -389,6 +389,7 @@ New keys in `.claude/speclane.json`, all optional:
 
 - **`flows.<type>`** can only waive phases, set parameters (including `run`) and set actors where the library allows a choice (ADR-0002). An unknown phase or setting is a pre-flight error.
 - **`flows.<type>.lead`** (boolean, default `false`) opts a type into lead mode (ADR-0006, §3.2). It is allowed only for a type whose `flows.json` entry has a non-empty `leadable` list (`feature`, `refactor`); on any other type, or with a non-boolean value, it is a pre-flight error. `flows.feature.lead` lets the lead own spec and approve; `flows.refactor.lead` only spec. It takes effect per item once your `decide` record accepts the doc set.
+- **`board`** (ADR-0005) names an optional agent board: `{"url": "https://…", "redactAnswers": false}`. With it set, speclane appends events to a local outbox, ships them, and imports board answers to open questions. `load_config` only checks that it is an object; `outbox.board_config` is the strict reader, and an invalid value disables the board with one warning. **`board.redactAnswers`** (boolean, default `false`) drops answer text from `question.answered` events; question text in `item.state` is still sent. Credentials come only from the environment (`SPECLANE_BOARD_URL`, `SPECLANE_BOARD_CLIENT_ID`, `SPECLANE_BOARD_CLIENT_SECRET`).
 - **`intake.labels`** maps issue labels to types. The defaults use GitHub's standard labels. With no mapped label, intake suggests a type and you confirm it.
 
 ## 6. Surfaces
@@ -412,7 +413,7 @@ Called the "status view", not "board": "board" now means the separate agent boar
 - **Rows** are items, from every local branch (§6.3). **Columns** are phases in canonical order. Waived cells are struck through, with the reason on hover. `waiting-on-human` items come first.
 - **With an item,** it shows that item's lanes and specs, coloured by spec status.
 - **It is read-only.** `scripts/item_status.py` reads items through `item_state.py`'s inbox scan (§6.3), so it shows the same rows, in the same order, as the inbox. It writes only the HTML file, through a temporary file renamed into place. All text from the repo is HTML-escaped.
-- **No network and no publishing.** Publishing to the agent board (ADR-0005) is a later, separate option.
+- **No network.** With a `board` configured, it also appends `item.state` snapshots to the local board outbox (ADR-0005, `scripts/outbox.py`); shipping them is `/speclane:next`'s and `/speclane:execute`'s job, never the status view's.
 
 **Options considered for where the HTML goes (O3):**
 
@@ -509,7 +510,7 @@ The prototype's 12 scenarios (`test_flowproto.py`) and 4 harness scenarios (`bug
 | Q10 | Where do the `deploy` and `verify-deployed` records go, since they happen after the merge? | Plan phase 7 | Open. Options: a small follow-up commit on the default branch, records kept outside git, or the PR's merge commit. |
 | Q11 | Is matching `expected_failure` text reliable across test runners? | — | Closed (revision 3). No failure text is matched; the grader judges the assertion at HEAD. |
 | Q12 | Will a lane A worker commit a test that fails, when its acceptance requires the failure? The worker contract says to commit "only after its checks pass" (`skills/execute/SKILL.md:240`). | — | Closed (2026-12-07, live run in a scratch project). Yes. The lane A worker, on the session model, committed only `tests/test_average.py`, with no `failedAt`, no deviations and no change to `stats.py`. The grader passed SPEC-001 at lane A's HEAD, citing `AssertionError: 2.0 != 3`. Lane B's Sonnet worker then fixed `stats.py` without touching the test. One run, with a spec that says outright the test must fail. The spec drafter must write that wording (§4.5). |
-| Q13 | Should `question.answered` events carry the answer text, or only a link (ADR-0005)? | — | Open. Text makes Slack digests readable; a link keeps sensitive answers inside the repo. Leaning: text, with a per-project `board.redactAnswers` switch. |
+| Q13 | Should `question.answered` events carry the answer text, or only a link (ADR-0005)? | — | Closed (2026-12-09, ADR-0005 bridge). Text, unless `board.redactAnswers` is true; then the event carries who answered, when and the thread link, not the text. |
 | Q14 | Do feed events from several clones need ordering beyond `at` (ADR-0005)? | — | Open. Snapshots are ordered by tip commit time (`tip_time`), not `at`. Leaning: no for the feed. Ids deduplicate, and consumers sort feed events by `at`, then `id`. |
 | Q15 | Which ADRs are ask-tier, and how does an ADR say so? Who classifies them (a fixed topic list, the ADR author, or you at acceptance), and can a change in tier reopen specs already approved by the lead (ADR-0006)? | — | Open. Until settled, only an ADR whose header says `- **Tier:** ask` is ask-tier. |
 | Q16 | Can a doc set be accepted partially, for example the PRD and ADRs but not the plan, and which phases may the lead then run on what `accepted_files` covers (ADR-0006)? | — | Open. |

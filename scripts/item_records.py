@@ -203,7 +203,30 @@ def write(root, item_abs, phase, exit_='pass', by='agent', why=None, outputs=Non
         print(f'warning: output key {k!r} dropped: keys are lower_snake_case', file=sys.stderr)
     sha = commit_writes(root, {path: '\n'.join(lines + ['---', '']), **(also or {})}, extra,
                         f'chore(items): {os.path.basename(item_abs)} {phase} {exit_}')
+    phase_event(root, item_abs, phase, exit_, attempt, by)
     return dict(recorded=phase, exit=exit_, attempt=attempt, commit=sha)
+
+
+def phase_event(root, item_abs, phase, exit_, attempt, by):
+    """ADR-0005: append item.phase.recorded for the record just committed (HEAD). Only with a board, never on
+    a speclane/* branch or a detached HEAD. Best effort: the record, its commit and the output never change."""
+    try:
+        import outbox
+        if outbox.board_config(root) is None:
+            return
+        branch = st.current_branch(root)
+        if branch == '(detached)' or branch.startswith('speclane/'):
+            return
+        full = git(root, 'rev-parse', 'HEAD').strip()      # the full sha, so the id equals backfill's
+        e = outbox.event(root, branch, os.path.basename(item_abs), 'item.phase.recorded',
+                         dict(phase=phase, exit=exit_, attempt=attempt, commit=full, checked_by=by), {'commit': full})
+        outbox.append(root, [e])
+    except Exception as e:                      # noqa: BLE001 - best effort (ADR-0005 bridge, plan Decision 3)
+        try:
+            import outbox
+            outbox.warn(e)
+        except Exception:                       # noqa: BLE001
+            print(f'speclane: board outbox: {e}', file=sys.stderr)
 
 
 # ----------------------------------------------------------------------------- finalize
@@ -306,8 +329,11 @@ def finalize(root, item_abs, verdict=None, report=None, with_=(), why=None, advi
 def accept_unverified(root, item_abs, s):
     """An unverified finalize whose question you answered `→ accept`: record a manual pass."""
     prev = st.parse_fm(st.read(os.path.join(item_abs, 'phases', 'finalize.md')))
-    q = finalize_q(st.read(os.path.join(item_abs, 'questions.md')))
+    text = st.read(os.path.join(item_abs, 'questions.md'))
+    q = finalize_q(text)
     if prev.get('exit') != 'unverified' or not q or q[1] or not re.match(r'(?i)accept\b', q[2]):
+        return None
+    if q[0] in st.board_answers(text or ''):    # ADR-0005: a board answer never settles a human gate
         return None
     if st.elsewhere(root, s):
         return None
