@@ -389,6 +389,7 @@ New keys in `.claude/speclane.json`, all optional:
 
 - **`flows.<type>`** can only waive phases, set parameters (including `run`) and set actors where the library allows a choice (ADR-0002). An unknown phase or setting is a pre-flight error.
 - **`flows.<type>.lead`** (boolean, default `false`) opts a type into lead mode (ADR-0006, §3.2). It is allowed only for a type whose `flows.json` entry has a non-empty `leadable` list (`feature`, `refactor`); on any other type, or with a non-boolean value, it is a pre-flight error. `flows.feature.lead` lets the lead own spec and approve; `flows.refactor.lead` only spec. It takes effect per item once your `decide` record accepts the doc set.
+- **`board`** (ADR-0005) names an optional agent board: `{"url": "https://…", "redactAnswers": false}`. With it set, speclane appends events to a local outbox, ships them, and imports board answers to open questions. `load_config` only checks that it is an object; `outbox.board_config` is the strict reader, and an invalid value disables the board with one warning. **`board.redactAnswers`** (boolean, default `false`) drops answer text from `question.answered` events; question text in `item.state` is still sent. Credentials come only from the environment (`SPECLANE_BOARD_URL`, `SPECLANE_BOARD_CLIENT_ID`, `SPECLANE_BOARD_CLIENT_SECRET`).
 - **`intake.labels`** maps issue labels to types. The defaults use GitHub's standard labels. With no mapped label, intake suggests a type and you confirm it.
 
 ## 6. Surfaces

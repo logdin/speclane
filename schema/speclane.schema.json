@@ -279,6 +279,23 @@
       },
       "default": {},
       "description": "Per work-item type overrides (docs/work-item-flows, ADR-0002): waive and run, plus lead (ADR-0006) for types with leadable phases."
+    },
+    "board": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The board's origin: https://host[:port] (http://localhost or http://127.0.0.1 for tests). No path, query, fragment or user info."
+        },
+        "redactAnswers": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, question.answered events carry no answer text, only the thread link. Question text in item.state is still sent."
+        }
+      },
+      "required": ["url"],
+      "additionalProperties": false,
+      "description": "Optional agent board (ADR-0005): with it set, speclane appends events to a local outbox under the git dir, ships them to the board and imports board answers. Credentials come only from the environment (SPECLANE_BOARD_URL, SPECLANE_BOARD_CLIENT_ID, SPECLANE_BOARD_CLIENT_SECRET), never from this file."
     }
   }
 }
