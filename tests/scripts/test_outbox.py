@@ -1,0 +1,264 @@
+"""Scratch-repo tests for scripts/outbox.py (ADR-0005 bridge: outbox core, snapshots).
+
+Run: python3 -m unittest discover -s tests/scripts   (or tests/run.sh)
+"""
+import datetime
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from test_scripts import ROOT, S, sh
+from test_item_state import ONE, Item
+
+OUTBOX = os.path.join(ROOT, 'scripts', 'outbox.py')
+BOARD = {'board': {'url': 'https://board.example'}}
+
+
+def load():
+    sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+    spec = importlib.util.spec_from_file_location('outbox', OUTBOX)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def cli(cwd, *args):
+    r = subprocess.run(['python3', '-I', OUTBOX, *args], cwd=cwd, capture_output=True, text=True)
+    try:
+        return r.returncode, json.loads(r.stdout), r.stderr
+    except ValueError:
+        raise AssertionError(f'non-JSON output (exit {r.returncode}): {r.stdout}\n{r.stderr}')
+
+
+def scratch(tc, cfg=BOARD, origin='https://github.com/logdin/fixture.git'):
+    d = tempfile.mkdtemp(prefix='speclane-test-')
+    tc.addCleanup(shutil.rmtree, d, True)
+    for a in (('init', '-q', '-b', 'main'), ('config', 'user.email', 't@t'), ('config', 'user.name', 't'),
+              ('config', 'commit.gpgsign', 'false')):
+        sh(d, 'git', *a)
+    if origin:
+        sh(d, 'git', 'remote', 'add', 'origin', origin)
+    os.makedirs(os.path.join(d, '.claude'))
+    if cfg is not None:
+        open(os.path.join(d, '.claude', 'speclane.json'), 'w').write(json.dumps(cfg))
+    open(os.path.join(d, 'f.txt'), 'w').write('x\n')
+    sh(d, 'git', 'add', '-A')
+    sh(d, 'git', 'commit', '-qm', 'init')
+    return d
+
+
+def common_dir(d):
+    return os.path.abspath(os.path.join(d, sh(d, 'git', 'rev-parse', '--git-common-dir').strip()))
+
+
+def outbox_lines(d):
+    p = os.path.join(common_dir(d), 'speclane', 'outbox.jsonl')
+    return open(p).read().splitlines() if os.path.exists(p) else []
+
+
+class Gate(unittest.TestCase):
+    def test_no_board_writes_nothing(self):
+        d = scratch(self, cfg={})
+        code, out, err = cli(d, 'lane', 'started', '--item', 'fx', '--lane', 'A', '--lane-branch', 'speclane/fx/A', '--sha', 'a' * 40)
+        self.assertEqual(code, 0)
+        self.assertEqual(out, {'appended': 0, 'skipped': 'no board'})
+        self.assertFalse(os.path.exists(os.path.join(common_dir(d), 'speclane')))
+        m = load()
+        self.assertEqual(m.append(d, [{'id': 'x'}]), 0)
+        self.assertFalse(os.path.exists(os.path.join(common_dir(d), 'speclane')))
+
+    def test_lane_cli(self):
+        d = scratch(self)
+        code, out, err = cli(d, 'lane', 'merged', '--item', 'fx', '--lane', 'A', '--lane-branch', 'speclane/fx/A',
+                             '--sha', 'b' * 40, '--result', 'ff')
+        self.assertEqual((code, out), (0, {'appended': 1}), err)
+        e = json.loads(outbox_lines(d)[0])
+        self.assertEqual((e['v'], e['type'], e['branch'], e['repo'], e['item']), (1, 'lane.merged', 'main', 'github.com/logdin/fixture', 'fx'))
+        self.assertEqual(e['data'], {'lane': 'A', 'lane_branch': 'speclane/fx/A', 'sha': 'b' * 40, 'result': 'ff'})
+        m = load()
+        self.assertEqual(e['id'], m.event_id(e['repo'], 'main', 'fx', 'lane.merged', {'lane': 'A', 'sha': 'b' * 40}))
+        code, out, _ = cli(d, 'lane', 'merged', '--item', 'fx', '--lane', 'A', '--lane-branch', 'b', '--sha', 's')
+        self.assertEqual((code, out['appended']), (0, 0))
+        self.assertIn('--result', out['skipped'])
+        sh(d, 'git', 'checkout', '-q', '--detach')
+        code, out, _ = cli(d, 'lane', 'started', '--item', 'fx', '--lane', 'A', '--lane-branch', 'b', '--sha', 's')
+        self.assertEqual((code, out), (0, {'appended': 0, 'skipped': 'detached HEAD'}))
+        code, out, err = cli(d, 'lane', 'nope')
+        self.assertEqual((code, out['appended']), (0, 0))
+
+
+class Locking(unittest.TestCase):
+    def test_parallel_appends_survive_compaction(self):
+        d = scratch(self)
+        prog = ('import sys; sys.path.insert(0, %r); import outbox as o\n'
+                'tag = sys.argv[1]\n'
+                'for i in range(200):\n'
+                '    e = o.event(%r, "main", "fx", "lane.started", {"lane": "A", "lane_branch": "b", "sha": tag + str(i)}, {"lane": "A", "sha": tag + str(i)})\n'
+                '    assert o.append(%r, [e]) == 1\n') % (os.path.join(ROOT, 'scripts'), d, d)
+        compact = ('import sys, time; sys.path.insert(0, %r); import outbox as o\n'
+                   'end = time.time() + 30\n'
+                   'while time.time() < end and not __import__("os").path.exists(sys.argv[1]):\n'
+                   '    o.remove(%r, [])\n') % (os.path.join(ROOT, 'scripts'), d)
+        stop = os.path.join(d, 'stop')
+        c = subprocess.Popen(['python3', '-I', '-c', compact, stop])
+        ps = [subprocess.Popen(['python3', '-I', '-c', prog, t], stderr=subprocess.PIPE) for t in ('a', 'b')]
+        errs = [p.communicate()[1] for p in ps]
+        open(stop, 'w').close()
+        c.wait()
+        self.assertEqual([p.returncode for p in ps], [0, 0], errs)
+        lines = outbox_lines(d)
+        self.assertEqual(len(lines), 400)
+        self.assertEqual(len({json.loads(l)['id'] for l in lines}), 400)
+
+    def test_lock_timeout_drops_with_one_warning(self):
+        d = scratch(self)
+        m = load()
+        lockdir = os.path.join(common_dir(d), 'speclane')
+        os.makedirs(lockdir)
+        holder = ('import fcntl, os, sys, time\n'
+                  'fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)\n'
+                  'fcntl.flock(fd, fcntl.LOCK_EX)\n'
+                  'print("held", flush=True)\n'
+                  'time.sleep(6)\n')
+        h = subprocess.Popen(['python3', '-I', '-c', holder, os.path.join(lockdir, 'outbox.lock')], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(h.wait)
+        self.assertEqual(h.stdout.readline().strip(), 'held')
+        prog = ('import sys; sys.path.insert(0, %r); import outbox as o\n'
+                'e = o.event(%r, "main", "fx", "lane.started", {"lane": "A"}, {"lane": "A", "sha": "s"})\n'
+                'print(o.append(%r, [e]))\n') % (os.path.join(ROOT, 'scripts'), d, d)
+        r = subprocess.run(['python3', '-I', '-c', prog], capture_output=True, text=True)
+        self.assertEqual(r.stdout.split(), ['0'])
+        warnings = [l for l in r.stderr.splitlines() if l.startswith('speclane: board outbox:')]
+        self.assertEqual(len(warnings), 1, r.stderr)
+        self.assertEqual(r.stderr.strip(), warnings[0])
+        self.assertEqual(outbox_lines(d), [])
+
+
+class RepoId(unittest.TestCase):
+    def test_remote_forms(self):
+        for url in ('https://u:ghp_secret@GitHub.com:443/Logdin/Speclane.git/', 'git@github.com:logdin/speclane.git',
+                    'ssh://git@github.com/logdin/speclane'):
+            d = scratch(self, origin=url)
+            m = load()
+            self.assertEqual(m.repo_id(d), 'github.com/logdin/speclane', url)
+            code, out, err = cli(d, 'lane', 'started', '--item', 'fx', '--lane', 'A', '--lane-branch', 'b', '--sha', 's')
+            self.assertEqual(out, {'appended': 1})
+            self.assertNotIn('ghp_secret', json.dumps(out) + err + '\n'.join(outbox_lines(d)))
+
+    def test_local_repo_same_from_a_linked_worktree(self):
+        d = scratch(self, origin=None)
+        wt = tempfile.mkdtemp(prefix='speclane-wt-')
+        shutil.rmtree(wt)
+        self.addCleanup(shutil.rmtree, wt, True)
+        sh(d, 'git', 'worktree', 'add', '-q', wt, '-b', 'side')
+        m = load()
+        a = m.repo_id(d)
+        self.assertRegex(a, r'^local:[0-9a-f]{16}$')
+        self.assertEqual(load().repo_id(wt), a)
+
+
+class Envelope(unittest.TestCase):
+    def setUp(self):
+        self.d = scratch(self)
+        self.m = load()
+
+    def ev(self, branch='main', item='fx', type='lane.started', data=None, at=None, repo=None):
+        m = self.m
+        if repo:
+            m._repo_ids[os.path.realpath(self.d)] = repo
+        try:
+            return m.event(self.d, branch, item, type, data if data is not None else {'lane': 'A'}, {'x': 1}, at=at)
+        finally:
+            m._repo_ids.clear()
+
+    def test_invalid(self):
+        m = self.m
+        ahead = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=25)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        cases = [dict(branch='b' * 256), dict(branch='a\x01b'), dict(item='Bad'), dict(repo='gitlab.com/a/b/c'),
+                 dict(data={'open_questions': [{'id': 'q1`;x', 'text': 't'}]}), dict(data={'question': 'Q1 x'}),
+                 dict(at='2026-12-09T10:00:00'),
+                 dict(type='item.state', data={'tip_time': ahead}), dict(type='item.state', data={}),
+                 dict(data={'blob': 'x' * 10_000})]
+        for kw in cases:
+            with self.assertRaises(m.Invalid, msg=repr(kw)[:80]):
+                self.ev(**kw)
+
+    def test_valid(self):
+        m = self.m
+        e = self.ev(branch='é' * 127 + 'a')       # 255 bytes
+        self.assertEqual(len(e['branch'].encode()), 255)
+        self.assertRegex(e['id'], r'^[0-9a-f]{64}$')
+        self.assertEqual(e['id'], self.ev(branch='é' * 127 + 'a')['id'])
+        self.assertEqual(m.event_id('r', 'b', 'i', 't', {'b': 1, 'a': 2}), m.event_id('r', 'b', 'i', 't', {'a': 2, 'b': 1}))
+        self.assertRegex(m.now(), r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$')
+        self.ev(type='item.state', data={'tip_time': '2026-12-09T10:00:00+01:00', 'open_questions': [{'id': 'Q1'}]})
+        self.ev(repo='local:0123456789abcdef')
+
+
+class Files(unittest.TestCase):
+    def test_bad_lines_remove_and_rejected(self):
+        d = scratch(self)
+        m = load()
+        e1 = m.event(d, 'main', 'fx', 'lane.started', {'lane': 'A'}, {'n': 1})
+        e2 = m.event(d, 'main', 'fx', 'lane.started', {'lane': 'B'}, {'n': 2})
+        self.assertEqual(m.append(d, [e1]), 1)
+        p = os.path.join(common_dir(d), 'speclane', 'outbox.jsonl')
+        open(p, 'a').write('{not json\n')
+        self.assertEqual(m.append(d, [e2]), 1)
+        events, bad = m.read_pending(d)
+        self.assertEqual([e['id'] for e in events], [e1['id'], e2['id']])
+        self.assertEqual(bad, ['{not json'])
+        m.remove(d, [e1['id']], rejected=[('{not json', 'unparseable')])
+        self.assertEqual([json.loads(l)['id'] for l in outbox_lines(d)], [e2['id']])
+        rej = [json.loads(l) for l in open(os.path.join(common_dir(d), 'speclane', 'outbox.rejected.jsonl'))]
+        self.assertEqual((rej[0]['reason'], rej[0]['line']), ('unparseable', '{not json'))
+        self.assertIn('at', rej[0])
+        m.remove(d, [], rejected=[(e2, 'invalid')])
+        self.assertEqual(outbox_lines(d), [])
+
+    def test_corrupt_state_moved_aside(self):
+        d = scratch(self)
+        m = load()
+        sd = os.path.join(common_dir(d), 'speclane')
+        os.makedirs(sd)
+        open(os.path.join(sd, 'outbox.state'), 'w').write('{broken')
+        r = subprocess.run(['python3', '-I', '-c', 'import sys, json; sys.path.insert(0, %r); import outbox as o\n'
+                            'print(json.dumps(o.update_state(%r, lambda s: s)))' % (os.path.join(ROOT, 'scripts'), d)],
+                           capture_output=True, text=True)
+        self.assertEqual(json.loads(r.stdout)['v'], 1)
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1)
+        self.assertTrue(os.path.exists(os.path.join(sd, 'outbox.state.bad')))
+        s = m.update_state(d, lambda s: s['last_ship'].update(at='x'))
+        self.assertEqual(s['last_ship'], {'at': 'x'})
+        open(os.path.join(sd, 'outbox.state'), 'w').write('{"v": 2}')
+        self.assertEqual(m.update_state(d, lambda s: s)['v'], 1)
+
+
+class Config(unittest.TestCase):
+    def test_board_config(self):
+        m = load()
+        bad = ['https://user@b.example', 'https://u:p@b.example', 'https://b.example?x=1', 'https://b.example/path',
+               'http://b.example', 'https://b.example#f', 'ftp://b.example', '']
+        for url in bad:
+            d = scratch(self, cfg={'board': {'url': url}})
+            r = subprocess.run(['python3', '-I', '-c', 'import sys; sys.path.insert(0, %r); import outbox as o\n'
+                                'print(o.board_config(%r))' % (os.path.join(ROOT, 'scripts'), d)], capture_output=True, text=True)
+            self.assertEqual(r.stdout.strip(), 'None', url)
+            self.assertEqual(len(r.stderr.strip().splitlines()), 1, (url, r.stderr))
+            self.assertTrue(r.stderr.startswith('speclane: board outbox:'), r.stderr)
+        for cfg, want in (({'board': {'url': 'https://b.example/'}}, {'url': 'https://b.example', 'redactAnswers': False}),
+                          ({'board': {'url': 'http://127.0.0.1:8787', 'redactAnswers': True}}, {'url': 'http://127.0.0.1:8787', 'redactAnswers': True}),
+                          ({'board': {'url': 'http://localhost'}}, {'url': 'http://localhost', 'redactAnswers': False}),
+                          ({}, None)):
+            self.assertEqual(m.board_config(scratch(self, cfg=cfg)), want, cfg)
+        for cfg in ({'board': {'url': 'https://b', 'redactAnswers': 'yes'}}, {'board': {'url': 'https://b', 'x': 1}}, {'board': 'x'}):
+            self.assertIsNone(m.board_config(scratch(self, cfg=cfg)), cfg)
+
+
+if __name__ == '__main__':
+    unittest.main()
