@@ -224,5 +224,86 @@ class Batches(unittest.TestCase):
         self.assertEqual([e['id'] for e in pending(d)], [d_holder['late']['id']])
 
 
+class Gone(unittest.TestCase):
+    """SPEC-008: branch.gone and the forward-only shipped record."""
+
+    def setUp(self):
+        self.b = fake(self)
+        self.d = scratch(self, self.b.url)
+        self.tip = sh(self.d, 'git', 'rev-parse', 'HEAD').strip()
+
+    def shipped(self):
+        return outbox.read_state(self.d)['shipped']
+
+    def test_deleted_branch_gets_one_gone(self):
+        d, b = self.d, self.b
+        for br in ('b1', 'b2'):
+            sh(d, 'git', 'branch', br)
+            outbox.append(d, [state_event(d, '2026-12-01T10:00:00Z', branch=br, tip=self.tip)])
+        self.assertEqual(ship(d, b.url)[1]['accepted'], 2)
+        self.assertEqual(set(self.shipped()), {'fx\tb1', 'fx\tb2'})
+        sh(d, 'git', 'branch', '-D', 'b2')
+        code, out, err = ship(d, b.url)
+        self.assertEqual((out['gone'], out['accepted']), (1, 1), (out, err))
+        g = [e for e in b.feed if e['type'] == 'branch.gone']
+        self.assertEqual([(e['item'], e['branch'], e['data']['tip']) for e in g], [('fx', 'b2', self.tip)])
+        self.assertIn((REPO, 'fx', 'b2'), b.gone)
+        self.assertEqual(g[0]['id'], outbox.event_id(REPO, 'b2', 'fx', 'branch.gone', {'tip': self.tip}))
+        self.assertEqual(set(self.shipped()), {'fx\tb1'})
+        self.assertEqual(ship(d, b.url)[1]['sent'], 0)
+
+    def test_two_items_on_one_deleted_branch(self):
+        d, b = self.d, self.b
+        sh(d, 'git', 'branch', 'b2')
+        outbox.append(d, [state_event(d, '2026-12-01T10:00:00Z', item=i, branch='b2', tip=self.tip) for i in ('fx', 'fy')])
+        ship(d, b.url)
+        sh(d, 'git', 'branch', '-D', 'b2')
+        out = ship(d, b.url)[1]
+        self.assertEqual(out['gone'], 2)
+        ids = {e['id'] for e in b.feed if e['type'] == 'branch.gone'}
+        self.assertEqual(len(ids), 2)
+
+    def test_remote_branch_keeps_it(self):
+        d, b = self.d, self.b
+        sh(d, 'git', 'branch', 'b2')
+        outbox.append(d, [state_event(d, '2026-12-01T10:00:00Z', branch='b2', tip=self.tip)])
+        ship(d, b.url)
+        sh(d, 'git', 'update-ref', 'refs/remotes/origin/b2', 'HEAD')
+        sh(d, 'git', 'branch', '-D', 'b2')
+        out = ship(d, b.url)[1]
+        self.assertEqual((out['gone'], out['sent']), (0, 0))
+        self.assertIn('fx\tb2', self.shipped())
+
+    def test_shipped_never_moves_backwards(self):
+        d, b = self.d, self.b
+        sh(d, 'git', 'branch', 'b2')
+        t2 = state_event(d, '2026-12-05T10:00:00Z', branch='b2', tip='2' * 40)
+        outbox.append(d, [t2])
+        ship(d, b.url)
+        t1 = state_event(d, '2026-12-01T10:00:00Z', branch='b2', tip='1' * 40)
+        outbox.append(d, [t1])
+        self.assertEqual(ship(d, b.url)[1]['accepted'], 1)
+        self.assertEqual(self.shipped()['fx\tb2']['tip'], '2' * 40)
+        sh(d, 'git', 'branch', '-D', 'b2')
+        ship(d, b.url)
+        g = [e for e in b.feed if e['type'] == 'branch.gone']
+        self.assertEqual([e['data']['tip'] for e in g], ['2' * 40])
+
+    def test_branch_deleted_before_its_first_ship(self):
+        d, b = self.d, self.b
+        sh(d, 'git', 'branch', 'b3')
+        snap = state_event(d, '2026-12-01T10:00:00Z', branch='b3', tip='3' * 40)
+        outbox.append(d, [snap])
+        self.assertEqual(ship(d, b.url, creds=False)[1]['skipped'], 'no credentials')
+        sh(d, 'git', 'branch', '-D', 'b3')
+        code, out, err = ship(d, b.url)
+        self.assertEqual(out['gone'], 1, (out, err))
+        sent = [e for x in posted(b) for e in x]
+        self.assertNotIn(snap['id'], [e['id'] for e in sent])
+        g = [e for e in b.feed if e['type'] == 'branch.gone']
+        self.assertEqual([(e['branch'], e['data']['tip']) for e in g], [('b3', '3' * 40)])
+        self.assertEqual(pending(d), [])
+
+
 if __name__ == '__main__':
     unittest.main()

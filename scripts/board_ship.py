@@ -9,6 +9,12 @@
 3. Apply each response through outbox.remove, by id: accepted ids go; `retry: false` rejections move to
    outbox.rejected.jsonl; `retry: true` stays; `batch_limit` goes in the next batch of this run; `forbidden`
    stops the run with one warning. Any HTTP failure (board_http.BoardError) stops the run with everything kept.
+4. Record each accepted item.state in outbox.state `shipped["<item>\t<branch>"]` = {tip, tip_time, at, id},
+   forward only: an older snapshot accepted later never replaces a newer one.
+5. branch.gone (ADR-0005 decision 3, plan Decisions 7.8 and 8): every (item, branch) in `shipped`, or with a
+   pending snapshot, whose branch has neither refs/heads/<b> nor refs/remotes/origin/<b> gets one branch.gone
+   with the newest tip known for it; its pending snapshots are removed unsent, and once the board accepts
+   the branch.gone the `shipped` entry is dropped.
 
 The outbox only holds events not yet accepted, so a crash between a POST and its apply re-sends them, and
 the board's idempotency on (repo, id) makes that a no-op.
@@ -40,6 +46,12 @@ def snapshot_order(e):
     low = outbox.parse_time('0001-01-01T00:00:00Z')
     return (outbox.parse_time((e.get('data') or {}).get('tip_time')) or low, outbox.parse_time(e.get('at')) or low,
             str(e.get('id')))
+
+
+def entry_order(v):
+    """The same order for a `shipped` entry {tip, tip_time, at, id}."""
+    low = outbox.parse_time('0001-01-01T00:00:00Z')
+    return (outbox.parse_time(v.get('tip_time')) or low, outbox.parse_time(v.get('at')) or low, str(v.get('id')))
 
 
 def key_of(e):
@@ -143,7 +155,65 @@ class Run:
         return True
 
     def applied(self, batch, accepted):
-        """Hook after each applied response (the shipped record, SPEC-008)."""
+        """Move `shipped` forward for accepted item.state; drop it for an accepted branch.gone."""
+        snaps = [e for e in batch if e['id'] in accepted and e.get('type') == 'item.state']
+        gones = [e for e in batch if e['id'] in accepted and e.get('type') == 'branch.gone']
+        self.summary['gone'] += len(gones)
+        if not snaps and not gones:
+            return
+
+        def fn(state):
+            shipped = state['shipped']
+            for e in snaps:
+                k, d = key_of(e), e.get('data') or {}
+                new = dict(tip=d.get('tip'), tip_time=d.get('tip_time'), at=e['at'], id=e['id'])
+                if k not in shipped or entry_order(new) > entry_order(shipped[k]):
+                    shipped[k] = new
+            for e in gones:
+                k = key_of(e)
+                if k in shipped and shipped[k].get('tip') == (e.get('data') or {}).get('tip'):
+                    del shipped[k]
+        outbox.update_state(self.root, fn)
+
+    def refs(self):
+        _, out = outbox.git(self.root, 'for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin')
+        names = set()
+        for r in out.splitlines():
+            for pre in ('refs/heads/', 'refs/remotes/origin/'):
+                if r.startswith(pre):
+                    names.add(r[len(pre):])
+        return names
+
+    def gone(self, held):
+        """Append and ship branch.gone for every (item, branch) whose branch is gone; drop its held snapshots."""
+        live = self.refs()
+        state = outbox.read_state(self.root)
+        events, _ = outbox.read_pending(self.root)
+        queued = {key_of(e) for e in events if e.get('type') == 'branch.gone'}
+        known = {}
+        for k, v in state['shipped'].items():
+            if isinstance(v, dict) and v.get('tip'):
+                known.setdefault(k, []).append(v)
+        for e in held:
+            d = e.get('data') or {}
+            known.setdefault(key_of(e), []).append(dict(tip=d.get('tip'), tip_time=d.get('tip_time'), at=e['at'], id=e['id']))
+        new = []
+        for k, entries in sorted(known.items()):
+            item, _, branch = k.partition('\t')
+            if branch in live or k in queued:
+                continue
+            best = max(entries, key=entry_order)
+            try:
+                new.append(outbox.event(self.root, branch, item, 'branch.gone',
+                                        dict(tip=best['tip'], tip_time=best.get('tip_time')), {'tip': best['tip']}))
+            except outbox.Invalid as x:
+                outbox.warn(f'branch.gone for {item} on {branch}: {x}')
+        if new:
+            outbox.append(self.root, new)
+        if held:
+            outbox.remove(self.root, [e['id'] for e in held])
+        events, _ = outbox.read_pending(self.root)
+        self.ship([e for e in events if e.get('type') == 'branch.gone'])
 
     def run(self):
         events, bad = outbox.read_pending(self.root)
@@ -157,7 +227,13 @@ class Run:
         if big:
             outbox.remove(self.root, [], rejected=[(e, 'too_large') for e in big])
             self.summary['rejected'] += len(big)
-        self.ship([e for e in send if size(e) <= BATCH_BYTES])
+        live = self.refs()
+        held = [e for e in send if e.get('type') == 'item.state' and e.get('branch') not in live]   # never sent: the branch is gone
+        held_ids = {e['id'] for e in held}
+        if self.ship([e for e in send if size(e) <= BATCH_BYTES and e['id'] not in held_ids]):
+            self.gone(held)
+        else:
+            self.summary['kept'] += len(held)
         return self.finish()
 
     def finish(self):
