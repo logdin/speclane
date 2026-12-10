@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_scripts import ROOT, S, sh
+from test_scripts import ROOT, S, cached, sh
 from test_item_state import DIAG, ONE, Item, approvable_item, lead_item, write_handoff
 
 RECORDS = os.path.join(ROOT, 'scripts', 'item_records.py')
@@ -211,12 +211,17 @@ class Finalize(unittest.TestCase):
     """plan phase 3b: finalize's record, committed with its reports; verdicts pass, fail, unverified."""
 
     def setUp(self):
-        r = self.r = Item(self, [S('SPEC-001', 'A', status='done')], ONE)
+        self.r = cached(self, self.fixture, 'Finalize')
+
+    def fixture(self, tc):
+        """Built once per process; setUp gives each test its own copy (test_scripts.cached)."""
+        r = self.r = Item(tc, [S('SPEC-001', 'A', status='done')], ONE)
         r.set_readme_fm({'type': 'feature', 'waivers': WAIVE})
         r.commit_all('feature item')
         self.assertEqual(run(r.dir, RECORDS, 'human', r.item)[1]['recorded'], 'intake')
         self.assertEqual(r.state()[1]['phase'], 'finalize')
         self.gate(True)
+        return r
 
     def gate(self, on):
         """Configure gate commands (on) or none (off), committed, as finalize's verdict rule reads them."""
